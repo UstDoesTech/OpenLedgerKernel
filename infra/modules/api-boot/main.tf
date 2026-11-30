@@ -110,7 +110,49 @@ locals {
     write_secrets = file("${path.module}/files/write-secrets.sh")
     # Not read at all unless the step is on, so a machine without it has no such file.
     fetch_administrator = var.create_database_role ? file("${path.module}/files/fetch-administrator-${var.cloud}.sh") : ""
-  } : k => "data:;base64,${base64encode(v)}" }
+  } : k => { source = "data:;base64,${base64gzip(v)}", compression = "gzip" } }
+
+  # EC2 holds 16,384 bytes of user data, and this configuration with every step switched on was 19,362.
+  # Two things bring it down, neither of which changes what the machine does:
+  #   - each script is gzip-compressed, which Ignition undoes when it writes the file (`compression`);
+  #   - each unit is written without its comment lines. systemd ignores a line that starts with `#`.
+  # The comments stay in the files in this repository, where they are read. A test holds the size.
+  unit_text = {
+    managed_role = var.create_database_role ? templatefile("${path.module}/files/ledger-api-managed-role.service.tpl", {
+      name                  = var.name
+      image                 = var.image
+      login_arguments       = local.login_arguments
+      secret_arguments      = local.secret_arguments
+      administrator_secret  = var.administrator_secret
+      environment_arguments = join(" ", [for k, v in local.role_environment : "--env ${k}=${v}"])
+    }) : ""
+    migrate = var.migrate_database ? templatefile("${path.module}/files/ledger-api-migrate.service.tpl", {
+      name                  = var.name
+      image                 = var.image
+      login_arguments       = local.login_arguments
+      secret_arguments      = local.secret_arguments
+      environment_arguments = join(" ", [for k, v in local.migrate_environment : "--env ${k}=${v}"])
+      role_lines            = local.role_lines
+    }) : ""
+    api = templatefile("${path.module}/files/ledger-api.service.tpl", {
+      name                  = var.name
+      image                 = var.image
+      login_arguments       = local.login_arguments
+      secret_arguments      = local.secret_arguments
+      public_port           = var.public_port
+      internal_port         = var.internal_port
+      environment_arguments = join(" ", [for k, v in merge(local.environment, local.proxy_environment) : "--env ${k}=${v}"])
+      migration_lines       = "${local.migration_lines}${local.role_lines}"
+    })
+    refresh = templatefile("${path.module}/files/ledger-api-refresh.service.tpl", {
+      secret_arguments = local.secret_arguments
+    })
+    timer = templatefile("${path.module}/files/ledger-api-refresh.timer.tpl", {
+      every_minutes = local.refresh_minutes
+    })
+  }
+
+  unit_contents = { for k, v in local.unit_text : k => join("\n", [for line in split("\n", v) : line if !startswith(trimspace(line), "#")]) }
 
   ignition = {
     ignition = { version = "3.4.0" }
@@ -123,69 +165,23 @@ locals {
       ]
 
       files = concat([
-        { path = "/opt/ledger-api/registry-login.sh", mode = local.file_mode.executable, contents = { source = local.data_url.login } },
-        { path = "/opt/ledger-api/fetch-secrets.sh", mode = local.file_mode.executable, contents = { source = local.data_url.fetch_secrets } },
-        { path = "/opt/ledger-api/write-secrets.sh", mode = local.file_mode.executable, contents = { source = local.data_url.write_secrets } },
+        { path = "/opt/ledger-api/registry-login.sh", mode = local.file_mode.executable, contents = local.data_url.login },
+        { path = "/opt/ledger-api/fetch-secrets.sh", mode = local.file_mode.executable, contents = local.data_url.fetch_secrets },
+        { path = "/opt/ledger-api/write-secrets.sh", mode = local.file_mode.executable, contents = local.data_url.write_secrets },
         ], var.create_database_role ? [
-        { path = "/opt/ledger-api/fetch-administrator.sh", mode = local.file_mode.executable, contents = { source = local.data_url.fetch_administrator } },
+        { path = "/opt/ledger-api/fetch-administrator.sh", mode = local.file_mode.executable, contents = local.data_url.fetch_administrator },
       ] : [])
     }
 
     systemd = {
       units = concat(var.create_database_role ? [
-        {
-          name    = "ledger-api-managed-role.service"
-          enabled = true
-          contents = templatefile("${path.module}/files/ledger-api-managed-role.service.tpl", {
-            name                  = var.name
-            image                 = var.image
-            login_arguments       = local.login_arguments
-            secret_arguments      = local.secret_arguments
-            administrator_secret  = var.administrator_secret
-            environment_arguments = join(" ", [for k, v in local.role_environment : "--env ${k}=${v}"])
-          })
-        },
+        { name = "ledger-api-managed-role.service", enabled = true, contents = local.unit_contents.managed_role },
         ] : [], var.migrate_database ? [
-        {
-          name    = "ledger-api-migrate.service"
-          enabled = true
-          contents = templatefile("${path.module}/files/ledger-api-migrate.service.tpl", {
-            name                  = var.name
-            image                 = var.image
-            login_arguments       = local.login_arguments
-            secret_arguments      = local.secret_arguments
-            environment_arguments = join(" ", [for k, v in local.migrate_environment : "--env ${k}=${v}"])
-            role_lines            = local.role_lines
-          })
-        },
+        { name = "ledger-api-migrate.service", enabled = true, contents = local.unit_contents.migrate },
         ] : [], [
-        {
-          name    = "ledger-api.service"
-          enabled = true
-          contents = templatefile("${path.module}/files/ledger-api.service.tpl", {
-            name                  = var.name
-            image                 = var.image
-            login_arguments       = local.login_arguments
-            secret_arguments      = local.secret_arguments
-            public_port           = var.public_port
-            internal_port         = var.internal_port
-            environment_arguments = join(" ", [for k, v in merge(local.environment, local.proxy_environment) : "--env ${k}=${v}"])
-            migration_lines       = "${local.migration_lines}${local.role_lines}"
-          })
-        },
-        {
-          name = "ledger-api-refresh.service"
-          contents = templatefile("${path.module}/files/ledger-api-refresh.service.tpl", {
-            secret_arguments = local.secret_arguments
-          })
-        },
-        {
-          name    = "ledger-api-refresh.timer"
-          enabled = true
-          contents = templatefile("${path.module}/files/ledger-api-refresh.timer.tpl", {
-            every_minutes = local.refresh_minutes
-          })
-        },
+        { name = "ledger-api.service", enabled = true, contents = local.unit_contents.api },
+        { name = "ledger-api-refresh.service", contents = local.unit_contents.refresh },
+        { name = "ledger-api-refresh.timer", enabled = true, contents = local.unit_contents.timer },
         # The operating system's own updates need the internet. An API image is updated by
         # replacing the machine, one at a time, on purpose.
         { name = "update-engine.service", mask = true },
