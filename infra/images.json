@@ -14,6 +14,6 @@
   },
   "api": {
     "source": "ghcr.io/ustdoestech/openledgerkernel/api",
-    "digest": "sha256:f3d9ce28fd81de0463e3ef123e1716c0bd3dbf81703c3d3906dc3853f089c663"
+    "digest": "sha256:2970303e71fe60da425780e900bb89d008ff086bb9289d7eda5b8d497213b548"
   }
 }
