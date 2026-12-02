@@ -69,7 +69,7 @@ def test_the_unit_gives_the_administrators_file_to_its_own_container_only_and_re
     assert "ConditionPathExists=!/etc/ledger-api/application-role-made" in unit
     assert unit.index("rm -rf /run/ledger-administrator") < unit.index("touch /etc/ledger-api/application-role-made")
     assert "ExecStopPost=/usr/bin/rm -rf /run/ledger-administrator" in unit
-    assert unit.index("fetch-administrator.sh") < unit.index("ExecStart=/usr/bin/docker run")
+    assert unit.index("fetch-administrator.sh") < unit.index("ExecStart=/opt/ledger-api/report.sh role /usr/bin/docker run")
     assert re.search(r"docker run .* \$\{image\} managed-role\n", unit)
     for other in ("ledger-api.service.tpl", "ledger-api-migrate.service.tpl", "ledger-api-refresh.service.tpl"):
         text = (BOOT / "files" / other).read_text()

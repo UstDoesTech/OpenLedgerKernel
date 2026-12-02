@@ -20,13 +20,13 @@ TimeoutStartSec=0
 StandardOutput=journal+console
 StandardError=journal+console
 ExecStartPre=-/usr/bin/docker rm -f ${name}-role
-ExecStartPre=/opt/ledger-api/fetch-secrets.sh ${secret_arguments}
-ExecStartPre=/opt/ledger-api/registry-login.sh ${login_arguments}
-ExecStartPre=/usr/bin/docker pull ${image}
+ExecStartPre=/opt/ledger-api/report.sh fetch-secrets /opt/ledger-api/fetch-secrets.sh ${secret_arguments}
+ExecStartPre=/opt/ledger-api/report.sh registry-login /opt/ledger-api/registry-login.sh ${login_arguments}
+ExecStartPre=/opt/ledger-api/report.sh pull /usr/bin/docker pull ${image}
 # The administrator's connection goes to a file in memory that only this unit's container mounts. The
 # API's container never does, and the file is not in the API's secret.
-ExecStartPre=/opt/ledger-api/fetch-administrator.sh ${administrator_secret}
-ExecStart=/usr/bin/docker run --rm --name ${name}-role --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,mode=1777 --volume /etc/ledger-api/secrets:/run/secrets/api:ro --volume /run/ledger-administrator:/run/administrator:ro ${environment_arguments} ${image} managed-role
+ExecStartPre=/opt/ledger-api/report.sh fetch-administrator /opt/ledger-api/fetch-administrator.sh ${administrator_secret}
+ExecStart=/opt/ledger-api/report.sh role /usr/bin/docker run --rm --name ${name}-role --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,mode=1777 --volume /etc/ledger-api/secrets:/run/secrets/api:ro --volume /run/ledger-administrator:/run/administrator:ro ${environment_arguments} ${image} managed-role
 # Gone as soon as the step ends, whether it worked or not.
 ExecStartPost=/usr/bin/rm -rf /run/ledger-administrator
 ExecStartPost=/usr/bin/touch /etc/ledger-api/application-role-made

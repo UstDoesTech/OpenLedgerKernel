@@ -16,12 +16,12 @@ TimeoutStartSec=0
 StandardOutput=journal+console
 StandardError=journal+console
 ExecStartPre=-/usr/bin/docker rm -f ${name}-migrate
-ExecStartPre=/opt/ledger-api/fetch-secrets.sh ${secret_arguments}
-ExecStartPre=/opt/ledger-api/registry-login.sh ${login_arguments}
-ExecStartPre=/usr/bin/docker pull ${image}
+ExecStartPre=/opt/ledger-api/report.sh fetch-secrets /opt/ledger-api/fetch-secrets.sh ${secret_arguments}
+ExecStartPre=/opt/ledger-api/report.sh registry-login /opt/ledger-api/registry-login.sh ${login_arguments}
+ExecStartPre=/opt/ledger-api/report.sh pull /usr/bin/docker pull ${image}
 # The same image as the API, run with the one word `migrate`. It gets the database's settings and
 # nothing else: no listener, no tokens, no certificates.
-ExecStart=/usr/bin/docker run --rm --name ${name}-migrate --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,mode=1777 --volume /etc/ledger-api/secrets:/run/secrets/api:ro ${environment_arguments} ${image} migrate
+ExecStart=/opt/ledger-api/report.sh migrate /usr/bin/docker run --rm --name ${name}-migrate --read-only --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,mode=1777 --volume /etc/ledger-api/secrets:/run/secrets/api:ro ${environment_arguments} ${image} migrate
 
 [Install]
 WantedBy=multi-user.target
