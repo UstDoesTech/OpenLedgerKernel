@@ -2,7 +2,7 @@
 
 EC2 holds 16,384 bytes of user data. With the role step and the schema step both on, the configuration was
 19,362 bytes, and `tofu plan` refused it. The scripts are now gzip-compressed (Ignition undoes that when it
-writes each file) and the units are written without their comment lines (systemd ignores them).
+writes each file) and the units are written as compressed files without their comment lines (systemd ignores them).
 
 There is no OpenTofu in this test, so it renders the same templates with values as long as the real ones and
 does the same two steps. Go's gzip is not Python's, so the limit it holds is well under EC2's, not at it.
@@ -16,10 +16,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BOOT = ROOT / "infra" / "modules" / "api-boot"
 EC2_LIMIT = 16_384
-# The values below make the plain configuration about 8% longer than the real 19,362 (20,997 here), so the
-# real compact one is about 13,000 where this test sees about 14,600. 15,000 keeps a margin over EC2's limit
-# for the difference between Go's gzip and Python's, and for longer names.
-OUR_LIMIT = 15_000
+# The values below make the plain configuration about 8% longer than the real one, so the real compact one is
+# a little under what this test sees (about 11,800). 14,000 keeps a margin of about 15% under EC2's limit for
+# the difference between Go's gzip and Python's, and for longer names.
+OUR_LIMIT = 14_000
 
 # As long as the real values, and no real name in them.
 ARN = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:" + "a" * 20 + "-api/api-" + "b" * 6
@@ -48,6 +48,7 @@ SCRIPTS = [
     ROOT / "infra" / "modules" / "node-boot" / "files" / "registry-login-aws.sh",
     BOOT / "files" / "fetch-secrets-aws.sh",
     BOOT / "files" / "write-secrets.sh",
+    BOOT / "files" / "report.sh",
     BOOT / "files" / "fetch-administrator-aws.sh",
 ]
 
@@ -74,7 +75,12 @@ def ignition(compact):
     units = []
     for name in UNITS:
         body = render(BOOT / "files" / (name + ".tpl"))
-        units.append({"name": name, "enabled": True, "contents": strip(body) if compact else body})
+        if compact:
+            files.append({"path": "/etc/systemd/system/" + name, "mode": 420, "contents": {"source": "data:;base64," + base64.b64encode(gzip.compress(strip(body).encode(), 6, mtime=0)).decode(), "compression": "gzip"}})
+            if name != "ledger-api-refresh.service":
+                units.append({"name": name, "enabled": True})
+        else:
+            units.append({"name": name, "enabled": True, "contents": body})
     units += [{"name": "update-engine.service", "mask": True}, {"name": "locksmithd.service", "mask": True}]
     config = {
         "ignition": {"version": "3.4.0"},
@@ -87,7 +93,7 @@ def ignition(compact):
 def test_without_the_two_steps_the_configuration_is_over_the_limit_which_is_why_they_exist():
     plain = ignition(compact=False)
     assert plain > EC2_LIMIT, plain
-    assert 19_000 < plain < 22_000, plain  # the 19,362 that tofu refused, on values a little longer than real
+    assert plain > 19_000, plain  # the 19,362 that tofu refused was before report.sh, and this is a little longer than real
 
 
 def test_with_every_step_on_it_fits_with_room_to_spare():
@@ -101,7 +107,8 @@ def test_the_module_does_both_steps_and_marks_the_files_as_compressed():
     assert 'compression = "gzip"' in main
     assert 'if !startswith(trimspace(line), "#")' in main
     for unit in ["managed_role", "migrate", "api", "refresh", "timer"]:
-        assert f"local.unit_contents.{unit}" in main
+        assert f"local.unit_data_url.{unit}" in main
+        assert f"local.unit_contents.{unit}" not in main.split("systemd = {")[1], "a unit's text must not also be in the units list"
     # Every unit goes through the one comment-stripping local, so none can be added that skips it.
     assert main.count("contents = templatefile") == 0 or "unit_text" in main
 

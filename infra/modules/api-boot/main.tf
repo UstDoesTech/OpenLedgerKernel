@@ -102,12 +102,14 @@ locals {
 
   file_mode = {
     executable = 493
+    readable   = 420
   }
 
   data_url = { for k, v in {
     login         = file("${path.module}/../node-boot/files/registry-login-${var.cloud}.sh")
     fetch_secrets = file("${path.module}/files/fetch-secrets-${var.cloud}.sh")
     write_secrets = file("${path.module}/files/write-secrets.sh")
+    report        = file("${path.module}/files/report.sh")
     # Not read at all unless the step is on, so a machine without it has no such file.
     fetch_administrator = var.create_database_role ? file("${path.module}/files/fetch-administrator-${var.cloud}.sh") : ""
   } : k => { source = "data:;base64,${base64gzip(v)}", compression = "gzip" } }
@@ -154,6 +156,10 @@ locals {
 
   unit_contents = { for k, v in local.unit_text : k => join("\n", [for line in split("\n", v) : line if !startswith(trimspace(line), "#")]) }
 
+  # The units are written as compressed files too, and the `systemd.units` list below only enables them.
+  # Each boot step now runs through `report.sh`, which made the plain units too long to fit.
+  unit_data_url = { for k, v in local.unit_contents : k => { source = "data:;base64,${base64gzip(v)}", compression = "gzip" } }
+
   ignition = {
     ignition = { version = "3.4.0" }
 
@@ -168,20 +174,26 @@ locals {
         { path = "/opt/ledger-api/registry-login.sh", mode = local.file_mode.executable, contents = local.data_url.login },
         { path = "/opt/ledger-api/fetch-secrets.sh", mode = local.file_mode.executable, contents = local.data_url.fetch_secrets },
         { path = "/opt/ledger-api/write-secrets.sh", mode = local.file_mode.executable, contents = local.data_url.write_secrets },
+        { path = "/opt/ledger-api/report.sh", mode = local.file_mode.executable, contents = local.data_url.report },
+        { path = "/etc/systemd/system/ledger-api.service", mode = local.file_mode.readable, contents = local.unit_data_url.api },
+        { path = "/etc/systemd/system/ledger-api-refresh.service", mode = local.file_mode.readable, contents = local.unit_data_url.refresh },
+        { path = "/etc/systemd/system/ledger-api-refresh.timer", mode = local.file_mode.readable, contents = local.unit_data_url.timer },
         ], var.create_database_role ? [
         { path = "/opt/ledger-api/fetch-administrator.sh", mode = local.file_mode.executable, contents = local.data_url.fetch_administrator },
+        { path = "/etc/systemd/system/ledger-api-managed-role.service", mode = local.file_mode.readable, contents = local.unit_data_url.managed_role },
+        ] : [], var.migrate_database ? [
+        { path = "/etc/systemd/system/ledger-api-migrate.service", mode = local.file_mode.readable, contents = local.unit_data_url.migrate },
       ] : [])
     }
 
     systemd = {
       units = concat(var.create_database_role ? [
-        { name = "ledger-api-managed-role.service", enabled = true, contents = local.unit_contents.managed_role },
+        { name = "ledger-api-managed-role.service", enabled = true },
         ] : [], var.migrate_database ? [
-        { name = "ledger-api-migrate.service", enabled = true, contents = local.unit_contents.migrate },
+        { name = "ledger-api-migrate.service", enabled = true },
         ] : [], [
-        { name = "ledger-api.service", enabled = true, contents = local.unit_contents.api },
-        { name = "ledger-api-refresh.service", contents = local.unit_contents.refresh },
-        { name = "ledger-api-refresh.timer", enabled = true, contents = local.unit_contents.timer },
+        { name = "ledger-api.service", enabled = true },
+        { name = "ledger-api-refresh.timer", enabled = true },
         # The operating system's own updates need the internet. An API image is updated by
         # replacing the machine, one at a time, on purpose.
         { name = "update-engine.service", mask = true },

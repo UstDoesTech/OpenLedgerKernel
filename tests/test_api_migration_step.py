@@ -45,7 +45,7 @@ def test_with_it_on_the_api_requires_and_follows_the_migration_unit():
 
 
 def test_the_unit_runs_the_same_image_with_migrate_and_only_the_database_settings():
-    run = next(l for l in lines(MIGRATE) if l.startswith("ExecStart=/usr/bin/docker run"))
+    run = next(l for l in lines(MIGRATE) if l.startswith("ExecStart=/opt/ledger-api/report.sh migrate /usr/bin/docker run"))
     assert run.rstrip().endswith("${image} migrate")
     assert "--publish" not in run and "--cap-drop ALL" in run and "--read-only" in run
     assert "--volume /etc/ledger-api/secrets:/run/secrets/api:ro" in run
