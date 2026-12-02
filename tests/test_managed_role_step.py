@@ -114,3 +114,17 @@ def test_the_runbook_says_when_to_turn_it_on_and_off_and_what_it_costs():
     section = doc.split("## Making a managed cell's application role", 1)[1].split("\n## ", 1)[0]
     for word in ("TF_VAR_create_database_role", "administrator", "off again", "replace"):
         assert word in section, word
+
+
+def test_the_administrators_file_belongs_to_the_images_user_so_its_container_can_read_it():
+    # The first run on a real machine failed with "cannot read /run/administrator/admin.conn: Permission
+    # denied": the file was root's, and the image runs as uid 10001 with every capability dropped.
+    script = (BOOT / "files" / "fetch-administrator-aws.sh").read_text()
+    assert 'owner="${LEDGER_API_SECRETS_OWNER:-10001:10001}"' in script
+    assert 'chown "$owner" "$dir"' in script
+    assert script.index('chmod 0400 "$dir/admin.conn.new"') < script.index('mv "$dir/admin.conn.new"')
+    assert script.index('chown "$owner" "$dir/admin.conn.new"') < script.index('mv "$dir/admin.conn.new"')
+    dockerfile = (ROOT / "images" / "api" / "Dockerfile").read_text()
+    assert "--uid 10001" in dockerfile and "USER 10001" in dockerfile
+    write = (BOOT / "files" / "write-secrets.sh").read_text()
+    assert 'owner="${LEDGER_API_SECRETS_OWNER:-10001:10001}"' in write  # the same owner as the API's own secrets
