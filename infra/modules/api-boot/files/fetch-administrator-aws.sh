@@ -13,7 +13,7 @@ dir=/run/ledger-administrator
 
 # The API image runs as an unprivileged user with every capability dropped, so a file that only root
 # can read is refused ("Permission denied"). The directory and the file belong to that user, as the
-# API's own secrets do (write-secrets.sh), and nobody else can read them.
+# API's own secrets do, and nobody else can read them.
 owner="${LEDGER_API_SECRETS_OWNER:-10001:10001}"
 umask 077
 mkdir -p "$dir"
