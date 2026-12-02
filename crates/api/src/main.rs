@@ -597,11 +597,13 @@ async fn managed_role_command() -> Result<(), String> {
     let tls = std::env::var("LEDGER_DB_TLS")
         .map(|v| v != "off")
         .unwrap_or(true);
-    // The sign-in error is dropped: its words can name the host.
+    // `connect` already says why in fixed phrases that name no host, user or password (the
+    // certificate, the name on it, a refused sign-in, nothing answering), so they are kept. The
+    // machine has no way in, so this line in the system log is how a person finds out which.
     let admin = ledger_api::dbconn::connect(&conn, tls, db_ca()?.as_deref())
         .await
-        .map_err(|_| {
-            "managed-role: the administrator could not sign in to the database".to_owned()
+        .map_err(|why| {
+            format!("managed-role: the administrator could not sign in to the database: {why}")
         })?;
     let report = ledger_api::application_role::apply(&admin, &plan)
         .await

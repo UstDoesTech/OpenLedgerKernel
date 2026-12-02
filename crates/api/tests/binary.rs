@@ -399,7 +399,7 @@ fn managed_role_refuses_without_an_aws_cell_or_the_administrators_file_and_print
     assert_eq!(code, Some(2));
     assert!(said.contains("cannot be the administrator"), "{said}");
 
-    // A sign-in that fails says so and names nothing.
+    // A sign-in that fails says so and why, in a fixed phrase, and names nothing.
     let (code, said) = ran(
         &["managed-role"],
         &[
@@ -409,10 +409,13 @@ fn managed_role_refuses_without_an_aws_cell_or_the_administrators_file_and_print
         ],
     );
     assert_eq!(code, Some(2));
-    assert_eq!(
-        said.trim_end(),
-        "ledger-api: managed-role: the administrator could not sign in to the database"
+    assert!(
+        said.trim_end().starts_with(
+            "ledger-api: managed-role: the administrator could not sign in to the database: "
+        ),
+        "{said}"
     );
+    assert!(!said.contains("cannot connect to the cell's database:"), "{said}");
     for private in ["marker-secret", "db-marker", "marker_admin"] {
         assert!(!said.contains(private), "{said}");
     }
