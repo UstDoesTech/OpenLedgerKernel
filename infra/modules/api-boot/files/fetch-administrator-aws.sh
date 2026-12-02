@@ -11,8 +11,13 @@ region=$(cut -d: -f4 <<< "$secret")
 imds=http://169.254.169.254
 dir=/run/ledger-administrator
 
+# The API image runs as an unprivileged user with every capability dropped, so a file that only root
+# can read is refused ("Permission denied"). The directory and the file belong to that user, as the
+# API's own secrets do, and nobody else can read them.
+owner="${LEDGER_API_SECRETS_OWNER:-10001:10001}"
 umask 077
 mkdir -p "$dir"
+chown "$owner" "$dir"
 conn=$(cat /etc/ledger-api/secrets/db.conn)
 field() { tr ' ' '\n' <<< "$conn" | sed -n "s/^$1=//p" | head -n 1; }
 host=$(field host)
@@ -43,6 +48,8 @@ for attempt in $(seq 1 24); do
         cat > "$dir/admin.conn.new" <<CONNECTION
 host=$host port=$port user=$user password='$password' dbname=$database sslmode=require
 CONNECTION
+        chmod 0400 "$dir/admin.conn.new"
+        chown "$owner" "$dir/admin.conn.new"
         mv "$dir/admin.conn.new" "$dir/admin.conn"
         exit 0
       }
