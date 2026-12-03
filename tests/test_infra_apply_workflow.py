@@ -48,13 +48,16 @@ def test_only_a_person_dispatching_it_starts_a_run():
 # The only workflows with cloud access. publish-images only copies images (tests in
 # test_publish_images_workflow.py); rotate-credentials only signs and writes the API secrets
 # (tests in test_rotate_credentials_workflow.py); only infra-apply may apply.
-CLOUD_ACCESS = {PATH.name, "publish-images.yml", "rotate-credentials.yml"}
+# infra-environment runs the same layers one after another (tests in test_infra_environment_workflow.py)
+# and is the only other workflow that may apply.
+APPLIES = {PATH.name, "infra-environment.yml"}
+CLOUD_ACCESS = APPLIES | {"publish-images.yml", "rotate-credentials.yml"}
 
 
 def test_it_is_the_only_workflow_that_applies_and_only_three_have_cloud_access():
     for wf in WORKFLOWS.glob("*.yml"):
         text = wf.read_text()
-        if wf.name != PATH.name:
+        if wf.name not in APPLIES:
             assert "tofu apply" not in re.sub(r"(?m)^\s*#.*$", "", text), wf.name
         if wf.name in CLOUD_ACCESS:
             continue

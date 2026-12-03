@@ -6,6 +6,9 @@
 /scripts/quiet.sh                 @UstDoesTech
 /scripts/keep_logs.sh             @UstDoesTech
 /scripts/plan_counts.py           @UstDoesTech
+/scripts/plan_gate.py             @UstDoesTech
+/scripts/environment_sequence.py  @UstDoesTech
+/scripts/image_published.sh       @UstDoesTech
 /scripts/replace_guard.py         @UstDoesTech
 /infra/                           @UstDoesTech
 /docs/credentialed-workflows.md   @UstDoesTech
