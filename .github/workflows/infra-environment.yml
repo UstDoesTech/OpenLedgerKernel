@@ -1,0 +1,246 @@
+name: infra-environment
+
+# Stands up a whole environment with one dispatch (I-04c, decision D-27). Runbook:
+# docs/credentialed-workflows.md. It does what infra-apply does for one layer, for every layer of
+# an environment in the order of infra/envs/<env>/lifecycle.json, with the same guards.
+#
+# This repository is public, so everything here is built around one fact: anyone can read a
+# workflow's log and its job summary. Nothing a person must keep private may reach either.
+#
+# - A person dispatches it, only from main, and only the repository's owner may. It never runs
+#   from a push or a pull request, and never with pull_request_target. Agents never dispatch it.
+# - "list" shows the layers and steps, in order, and needs no approval. "up" shows the same list,
+#   then waits for a person to approve the `infra-apply` environment once. The person approves the
+#   list, not each layer: later layers read the state of earlier ones, so a plan for the whole
+#   environment cannot be shown before it starts.
+# - For each layer it plans, then refuses to go on if the plan destroys or replaces anything, skips
+#   a layer with nothing to change, and applies the saved plan otherwise. It stops at the first
+#   failure. Run it again to carry on: finished layers have nothing to change.
+# - It stops at an image that is not published, and says which one. A person runs publish-images
+#   for it, and merges the pull request first if the digest in infra/images.json is not on main.
+# - Every tofu command's output goes to a log file (scripts/quiet.sh), never to the job's log.
+#   The files are kept in the private plan store under this run's id (scripts/keep_logs.sh). The
+#   job's log and summary hold layer names, counts and nothing else.
+# - No cloud secret is stored in GitHub. Each cloud trusts GitHub's identity token.
+# - Do not run infra-apply on the same environment while this runs: they share state and the
+#   state lock, though not a concurrency group.
+#
+# Third-party actions are pinned to a commit (the tag is in the comment).
+
+on:
+  workflow_dispatch:
+    inputs:
+      env:
+        description: "Environment under infra/envs, such as europe"
+        required: true
+        type: string
+      action:
+        description: "list shows the order. up shows it, waits for approval, then applies every layer."
+        required: true
+        type: choice
+        default: list
+        options: [list, up]
+
+permissions:
+  contents: read
+
+# One run at a time for an environment. Never cancel a run part-way.
+concurrency:
+  group: infra-environment-${{ inputs.env }}
+  cancel-in-progress: false
+
+env:
+  TOFU_VERSION: "1.10.0"
+  TF_IN_AUTOMATION: "1"
+
+jobs:
+  list:
+    name: list (read-only)
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    env:
+      INPUT_ENV: ${{ inputs.env }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the inputs
+        run: |
+          set -euo pipefail
+          re='^[a-z][a-z0-9-]{0,30}$'
+          [[ "$INPUT_ENV" =~ $re ]] || { echo "::error::env must match $re"; exit 1; }
+          [ -f "infra/envs/$INPUT_ENV/deployment.json" ] || { echo "::error::infra/envs/$INPUT_ENV/deployment.json is missing"; exit 1; }
+          [ -f "infra/envs/$INPUT_ENV/lifecycle.json" ] || { echo "::error::infra/envs/$INPUT_ENV/lifecycle.json is missing"; exit 1; }
+      - name: Region guard
+        run: python3 scripts/check_uk_regions.py "infra/envs/$INPUT_ENV" > /dev/null
+      - name: Show the order
+        run: |
+          set -euo pipefail
+          {
+            echo "## Order for \`$INPUT_ENV\`"
+            echo
+            python3 scripts/environment_sequence.py --summary "$INPUT_ENV"
+            echo
+            echo "Run $GITHUB_RUN_ID."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  up:
+    name: up (needs approval)
+    needs: list
+    if: inputs.action == 'up' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 360 # the longest a job may run; never cancel part-way, run it again to carry on
+    environment: infra-apply
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      INPUT_ENV: ${{ inputs.env }}
+      STATE_KEY_NAME: ${{ vars.TOFU_STATE_KEY_NAME || 'key' }}
+      BACKEND_CONFIG: ${{ secrets.TOFU_BACKEND_CONFIG }}
+      PLAN_STORE: ${{ secrets.PLAN_STORE }}
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+      HAS_AZURE: ${{ secrets.AZURE_CLIENT_ID != '' }}
+      HAS_GCP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
+      HAS_VAULT: ${{ secrets.AZURE_KEY_VAULT_NAME != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the inputs
+        run: |
+          set -euo pipefail
+          re='^[a-z][a-z0-9-]{0,30}$'
+          [[ "$INPUT_ENV" =~ $re ]] || { echo "::error::env must match $re"; exit 1; }
+          [ -f "infra/envs/$INPUT_ENV/deployment.json" ] || { echo "::error::infra/envs/$INPUT_ENV/deployment.json is missing"; exit 1; }
+          [ -f "infra/envs/$INPUT_ENV/lifecycle.json" ] || { echo "::error::infra/envs/$INPUT_ENV/lifecycle.json is missing"; exit 1; }
+          [ -n "$BACKEND_CONFIG" ] || { echo "::error::the variable TOFU_BACKEND_CONFIG is not set on this environment"; exit 1; }
+          [[ "$PLAN_STORE" =~ ^s3://[a-z0-9.-]+(/[A-Za-z0-9._/-]*)?$ ]] || { echo "::error::the variable PLAN_STORE must be an s3:// address on this environment"; exit 1; }
+          [ -n "$AWS_ROLE_ARN" ] || { echo "::error::the plan store is in AWS, so AWS_ROLE_ARN must be set on this environment"; exit 1; }
+          echo "LOG_DIR=$RUNNER_TEMP/logs" >> "$GITHUB_ENV"
+      - name: Region guard
+        run: scripts/quiet.sh region-guard python3 scripts/check_uk_regions.py "infra/envs/$INPUT_ENV"
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+      - name: AWS (federated)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 14400
+      - name: Azure (federated)
+        if: env.HAS_AZURE == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Google Cloud (federated)
+        if: env.HAS_GCP == 'true'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - name: Open the Azure Key Vault to this run
+        id: keyvault
+        if: env.HAS_AZURE == 'true' && env.HAS_VAULT == 'true'
+        env:
+          VAULT: ${{ secrets.AZURE_KEY_VAULT_NAME }}
+          VAULT_GROUP: ${{ secrets.AZURE_KEY_VAULT_RESOURCE_GROUP }}
+        run: |
+          set -euo pipefail
+          # The vault's firewall stays on Deny. This run's own address is added for the run
+          # and taken away again at the end (the last step), even if the run fails. The commands
+          # print the vault's settings, so their output is dropped (-o none).
+          ip=$(curl -fsS --max-time 20 https://api.ipify.org)
+          [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "::error::could not find this runner's address"; exit 1; }
+          echo "ip=$ip" >> "$GITHUB_OUTPUT"
+          az keyvault network-rule add --name "$VAULT" --resource-group "$VAULT_GROUP" --ip-address "$ip/32" --only-show-errors -o none
+          sleep 45 # the firewall takes a short while to apply
+      - name: Pass the TF_VAR_ secrets to OpenTofu
+        env:
+          ALL_SECRETS: ${{ toJSON(secrets) }}
+        run: |
+          python3 - <<'PY'
+          import json, os, uuid
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              for name, value in json.loads(os.environ["ALL_SECRETS"]).items():
+                  if name.startswith("TF_VAR_"):
+                      # GitHub keeps secret names in capitals, and OpenTofu's variables are
+                      # in lower case, so the part after the prefix is lower-cased.
+                      name = "TF_VAR_" + name[len("TF_VAR_"):].lower()
+                      end = "END_" + uuid.uuid4().hex
+                      out.write(f"{name}<<{end}\n{value}\n{end}\n")
+          PY
+      - name: Work through the environment
+        run: |
+          set -euo pipefail
+          python3 scripts/environment_sequence.py "$INPUT_ENV" > "$RUNNER_TEMP/sequence.txt"
+          printf '%s\n' "$BACKEND_CONFIG" > "$RUNNER_TEMP/base.hcl"
+          {
+            echo "## Up for \`$INPUT_ENV\`"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          while read -r kind name by arg <&3; do
+            if [ "$kind" = "layer" ]; then
+              export ROOT="infra/envs/$INPUT_ENV/$name"
+              cp "$RUNNER_TEMP/base.hcl" "$RUNNER_TEMP/backend.hcl"
+              printf '%s = "%s/%s"\n' "$STATE_KEY_NAME" "$INPUT_ENV" "$name" >> "$RUNNER_TEMP/backend.hcl"
+              scripts/quiet.sh "init-$name" tofu -chdir="$ROOT" init -no-color -input=false -reconfigure -backend-config="$RUNNER_TEMP/backend.hcl"
+              scripts/quiet.sh "plan-$name" tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan"
+              scripts/quiet.sh "plan-text-$name" bash -c 'tofu -chdir="$ROOT" show -no-color "$RUNNER_TEMP/tfplan" > "$LOG_DIR/plan-'"$name"'.txt"'
+              scripts/quiet.sh "plan-json-$name" bash -c 'tofu -chdir="$ROOT" show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"'
+              set +e
+              counts=$(python3 scripts/plan_gate.py "$RUNNER_TEMP/plan.json")
+              rc=$?
+              set -e
+              rm -f "$RUNNER_TEMP/plan.json"
+              case "$rc" in
+                0)
+                  scripts/quiet.sh "apply-$name" tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
+                  echo "- layer \`$name\`: applied. $counts" >> "$GITHUB_STEP_SUMMARY"
+                  echo "Layer $name applied. $counts"
+                  ;;
+                10)
+                  echo "- layer \`$name\`: nothing to change." >> "$GITHUB_STEP_SUMMARY"
+                  echo "Layer $name has nothing to change."
+                  ;;
+                20)
+                  echo "- layer \`$name\`: **stopped.** $counts" >> "$GITHUB_STEP_SUMMARY"
+                  echo "::error::Layer $name would destroy or replace something, so Up stopped before applying it. $counts Read the plan in the plan store, then use infra-apply for this layer."
+                  exit 1
+                  ;;
+                *)
+                  echo "::error::could not read the plan for layer $name"
+                  exit 1
+                  ;;
+              esac
+              rm -f "$RUNNER_TEMP/tfplan"
+            elif [ "$by" = "workflow" ]; then
+              if ! scripts/quiet.sh "published-$arg" scripts/image_published.sh "$arg"; then
+                echo "- image \`$arg\`: **not published yet.**" >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::The $arg image is not in the registry yet. Run the publish-images workflow with image=$arg, then run this workflow again. If its digest in infra/images.json is new, merge that pull request first."
+                exit 1
+              fi
+              echo "- image \`$arg\`: published." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- \`$name\`: $by step, nothing to do here." >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done 3< "$RUNNER_TEMP/sequence.txt"
+      - name: Keep the logs in the plan store
+        if: always()
+        run: scripts/keep_logs.sh up
+      - name: Close the Azure Key Vault again
+        if: always() && steps.keyvault.outputs.ip != ''
+        env:
+          VAULT: ${{ secrets.AZURE_KEY_VAULT_NAME }}
+          VAULT_GROUP: ${{ secrets.AZURE_KEY_VAULT_RESOURCE_GROUP }}
+          RUNNER_IP: ${{ steps.keyvault.outputs.ip }}
+        run: |
+          az keyvault network-rule remove --name "$VAULT" --resource-group "$VAULT_GROUP" --ip-address "$RUNNER_IP/32" --only-show-errors -o none \
+            || echo "::warning::could not remove the runner's address from the Key Vault's firewall. Remove it by hand."

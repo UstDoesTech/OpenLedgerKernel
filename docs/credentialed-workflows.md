@@ -241,6 +241,18 @@ Then run it again with `apply`: it plans a second time, you approve the environm
 
 If it says "the plan changed since it was shown", nothing was applied. Read why, then run it again. If a step fails, its output is not in the log. Read the step's log file from the plan store (`aws s3 cp s3://<plan store>/<run id>/plan/ - --recursive`, or `.../apply/`).
 
+### Standing up a whole environment (`infra-environment`)
+
+`infra-environment` runs every layer of an environment in the order of `infra/envs/<env>/lifecycle.json`, so that a new environment is one dispatch and not ten. It is `infra-apply` for each layer in turn, with the same guards: dispatch from `main` by the owner only, all tofu output in the private plan store, and a log and summary that hold layer names and counts only.
+
+1. Run it with `action` set to `list`. The summary shows the layers and steps in order. It needs no approval and holds no secret.
+2. Run it with `up`. It shows the same list, then waits for you to approve the `infra-apply` environment. You approve the list **once**, not each layer. A plan for the whole environment cannot be shown first, because later layers read the state of earlier ones.
+3. For each layer it plans. It skips a layer with nothing to change. It applies the saved plan otherwise. It **stops** at a plan that destroys or replaces anything (use `infra-apply` for that layer and read the plan), and at the first failure.
+4. It stops at an image that is not in the registry yet, and says which. Run `publish-images` for it, then run `infra-environment` again. If the digest in `infra/images.json` is new, merge the pull request that adds it first. It checks the AWS registry only, as a sign that `publish-images` has run.
+5. To carry on after any stop, run it again. Layers that are finished have nothing to change.
+
+Do not run `infra-apply` on the same environment while this runs: they share state. One job may run for six hours at most, and the AWS session lasts four, so a very slow environment may need a second run. The first layers finished are skipped.
+
 `publish-images` copies one image (`etcd` or `postgres`) from `infra/images.json` to the three registries by digest, and fails unless each registry gives back exactly that digest. Publish `postgres` after the `cell-first` layer and `etcd` after the `registries` layer.
 
 `rotate-credentials` is run by a person, on `main`, and waits for the approval of its environment. It prints one line of counts and nothing else, so you read nothing from its log except whether it worked. See [Rotating certificates and credentials](runbooks/rotating-credentials.md).
