@@ -340,18 +340,20 @@ jobs:
           sleep 45 # the firewall takes a short while to apply
       - name: Pass the TF_VAR_ secrets to OpenTofu
         env:
-          ALL_SECRETS: ${{ toJSON(secrets) }}
+          # Map only the TF_VAR_ secrets this workflow needs; do not pass all secrets.
+          # Add/remove entries here as infrastructure variables change.
+          TF_VAR_EXAMPLE: ${{ secrets.TF_VAR_EXAMPLE }}
         run: |
           python3 - <<'PY'
-          import json, os, uuid
+          import os, uuid
           with open(os.environ["GITHUB_ENV"], "a") as out:
-              for name, value in json.loads(os.environ["ALL_SECRETS"]).items():
-                  if name.startswith("TF_VAR_"):
+              for name, value in os.environ.items():
+                  if name.startswith("TF_VAR_") and value:
                       # GitHub keeps secret names in capitals, and OpenTofu's variables are
                       # in lower case, so the part after the prefix is lower-cased.
-                      name = "TF_VAR_" + name[len("TF_VAR_"):].lower()
+                      out_name = "TF_VAR_" + name[len("TF_VAR_"):].lower()
                       end = "END_" + uuid.uuid4().hex
-                      out.write(f"{name}<<{end}\n{value}\n{end}\n")
+                      out.write(f"{out_name}<<{end}\n{value}\n{end}\n")
           PY
       - name: Work through the environment in reverse
         run: |
