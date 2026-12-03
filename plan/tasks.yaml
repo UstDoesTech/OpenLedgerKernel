@@ -1992,7 +1992,7 @@ tasks:
   phase: P1
   workstream: I
   size: S
-  status: todo
+  status: done
   depends_on:
   - I-04d
   deliverables:

@@ -21,6 +21,10 @@ module "regions" {
 
 provider "aws" {
   region = module.regions.aws[0]
+
+  default_tags {
+    tags = { ledger_environment = local.env_name }
+  }
 }
 
 provider "azurerm" {
@@ -34,6 +38,8 @@ provider "azurerm" {
 
 provider "google" {
   region = module.regions.gcp[0]
+
+  default_labels = { ledger_environment = local.env_name }
 }
 
 data "terraform_remote_state" "private_access" {
@@ -123,6 +129,7 @@ module "azure" {
   environment    = local.identity.environment
   subject_prefix = local.subject_prefix
   vault_id       = data.terraform_remote_state.private_access.outputs.azure_key_vault_id
+  tags           = { ledger_environment = local.env_name }
 }
 
 module "gcp" {

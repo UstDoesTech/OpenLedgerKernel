@@ -51,7 +51,9 @@ def test_up_and_down_each_wait_for_one_approval_after_the_list_and_nothing_else_
         assert jobs[name]["needs"] == "list"
         assert f"inputs.action == '{name}'" in jobs[name]["if"]
     assert "environment" not in jobs["list"], "the list job holds no secret and asks for no approval"
-    assert [name for name, job in jobs.items() if "environment" in job] == ["up", "down"]
+    assert [name for name, job in jobs.items() if job.get("environment") == "infra-apply"] == ["up", "down"]
+    # The only other job that holds credentials is the read-only one that counts what is left.
+    assert [name for name, job in jobs.items() if job.get("environment") not in (None, "infra-apply")] == ["leftovers"]
 
 
 def test_the_list_job_has_no_cloud_access_and_no_secret():
@@ -173,7 +175,7 @@ def test_third_party_actions_are_pinned_to_a_commit_and_permissions_are_least():
 
 def test_the_scripts_are_covered_by_the_code_owners():
     owners = (ROOT / ".github" / "CODEOWNERS").read_text()
-    for path in ("/scripts/plan_gate.py", "/scripts/environment_sequence.py", "/scripts/image_published.sh"):
+    for path in ("/scripts/plan_gate.py", "/scripts/environment_sequence.py", "/scripts/image_published.sh", "/scripts/count_leftovers.py", "/scripts/leftover_listing.sh"):
         assert re.search(rf"(?m)^{re.escape(path)}\s+@UstDoesTech$", owners), path
 
 
@@ -235,6 +237,56 @@ def test_only_a_person_can_name_the_environment_and_there_is_one_environment_for
     assert inputs["env"]["type"] == "string" and inputs["confirm"]["required"] is False
     assert inputs["action"]["options"] == ["list", "up", "down"]
     assert not re.search(r"for (env|e) in|--all|matrix", CODE)
+
+
+# --- What is left after Down (I-04e) ---
+
+def leftovers():
+    return WF["jobs"]["leftovers"]
+
+
+def test_the_leftover_check_runs_only_after_down_with_the_read_only_identity():
+    job = leftovers()
+    assert job["environment"] == "infra-plan" and job["needs"] == "down"
+    assert "inputs.action == 'down'" in job["if"] and "github.ref == 'refs/heads/main'" in job["if"]
+    assert "github.actor == github.repository_owner" in job["if"]
+    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    text = PATH.read_text()
+    block = text[text.index("  leftovers:\n"):]
+    assert "tofu" not in block and "apply" not in block.replace("approval", "") and "AWS_SECRET" not in block
+
+
+def test_the_leftover_check_prints_only_counts_and_keeps_the_listings_in_the_plan_store():
+    run = next(s for s in steps("leftovers") if s.get("name") == "Count what is left")["run"]
+    assert 'scripts/quiet.sh leftover-listing scripts/leftover_listing.sh "$INPUT_ENV"' in run
+    assert 'export OUT="$LOG_DIR/listings"' in run
+    assert 'python3 scripts/count_leftovers.py count "$INPUT_ENV" "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"' in run
+    for line in run.splitlines():
+        assert not re.search(r"\b(cat|head|tail|less|more|sed|awk|jq|aws|az|gcloud)\b", line), line
+    keep = steps("leftovers")[-1]
+    assert keep["if"] == "always()" and keep["run"] == "scripts/keep_logs.sh leftovers"
+
+
+def test_the_listing_script_only_lists_and_describes():
+    text = re.sub(r"(?m)^\s*#.*$", "", (SCRIPTS / "leftover_listing.sh").read_text())
+    for verb in ("delete", "create", "update", "put-", "remove", "destroy", "apply", "set-"):
+        assert verb not in text, verb
+    for call in re.findall(r"\b(aws \w+ [\w-]+|az \w+ \w+|gcloud \w+ [\w-]+)", text):
+        assert re.fullmatch(r"aws resourcegroupstaggingapi get-resources|aws kms describe-key|az group list|gcloud asset search-all-resources", call), call
+
+
+def test_every_layer_tags_what_it_makes_with_the_environment():
+    envdir = ROOT / "infra" / "envs" / "europe"
+    for layer in sorted(p.parent for p in envdir.glob("*/main.tf")):
+        main = (layer / "main.tf").read_text()
+        assert "env_name = basename(dirname(abspath(path.module)))" in (layer / "environment.tf").read_text()
+        if 'provider "aws"' in main:
+            assert "default_tags {\n    tags = { ledger_environment = local.env_name }" in main, layer.name
+        if 'provider "google"' in main:
+            assert "default_labels = { ledger_environment = local.env_name }" in main, layer.name
+    network = (envdir / "network" / "main.tf").read_text()
+    assert "tags     = { ledger_environment = local.env_name }" in network
+    assert "tags           = { ledger_environment = local.env_name }" in (envdir / "identities" / "main.tf").read_text()
 
 
 # --- The scripts, on made-up input. ---
@@ -337,3 +389,73 @@ def test_the_reverse_sequence_is_the_layers_backwards_and_refuses_what_is_not_di
     with pytest.raises(ValueError, match="lists no layers"):
         es.teardown({**life, "layers": []})
     assert run(SCRIPTS / "environment_sequence.py", "--down", "../etc").returncode == 1
+
+
+def listing(tmp_path, aws=(), states=(), azure=None, gcp=None):
+    (tmp_path / "aws-eu-west-2.json").write_text(json.dumps({"ResourceTagMappingList": [{"ResourceARN": a} for a in aws]}))
+    (tmp_path / "aws-kms-states.txt").write_text("".join(f"{a} {s}\n" for a, s in states))
+    if azure is not None:
+        (tmp_path / "azure.json").write_text(json.dumps(azure))
+    if gcp is not None:
+        (tmp_path / "gcp.json").write_text(json.dumps(gcp))
+    return tmp_path
+
+
+KEY = "arn:aws:kms:eu-west-2:123456789012:key/0a1b2c3d-0000-1111-2222-333344445555"
+BUCKET = "arn:aws:s3:::secret-bucket-name"
+
+
+def test_nothing_left_passes_and_names_only_what_was_checked(tmp_path):
+    r = run(SCRIPTS / "count_leftovers.py", "count", "europe", listing(tmp_path))
+    assert r.returncode == 0 and "AWS: 0 left" in r.stdout and "Azure: not checked." in r.stdout
+    assert "Nothing is left in what was checked." in r.stdout
+
+
+def test_a_key_waiting_to_be_deleted_is_not_a_leftover_but_any_other_resource_is(tmp_path):
+    d = listing(tmp_path, aws=[KEY, BUCKET], states=[(KEY, "PendingDeletion")])
+    r = run(SCRIPTS / "count_leftovers.py", "count", "europe", d)
+    assert r.returncode == 1 and "AWS: 1 left, 1 key(s) waiting to be deleted." in r.stdout
+    d = listing(tmp_path, aws=[KEY], states=[(KEY, "Enabled")])
+    assert run(SCRIPTS / "count_leftovers.py", "count", "europe", d).returncode == 1
+
+
+def test_azure_groups_count_only_when_they_carry_this_environment(tmp_path):
+    d = listing(tmp_path, azure=[{"name": "rg-a", "tags": {"ledger_environment": "europe"}}, {"name": "rg-b", "tags": {"ledger_environment": "uk"}}, {"name": "rg-c"}])
+    r = run(SCRIPTS / "count_leftovers.py", "count", "europe", d)
+    assert r.returncode == 1 and "Azure: 1 resource group(s) left." in r.stdout
+
+
+def test_google_key_rings_and_keys_are_expected_to_remain(tmp_path):
+    label = {"ledger_environment": "europe"}
+    gcp = [
+        {"assetType": "cloudkms.googleapis.com/KeyRing", "labels": label},
+        {"assetType": "cloudkms.googleapis.com/CryptoKey", "labels": label},
+        {"assetType": "compute.googleapis.com/Instance", "labels": label},
+        {"assetType": "compute.googleapis.com/Instance", "labels": {"ledger_environment": "uk"}},
+    ]
+    r = run(SCRIPTS / "count_leftovers.py", "count", "europe", listing(tmp_path, gcp=gcp))
+    assert r.returncode == 1 and "Google Cloud: 1 left, 2 key ring(s) and key(s) that cannot be deleted." in r.stdout
+    only_keys = [g for g in gcp[:2]]
+    assert run(SCRIPTS / "count_leftovers.py", "count", "europe", listing(tmp_path, gcp=only_keys)).returncode == 0
+
+
+def test_the_counts_never_print_an_address_a_name_or_an_error_text(tmp_path):
+    d = listing(tmp_path, aws=[KEY, BUCKET], azure=[{"name": "rg-secret-name", "tags": {"ledger_environment": "europe"}}], gcp=[{"name": "//secret/name", "assetType": "x", "labels": {"ledger_environment": "europe"}}])
+    r = run(SCRIPTS / "count_leftovers.py", "count", "europe", d)
+    for secret in ("123456789012", "secret-bucket-name", "rg-secret-name", "//secret", "0a1b2c3d"):
+        assert secret not in r.stdout + r.stderr, secret
+    (tmp_path / "aws-eu-west-2.json").write_text('{"password": "hunter2"')
+    broken = run(SCRIPTS / "count_leftovers.py", "count", "europe", tmp_path)
+    assert broken.returncode == 3 and "hunter2" not in broken.stdout + broken.stderr
+    assert run(SCRIPTS / "count_leftovers.py", "count", "../etc", tmp_path).returncode == 2
+
+
+def test_the_regions_to_ask_come_from_the_geography():
+    r = run(SCRIPTS / "count_leftovers.py", "regions", "europe")
+    geos = json.loads((ROOT / "infra" / "geos.json").read_text())["geos"]
+    assert r.stdout.split() == geos["europe"]["aws"]
+
+
+def test_the_listing_script_refuses_a_bad_name_and_prints_nothing():
+    r = subprocess.run([str(SCRIPTS / "leftover_listing.sh"), "../x"], capture_output=True, text=True, env={"OUT": "/tmp/x", "PATH": "/usr/bin:/bin"}, cwd=ROOT)
+    assert r.returncode == 2 and r.stdout == "" and r.stderr == ""
