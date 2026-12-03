@@ -18,6 +18,10 @@ IDENTIFYING = {
     "AWS_ROLE_ARN", "AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID",
     "GCP_WORKLOAD_IDENTITY_PROVIDER", "GCP_SERVICE_ACCOUNT", "TOFU_BACKEND_CONFIG", "PLAN_STORE",
     "AZURE_KEY_VAULT_NAME", "AZURE_KEY_VAULT_RESOURCE_GROUP",
+    # S-08: the Databricks account-level credential, named one by one in a single step
+    # (tests/test_databricks_credential.py checks where it may be read).
+    "DATABRICKS_AWS_HOST", "DATABRICKS_AWS_CLIENT_ID", "DATABRICKS_AWS_OAUTH_SECRET",
+    "DATABRICKS_AZURE_HOST", "DATABRICKS_AZURE_CLIENT_ID", "DATABRICKS_AZURE_OAUTH_SECRET",
 }
 # The only variables: public anyway (infra/geos.json and the docs).
 PLAIN_VARIABLES = {"AWS_REGION", "TOFU_STATE_KEY_NAME"}

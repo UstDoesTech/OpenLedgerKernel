@@ -229,6 +229,26 @@ A managed cell's API signs in as its machine's identity, so its database needs o
 - **What it prints.** One line of counts, `managed role: statements run: 10, failed: 0`. A failure names the step, never the database's own words, a host, a role or a token.
 - **What is not built yet.** The workflow that runs it with the administrator's secret and an approval, Azure, Google Cloud and Lakebase (K-24cb).
 
+## The Databricks account-level credential
+
+The workspace layers make Databricks workspaces, so their provider needs an account-level credential. Only two layers get one: `workspace-aws` and `workspace-azure`. `scripts/databricks_credential.py` runs `tofu plan` and `tofu apply` for those layers with the credential of the layer's own cloud in their environment, and nowhere else. It writes no file and prints nothing. Any other layer gets nothing, even when the secrets exist. `infra-environment` does not read it yet (see S-08's follow-up), so the workspace layers are applied through `infra-apply` for now.
+
+There are two accounts, one for each cloud (D-26). Set these secrets on the environment that holds the principal:
+
+| Secret | What it is |
+| --- | --- |
+| `DATABRICKS_AWS_HOST`, `DATABRICKS_AZURE_HOST` | The account console address, starting `https://`. |
+| `DATABRICKS_AWS_CLIENT_ID`, `DATABRICKS_AZURE_CLIENT_ID` | The application id of an account-level service principal. |
+| `DATABRICKS_AWS_OAUTH_SECRET`, `DATABRICKS_AZURE_OAUTH_SECRET` | Optional. Leave it out to sign in by workload identity federation instead. |
+
+The two environments hold different principals. `infra-apply` holds the one that can make workspaces, keys and principals, and it is behind the approval. `infra-plan` holds a read-only one (an account viewer), so that a plan can refresh state but never change anything. Neither is ever a variable, a value in a layer, or in a log. The account id and the owner's email address are OpenTofu inputs, the first a variable and the second a `TF_VAR_` secret (D-26).
+
+**What it may do.** Create and delete workspaces, their storage and network configurations, keys and private access settings in its own account, and create service principals with their grants and federation policies. It cannot see other accounts and it has no cloud credentials.
+
+**Federation first.** Prefer no secret: make a federation policy on the principal that trusts this repository's `infra-apply` environment, with the same subject as in the cloud trust sections above, and leave the client secret out. The run then signs in with its own GitHub token.
+
+**How to rotate it.** If you use a client secret, make a new one for the same principal in the account console, set it on the environment, run a plan, then delete the old one. Do it at least every ninety days and whenever someone who could read the environment's secrets leaves. If you suspect a leak, delete the principal's secrets first, then rotate.
+
 ## Running it
 
 **Actions, `infra-apply`, Run workflow**, on `main`. Start with `plan` on the first layer. The summary shows the counts and a fingerprint. **Read the plan** in the plan store:
