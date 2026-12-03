@@ -251,6 +251,12 @@ If it says "the plan changed since it was shown", nothing was applied. Read why,
 4. It stops at an image that is not in the registry yet, and says which. Run `publish-images` for it, then run `infra-environment` again. If the digest in `infra/images.json` is new, merge the pull request that adds it first. It checks the AWS registry only, as a sign that `publish-images` has run.
 5. To carry on after any stop, run it again. Layers that are finished have nothing to change.
 
+### Tearing a disposable environment down (`infra-environment`, `down`)
+
+Run it with `action` set to `down` and the environment's name typed again in `confirm`. It works only if `infra/envs/<env>/lifecycle.json` marks the environment `disposable`, and it waits for the approval of `infra-apply`. `list` with `down` shows the layers in reverse order first.
+
+For each layer, last first, it plans and refuses to go on if the layer's state no longer matches its code (it says to run `up` first, which brings the protections into line, because a protection that is still on would stop the destroy half way). It then plans a destroy, refuses it if that would add, change or replace anything, and applies the saved destroy plan. A layer with nothing left is skipped, so after any stop you run it again to carry on. It destroys real resources, so only a person dispatches it and no agent ever does.
+
 Do not run `infra-apply` on the same environment while this runs: they share state. One job may run for six hours at most, and the AWS session lasts four, so a very slow environment may need a second run. The first layers finished are skipped.
 
 `publish-images` copies one image (`etcd` or `postgres`) from `infra/images.json` to the three registries by digest, and fails unless each registry gives back exactly that digest. Publish `postgres` after the `cell-first` layer and `etcd` after the `registries` layer.

@@ -1,4 +1,4 @@
-"""The Up workflow for a whole environment keeps the guards of infra-apply (I-04c, D-27).
+"""The Up and Down workflows for a whole environment keep the guards of infra-apply (I-04c, I-04d, D-27).
 
 These read .github/workflows/infra-environment.yml as data, and run its two small scripts on made-up
 input. They do not run the workflow.
@@ -24,6 +24,10 @@ def steps(job):
     return WF["jobs"][job]["steps"]
 
 
+def reverse_loop() -> str:
+    return next(s for s in steps("down") if s.get("name") == "Work through the environment in reverse")["run"]
+
+
 def loop() -> str:
     return next(s for s in steps("up") if s.get("name") == "Work through the environment")["run"]
 
@@ -40,13 +44,14 @@ def test_both_jobs_run_only_from_main_and_only_for_the_owner():
         assert "github.actor == github.repository_owner" in job["if"]
 
 
-def test_up_waits_for_one_approval_after_the_list_and_nothing_else_asks():
+def test_up_and_down_each_wait_for_one_approval_after_the_list_and_nothing_else_asks():
     jobs = WF["jobs"]
-    assert jobs["up"]["environment"] == "infra-apply"
-    assert jobs["up"]["needs"] == "list"
-    assert "inputs.action == 'up'" in jobs["up"]["if"]
+    for name in ("up", "down"):
+        assert jobs[name]["environment"] == "infra-apply"
+        assert jobs[name]["needs"] == "list"
+        assert f"inputs.action == '{name}'" in jobs[name]["if"]
     assert "environment" not in jobs["list"], "the list job holds no secret and asks for no approval"
-    assert [name for name, job in jobs.items() if "environment" in job] == ["up"]
+    assert [name for name, job in jobs.items() if "environment" in job] == ["up", "down"]
 
 
 def test_the_list_job_has_no_cloud_access_and_no_secret():
@@ -57,7 +62,7 @@ def test_the_list_job_has_no_cloud_access_and_no_secret():
 
 def test_inputs_reach_scripts_only_through_the_environment_and_are_checked():
     assert "${{ inputs." not in re.sub(r"(?m)^\s*(INPUT_\w+|group):.*$", "", CODE)
-    for name in ("list", "up"):
+    for name in ("list", "up", "down"):
         check = next(s for s in steps(name) if s.get("name") == "Check the inputs")["run"]
         assert "[a-z][a-z0-9-]{0,30}" in check
         assert "deployment.json" in check and "lifecycle.json" in check
@@ -118,7 +123,7 @@ def test_nothing_prints_a_plan_an_identifier_or_an_output():
 
 
 def test_the_summary_holds_only_layer_names_counts_and_the_run_id():
-    written = [l.strip() for l in loop().splitlines() if "GITHUB_STEP_SUMMARY" in l]
+    written = [l.strip() for l in loop().splitlines() + reverse_loop().splitlines() if "GITHUB_STEP_SUMMARY" in l]
     assert written
     for line in written:
         assert not re.search(r"\$(ROOT|LOG_DIR|BACKEND|PLAN_STORE|AWS|AZURE|GCP|TF_VAR)", line), line
@@ -129,27 +134,30 @@ def test_the_summary_holds_only_layer_names_counts_and_the_run_id():
 def test_no_cloud_secret_is_stored_and_only_tf_var_secrets_pass_to_opentofu():
     for bad in ("AZURE_CLIENT_SECRET", "ARM_CLIENT_SECRET", "az login", "AWS_SECRET_ACCESS_KEY", "--default-action"):
         assert bad not in TEXT, bad
-    run = next(s for s in steps("up") if s.get("name") == "Pass the TF_VAR_ secrets to OpenTofu")["run"]
-    assert 'name.startswith("TF_VAR_")' in run
-    env = WF["jobs"]["up"]["env"]
-    for name in ("BACKEND_CONFIG", "PLAN_STORE", "AWS_ROLE_ARN"):
-        assert env[name].startswith("${{ secrets.")
+    for job in ("up", "down"):
+        run = next(s for s in steps(job) if s.get("name") == "Pass the TF_VAR_ secrets to OpenTofu")["run"]
+        assert 'name.startswith("TF_VAR_")' in run
+        env = WF["jobs"][job]["env"]
+        for name in ("BACKEND_CONFIG", "PLAN_STORE", "AWS_ROLE_ARN"):
+            assert env[name].startswith("${{ secrets.")
 
 
-def test_the_key_vault_is_opened_for_the_run_only_and_closed_even_after_a_failure():
-    order = [s.get("name") for s in steps("up")]
-    opener = next(s for s in steps("up") if s.get("name") == "Open the Azure Key Vault to this run")
-    closer = steps("up")[-1]
+@pytest.mark.parametrize("job", ["up", "down"])
+def test_the_key_vault_is_opened_for_the_run_only_and_closed_even_after_a_failure(job):
+    order = [s.get("name") for s in steps(job)]
+    opener = next(s for s in steps(job) if s.get("name") == "Open the Azure Key Vault to this run")
+    closer = steps(job)[-1]
     assert closer["name"] == "Close the Azure Key Vault again" and "always()" in closer["if"]
     assert order.index("Azure (federated)") < order.index(opener["name"]) < order.index("Pass the TF_VAR_ secrets to OpenTofu")
     assert '"$ip/32"' in opener["run"] and '"$RUNNER_IP/32"' in closer["run"] and "-o none" in opener["run"] + closer["run"]
     assert "0.0.0.0" not in opener["run"] + closer["run"]
 
 
-def test_logs_are_kept_before_the_vault_closes_even_after_a_failure():
-    keep = steps("up")[-2]
+@pytest.mark.parametrize("job", ["up", "down"])
+def test_logs_are_kept_before_the_vault_closes_even_after_a_failure(job):
+    keep = steps(job)[-2]
     assert keep["name"].startswith("Keep the logs") and keep["if"] == "always()"
-    assert keep["run"] == "scripts/keep_logs.sh up"
+    assert keep["run"] == f"scripts/keep_logs.sh {job}"
 
 
 def test_third_party_actions_are_pinned_to_a_commit_and_permissions_are_least():
@@ -158,7 +166,8 @@ def test_third_party_actions_are_pinned_to_a_commit_and_permissions_are_least():
             if "uses" in s:
                 assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40}", s["uses"]), s["uses"]
     assert WF["permissions"] == {"contents": "read"}
-    assert WF["jobs"]["up"]["permissions"] == {"contents": "read", "id-token": "write"}
+    for job in ("up", "down"):
+        assert WF["jobs"][job]["permissions"] == {"contents": "read", "id-token": "write"}
     assert "id-token" not in WF["jobs"]["list"]["permissions"]
 
 
@@ -166,6 +175,66 @@ def test_the_scripts_are_covered_by_the_code_owners():
     owners = (ROOT / ".github" / "CODEOWNERS").read_text()
     for path in ("/scripts/plan_gate.py", "/scripts/environment_sequence.py", "/scripts/image_published.sh"):
         assert re.search(rf"(?m)^{re.escape(path)}\s+@UstDoesTech$", owners), path
+
+
+# --- Down ---
+
+def test_down_needs_the_typed_name_and_a_disposable_environment_before_anything_else():
+    check = next(s for s in steps("down") if s.get("name") == "Check the inputs")["run"]
+    assert '[ "$INPUT_CONFIRM" = "$INPUT_ENV" ]' in check
+    assert 'scripts/environment_sequence.py --down "$INPUT_ENV"' in check
+    assert WF["jobs"]["down"]["env"]["INPUT_CONFIRM"] == "${{ inputs.confirm }}"
+    assert "INPUT_CONFIRM" not in WF["jobs"]["up"]["env"]
+    # Nothing that touches the cloud comes before the check.
+    order = [s.get("name") for s in steps("down")]
+    assert order.index("Check the inputs") < order.index("AWS (federated)")
+
+
+def test_down_destroys_each_layer_only_from_a_saved_destroy_plan_the_gate_allowed():
+    run = reverse_loop()
+    applies = [l.strip() for l in run.splitlines() if re.search(r"\btofu\b.* apply ", l)]
+    assert len(applies) == 1 and applies[0].endswith('apply -no-color -input=false "$RUNNER_TEMP/tfplan"'), applies
+    assert "plan -destroy -no-color -input=false" in run
+    assert "plan_gate.py --destroy" in run and "plan_gate.py --current" in run
+    assert run.index("plan_gate.py --current") < run.index("plan -destroy") < run.index("plan_gate.py --destroy") < run.index("apply -no-color")
+    cases = dict(re.findall(r"^\s*(0|10|20|\*)\)\n(.*?);;", run, flags=re.M | re.S))
+    assert "destroy-$name" in cases["0"] and "exit" not in cases["10"] and "exit 1" in cases["20"] and "tofu" not in cases["20"]
+
+
+def test_down_stops_at_a_layer_whose_state_no_longer_matches_its_code_and_says_what_to_do():
+    run = reverse_loop()
+    block = run[run.index("plan_gate.py --current"):run.index("plan -destroy")]
+    assert 'if [ "$rc" -ne 0 ]' in block and "exit 1" in block and "with up" in block
+
+
+def test_down_is_resumable_and_goes_in_reverse():
+    run = reverse_loop()
+    assert "-reconfigure" in run and "nothing left to destroy" in run
+    assert 'environment_sequence.py --down "$INPUT_ENV"' in run
+
+
+def test_down_prints_no_plan_identifier_or_output_and_every_tofu_command_is_quiet():
+    for line in re.sub(r"\\\n\s*", " ", reverse_loop()).splitlines():
+        line = line.strip()
+        assert not re.search(r"\b(cat|head|tail|tee|less|more|sed|awk|jq)\b", line), line
+        if re.search(r"\btofu\b.*\b(init|plan|show|apply|output|state)\b", line):
+            assert line.startswith("scripts/quiet.sh "), line
+            if " tofu -chdir" in line and " show " not in line:
+                assert "-no-color" in line and "-input=false" in line, line
+    assert 'rm -f "$RUNNER_TEMP/plan.json"' in reverse_loop()
+
+
+def test_the_list_shows_the_reverse_order_for_down():
+    show = next(s for s in steps("list") if s.get("name") == "Show the order")["run"]
+    assert 'environment_sequence.py --down --summary "$INPUT_ENV"' in show
+    assert WF["jobs"]["list"]["env"]["INPUT_ACTION"] == "${{ inputs.action }}"
+
+
+def test_only_a_person_can_name_the_environment_and_there_is_one_environment_for_each_run():
+    inputs = WF.get("on", WF.get(True))["workflow_dispatch"]["inputs"]
+    assert inputs["env"]["type"] == "string" and inputs["confirm"]["required"] is False
+    assert inputs["action"]["options"] == ["list", "up", "down"]
+    assert not re.search(r"for (env|e) in|--all|matrix", CODE)
 
 
 # --- The scripts, on made-up input. ---
@@ -231,3 +300,40 @@ def test_the_sequence_refuses_a_bad_name_and_a_missing_digest(tmp_path, monkeypa
 def test_the_image_check_refuses_an_unknown_image_and_prints_nothing():
     r = subprocess.run([str(SCRIPTS / "image_published.sh"), "flatcar"], capture_output=True, text=True, env={"ROOT": "x", "PATH": "/usr/bin:/bin"}, cwd=ROOT)
     assert r.returncode == 2 and r.stdout == "" and r.stderr == ""
+
+
+@pytest.mark.parametrize(
+    "mode, actions, code",
+    [
+        ("--current", [["create"]], 0),
+        ("--current", [], 0),
+        ("--current", [["update"]], 20),
+        ("--current", [["create", "delete"]], 20),
+        ("--current", [["delete"]], 20),
+        ("--destroy", [["delete"], ["delete"]], 0),
+        ("--destroy", [], 10),
+        ("--destroy", [["no-op"]], 10),
+        ("--destroy", [["create"]], 20),
+        ("--destroy", [["update"]], 20),
+        ("--destroy", [["delete"], ["delete", "create"]], 20),
+    ],
+)
+def test_the_down_gates(tmp_path, mode, actions, code):
+    r = run(SCRIPTS / "plan_gate.py", mode, plan(tmp_path, *actions))
+    assert r.returncode == code
+    assert "secret.name" not in r.stdout + r.stderr
+
+
+def test_the_reverse_sequence_is_the_layers_backwards_and_refuses_what_is_not_disposable(tmp_path):
+    r = run(SCRIPTS / "environment_sequence.py", "--down", "europe")
+    life = json.loads((ROOT / "infra/envs/europe/lifecycle.json").read_text())
+    assert r.returncode == 0 and [l.split()[1] for l in r.stdout.splitlines()] == list(reversed(life["layers"]))
+    assert "step" not in r.stdout
+    sys.path.insert(0, str(SCRIPTS))
+    import environment_sequence as es
+
+    with pytest.raises(ValueError, match="not mark this environment disposable"):
+        es.teardown({**life, "disposable": False})
+    with pytest.raises(ValueError, match="lists no layers"):
+        es.teardown({**life, "layers": []})
+    assert run(SCRIPTS / "environment_sequence.py", "--down", "../etc").returncode == 1
