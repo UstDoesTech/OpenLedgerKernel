@@ -33,3 +33,13 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "databricks" {
+  description = "Set only when a Lakebase cell in AWS needs its Databricks workspace. The subnets for the two endpoints (the API tier's), the API tier's security group, which is the only client, and whether private DNS names are on. Null makes nothing."
+  type = object({
+    subnet_ids               = list(string)
+    client_security_group_id = string
+    private_dns              = optional(bool, true)
+  })
+  default = null
+}

@@ -32,3 +32,8 @@ output "azure_key_vault_resource_group_name" {
   description = "The Key Vault's resource group: the AZURE_KEY_VAULT_RESOURCE_GROUP variable of the GitHub environments."
   value       = azurerm_key_vault.this.resource_group_name
 }
+
+output "databricks_endpoint_ids" {
+  description = "The Databricks workspace and performance-intensive endpoints, empty unless databricks_private_link is on. The workspace layer registers them."
+  value       = module.private_access_aws.databricks_endpoint_ids
+}

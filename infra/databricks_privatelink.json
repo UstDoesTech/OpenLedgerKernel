@@ -1,0 +1,9 @@
+{
+  "source": "https://docs.databricks.com/aws/en/resources/ip-domain-region, the PrivateLink VPC endpoint services table. A person checks these against the table before the first apply (I-01wb).",
+  "aws": {
+    "eu-west-2": {
+      "workspace": "com.amazonaws.vpce.eu-west-2.vpce-svc-01148c7cdc1d1326c",
+      "performance_intensive": "com.amazonaws.vpce.eu-west-2.vpce-svc-000fc680ee188fcf6"
+    }
+  }
+}

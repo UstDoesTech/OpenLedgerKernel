@@ -496,7 +496,7 @@ flowchart LR
 | **S-08** Let the credentialed workflow apply Databricks account-level layers | Security and compliance | S-07 | D-26 | S | Agent | Done |
 | **S-09** Let infra-environment give the Databricks provider its credential | Security and compliance | S-08 | D-26 | S | Agent | To do |
 | **I-01wa** Move the proving deployment's environment to the UK geography | Infrastructure | I-01vb | D-25 | M | Agent | Done |
-| **I-01wb** Network a Lakebase cell's Databricks workspace on AWS | Infrastructure | I-01wa | D-26 | M | Agent | To do |
+| **I-01wb** Network a Lakebase cell's Databricks workspace on AWS | Infrastructure | I-01wa | D-26 | M | Agent | In progress |
 | **I-01wc** Create the Databricks workspace on AWS with Private Link and a customer-managed key | Infrastructure | I-01wb, S-08 | D-26 | M | Agent | To do |
 | **I-01wd** Create the Databricks workspace on Azure with Private Link and a customer-managed key | Infrastructure | I-01wa, S-08 | D-26 | M | Agent | To do |
 | **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd | D-24, D-26 | M | Agent | To do |
