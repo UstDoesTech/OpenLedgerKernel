@@ -132,8 +132,13 @@ decisions:
   outcome: For a managed cell, including Lakebase, the application role is an identity that the cell's own cloud or Databricks assigns to a database role, with no password. That is a managed identity, a service account, an IAM role or a service principal. The API signs in as that identity and gets a short-lived token from its machine's own identity when it connects. The administrator's credential is never copied to the API or into any secret the API reads. Self-hosted cells keep D-19. (Ust Oldfield, 2026-11-25)
 - id: D-25
   title: Where the first Lakebase cell runs
-  status: open
+  status: decided
   proposed: Azure UK South for the UK geography, which is the one UK region where Lakebase is offered on a cloud the kernel already proves. AWS London (eu-west-2) is the other choice and is also offered. The Europe geography uses Azure North Europe. Lakebase is not offered in AWS Stockholm (eu-north-1), where the proving AWS cell runs, nor in Google Cloud London or Finland, so those cells stay on their managed database. A Lakebase cell is refused in any region where Lakebase is not offered (I-01vf).
+  outcome: The proving deployment moves to the UK geography, so its AWS cell runs in London (eu-west-2) and its Azure cell in UK South. Google Cloud stays as it is, in London, where Lakebase is not offered, so that cell is self-hosted or managed. The system must run each cell on its own as self-hosted, managed or Lakebase, and any mixture of the three, wherever the cloud and region offer it. (Ust Oldfield, 2026-12-03)
+- id: D-26
+  title: Who creates a cell's Databricks workspace, its networking and its principals
+  status: open
+  proposed: This repository's OpenTofu creates them. For each cloud that has a Lakebase cell, a workspace layer makes one Databricks workspace in the cell's region, with Private Link and a customer-managed key bound to it, the network endpoints that the API machine reaches it by, and one service principal for each Lakebase cell with the grants and the federation policy that let the machine's own identity sign in as it. The layer is applied only by the infra-apply workflow, with an account-level Databricks credential held in its approved environment and never in a variable, a value or a log. The Databricks account id is a variable. A cell that is not Lakebase makes none of this.
 
 tasks:
 - id: F-01
@@ -1405,6 +1410,7 @@ tasks:
   depends_on:
   - I-01vb
   - K-24a
+  - I-01we
   decisions: []
   deliverables:
   - infra/modules/postgres
@@ -1701,6 +1707,190 @@ tasks:
   refs:
   - docs/lakebase-fit.md
   - docs/design.md
+- id: S-08
+  title: Let the credentialed workflow apply Databricks account-level layers
+  phase: P1
+  workstream: S
+  size: S
+  status: todo
+  depends_on:
+  - S-07
+  decisions:
+  - D-26
+  deliverables:
+  - .github/workflows/infra-apply.yml
+  - docs/credentialed-workflows.md
+  - tests/test_infra_apply_workflow.py
+  acceptance:
+  - The infra-apply workflow gives the Databricks provider an account-level service principal credential from its approved environment only, by workload identity federation where the cloud allows it and otherwise a secret in that environment, and no other workflow or step can read it.
+  - A test fails if a step prints the credential or a plan, if the credential is a variable or a value in any layer, or if a pull request or a branch other than main can reach it.
+  - docs/credentialed-workflows.md says what the credential may do and how a person rotates it.
+  notes: Edits a workflow that holds credentials, so a person must review it and no agent merges it. Nothing is applied.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-01wa
+  title: Move the proving deployment's environment to the UK geography
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01vb
+  decisions:
+  - D-25
+  deliverables:
+  - infra/envs/uk
+  - infra/envs/README.md
+  - infra/address_plan.json
+  - tests/test_envs.py
+  acceptance:
+  - An environment uk, with deployment.json naming the geo uk, holds every layer that europe holds now, and europe holds none. The AWS cell is in eu-west-2, the Azure cell in uksouth and the Google Cloud cell in europe-west2, as infra/geos.json lists for uk.
+  - The region guard, the address plan test and a test that every module input is set pass for uk. A test fails if a file under infra/envs names a region of a geo other than its own.
+  - Nothing that names eu-north-1 or northeurope is left outside the europe entry of infra/geos.json and the history, shown by a test. Scripts and tests that name them are updated.
+  - Nothing is applied. The state of the old environment is not touched here (I-01wg).
+  notes: The old AWS cell, its database and its state are in europe, in eu-north-1. Moving is a new set of cells, with no data carried across. Needs a person's review because it touches the layout every workflow reads.
+  refs:
+  - infra/envs/README.md
+  - docs/infrastructure.md
+- id: I-01wb
+  title: Network a Lakebase cell's Databricks workspace on AWS
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01wa
+  decisions:
+  - D-26
+  deliverables:
+  - infra/modules/network-aws
+  - infra/modules/private-access-aws
+  - infra/flows.json
+  - tests/test_network_flows.py
+  acceptance:
+  - The AWS network can make the interface endpoints that Databricks documents for Private Link to its workspace, including the one for performance-intensive services such as Lakebase, with private DNS, in tiers that default to deny. Nothing is made unless a Lakebase cell asks for it.
+  - infra/flows.json names the one allowed flow from the API tier to the workspace endpoint, on the database port, and a test fails if any other flow reaches it or if the endpoint has a route to the internet.
+  - A cell that is not Lakebase gets the same network as today, shown by a test on the plan inputs.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: The network side only. The workspace, key and principals are I-01wc and I-01we. The exact endpoint list comes from the Databricks documentation and is checked by a person against a real account.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
+- id: I-01wc
+  title: Create the Databricks workspace on AWS with Private Link and a customer-managed key
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01wb
+  - S-08
+  decisions:
+  - D-26
+  deliverables:
+  - infra/modules/databricks-workspace-aws
+  - tests/test_databricks_workspace.py
+  acceptance:
+  - A module makes the workspace, its root storage, the cross-account role, the key configuration bound to a key the module makes, and the private access setting, in the cell's region, from an account id given as a variable. It has no Databricks credential as a variable or a value.
+  - The workspace is refused unless Private Link and the key are both set, and its outputs say that they are, so that the Lakebase cell can read them instead of being told (I-01vc). A test checks both.
+  - The role trusts the Databricks account and nothing else, and its policy names the workspace's own resources, shown by a test on the policy text.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Account-level, so it is applied only through the credentialed workflow. Needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
+- id: I-01wd
+  title: Create the Databricks workspace on Azure with Private Link and a customer-managed key
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01wa
+  - S-08
+  decisions:
+  - D-26
+  deliverables:
+  - infra/modules/databricks-workspace-azure
+  - infra/modules/network-azure
+  - infra/modules/private-access-azure
+  - tests/test_databricks_workspace.py
+  acceptance:
+  - A module makes the workspace in the cell's region with its own network, private endpoints for the workspace and for performance-intensive services such as Lakebase, private DNS, public access off and a customer-managed key, with no Databricks credential as a variable or a value.
+  - The workspace is refused unless Private Link and the key are both set, and its outputs say that they are. The API tier's one allowed flow to it is in infra/flows.json, shown by a test.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: The Azure twin of I-01wb and I-01wc. Needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
+- id: I-01we
+  title: Create the Lakebase cell's service principal and its federation inside the workspace
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01wc
+  - I-01wd
+  decisions:
+  - D-24
+  - D-26
+  deliverables:
+  - infra/modules/databricks-principals
+  - infra/modules/api
+  - tests/test_managed_cell_identity.py
+  acceptance:
+  - For each Lakebase cell a module makes one service principal in the cell's workspace, a federation policy that trusts the API machine's own cloud identity (the AWS role or the Azure managed identity) and nothing else, and permission to connect to that cell's project only. It makes no client secret.
+  - Where federation of the machine's identity is not allowed, the module makes the secret into the cell's API secret and never an output or a value, shown by a test. This is K-24bd's fallback, moved here.
+  - The principal is not an administrator of the workspace or the account, and has no grant on any other cell's project, shown by tests.
+  - A cell that is not Lakebase makes none of this, shown by a test. tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Runs inside the workspace, so it is a layer of its own that reads the workspace layer's outputs. The Postgres role that this principal signs in as is K-24bj.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/api-design.md
+- id: I-01wf
+  title: Run each cell as self-hosted, managed or Lakebase, in any mixture
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01we
+  - I-01vf
+  decisions:
+  - D-25
+  deliverables:
+  - infra/envs/uk/cells
+  - infra/envs/uk/databricks
+  - infra/envs/README.md
+  - tests/test_cell_kinds.py
+  acceptance:
+  - cell_kinds takes self_hosted, managed or lakebase for each cloud, and cell_kind sets the default for those it does not name. A databricks layer makes a workspace and a principal for each cloud whose cell is Lakebase, and none for the others.
+  - A test checks every mixture of the three kinds across aws, azure and gcp. The plan inputs are right for each. Lakebase is refused for Google Cloud London and for any region where it is not offered.
+  - Changing one cloud's kind replaces that cell only, shown by a test, and the plan's text says so.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass for every mixture. Nothing is applied.
+  notes: The point of the whole change. Replaces the Lakebase layer that I-01vc described.
+  refs:
+  - infra/envs/README.md
+  - docs/lakebase-fit.md
+- id: I-01wg
+  title: Apply the UK environment and retire the Europe proving cells
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  owner: human
+  depends_on:
+  - I-01wa
+  - I-01wf
+  deliverables:
+  - docs/runbooks/troubleshooting.md
+  acceptance:
+  - A person has applied the uk layers through the credentialed workflows, the AWS cell serves in London, and a person has destroyed the europe layers and their state.
+  - The runbook says how to set up the new account-level credential and how to retire an old environment.
+  notes: Human only. No agent applies or destroys anything.
+  refs:
+  - docs/credentialed-workflows.md
 - id: I-01ve
   title: Bring the managed cells runbook up to date for Azure and Google Cloud
   phase: P1
@@ -2707,7 +2897,7 @@ tasks:
   - docs/credentialed-workflows.md
   - docs/infrastructure.md
 - id: I-01vc
-  title: Europe cells layer, Lakebase cell
+  title: Cells layer, Lakebase cell
   phase: P1
   workstream: I
   size: M
@@ -2715,19 +2905,15 @@ tasks:
   depends_on:
   - I-01vb
   - I-01vf
+  - I-01we
   deliverables:
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - infra/envs/README.md
   acceptance:
-  - The cells layer can run a cell as Databricks Lakebase, taking the tenant's Databricks workspace administrator
-    application id, and the two statements the module cannot check (the workspace uses Private Link, and
-    a customer-managed key configuration is bound to it), as variables with no default.
-  - A test checks that Lakebase is refused unless both statements are true, and that no Databricks credential
-    is a variable or a value.
-  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is
-    applied.
-  notes: Part 3 of I-01v (split). Needs the tenant's Databricks workspace details from a person before
-    it can be applied; the layer can be built and validated without them.
+  - The cells layer can run a cell as Databricks Lakebase, reading the workspace layer's outputs (the workspace, its principal, and that it uses Private Link and a customer-managed key) from its state, not as variables.
+  - A test checks that Lakebase is refused unless the workspace layer's outputs say Private Link and the key are both set, and that no Databricks credential is a variable or a value.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Part 3 of I-01v (split), changed by D-26 (2026-12-03). The workspace is now made by this repository, so the layer no longer takes the workspace's details from a person. I-01wf adds the mixture of kinds.
   refs:
   - docs/credentialed-workflows.md
   - docs/infrastructure.md

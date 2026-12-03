@@ -59,7 +59,8 @@ These are human decisions. A task that lists one can still be built up to its in
 | **D-21** How a person signs in to the kernel's basic UI | Open | A username and password, checked by the API against a list of users in the cell's API secret. Passwords are kept only as Argon2id hashes. A correct password gets a random token that lasts 30 minutes, held in the cell's memory, which the existing bearer check accepts. Repeated failures lock the username out for a minute. A user's tenant and principal come from the list, never from the request. The proving run makes one test user, user@bankofmumanddad.test (a fake domain), with a generated password that a person reads from the cell's secret. The password is never in the repository. This is a stand-in for A-06, which replaces it behind the same trait. | K-21, K-23d, K-22, UI-01 |
 | **D-22** Whether and how a cell's API and page are reachable from the internet | Decided | The AWS cell gets an internet-facing application load balancer, and Azure and Google Cloud stay private. It takes HTTPS only, on a name the owner gives, with a certificate from AWS Certificate Manager, and passes traffic to the API machine over HTTPS on its own port. It takes connections only from ranges the owner lists, with a rate limit from AWS WAF, and none at all until a range is listed. The whole internet (0.0.0.0/0) is refused until each address has its own sign-in limit (K-23d). The page is served by the cell behind it and manages only that cell. The edge subnets and their route to the internet are a tier of their own, so the private tiers never get a route to the internet. (Ust Oldfield, 2026-11-24, in conversation. An agent proposed the shape, and merging the pull request that adds this decision approves it.) | None |
 | **D-24** Who makes a managed cell's application role, and how the API proves who it is | Decided | For a managed cell, including Lakebase, the application role is an identity that the cell's own cloud or Databricks assigns to a database role, with no password. That is a managed identity, a service account, an IAM role or a service principal. The API signs in as that identity and gets a short-lived token from its machine's own identity when it connects. The administrator's credential is never copied to the API or into any secret the API reads. Self-hosted cells keep D-19. (Ust Oldfield, 2026-11-25) | None |
-| **D-25** Where the first Lakebase cell runs | Open | Azure UK South for the UK geography, which is the one UK region where Lakebase is offered on a cloud the kernel already proves. AWS London (eu-west-2) is the other choice and is also offered. The Europe geography uses Azure North Europe. Lakebase is not offered in AWS Stockholm (eu-north-1), where the proving AWS cell runs, nor in Google Cloud London or Finland, so those cells stay on their managed database. A Lakebase cell is refused in any region where Lakebase is not offered (I-01vf). | I-01vf |
+| **D-25** Where the first Lakebase cell runs | Decided | The proving deployment moves to the UK geography, so its AWS cell runs in London (eu-west-2) and its Azure cell in UK South. Google Cloud stays as it is, in London, where Lakebase is not offered, so that cell is self-hosted or managed. The system must run each cell on its own as self-hosted, managed or Lakebase, and any mixture of the three, wherever the cloud and region offer it. (Ust Oldfield, 2026-12-03) | None |
+| **D-26** Who creates a cell's Databricks workspace, its networking and its principals | Open | This repository's OpenTofu creates them. For each cloud that has a Lakebase cell, a workspace layer makes one Databricks workspace in the cell's region, with Private Link and a customer-managed key bound to it, the network endpoints that the API machine reaches it by, and one service principal for each Lakebase cell with the grants and the federation policy that let the machine's own identity sign in as it. The layer is applied only by the infra-apply workflow, with an account-level Databricks credential held in its approved environment and never in a variable, a value or a log. The Databricks account id is a variable. A cell that is not Lakebase makes none of this. | S-08, I-01wb, I-01wc, I-01wd, I-01we |
 <!-- /generated:decisions -->
 
 ## Tasks
@@ -67,7 +68,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-99 of 119 tasks done.
+99 of 127 tasks done.
 
 ```mermaid
 flowchart LR
@@ -141,6 +142,14 @@ flowchart LR
   I_01vf["I-01vf<br/>Refuse a Lakebase cell in a region where Lakebase is not offered"]
   K_24bj["K-24bj<br/>Make a Lakebase cell's application role and give it only the ledger's schema"]
   K_24bk["K-24bk<br/>Prove the API recovers when a Lakebase connection ends"]
+  S_08["S-08<br/>Let the credentialed workflow apply Databricks account-level layers"]
+  I_01wa["I-01wa<br/>Move the proving deployment's environment to the UK geography"]
+  I_01wb["I-01wb<br/>Network a Lakebase cell's Databricks workspace on AWS"]
+  I_01wc["I-01wc<br/>Create the Databricks workspace on AWS with Private Link and a customer-managed key"]
+  I_01wd["I-01wd<br/>Create the Databricks workspace on Azure with Private Link and a customer-managed key"]
+  I_01we["I-01we<br/>Create the Lakebase cell's service principal and its federation inside the workspace"]
+  I_01wf["I-01wf<br/>Run each cell as self-hosted, managed or Lakebase, in any mixture"]
+  I_01wg["I-01wg<br/>Apply the UK environment and retire the Europe proving cells"]
   I_01ve["I-01ve<br/>Bring the managed cells runbook up to date for Azure and Google Cloud"]
   K_25["K-25<br/>Apply the ledger schema to a deployed cell from its API machine"]
   K_23a["K-23a<br/>Edge subnets and a route to the internet on AWS, for the load balancer only"]
@@ -181,7 +190,7 @@ flowchart LR
   I_01u["I-01u<br/>Publish the Postgres node image to each tenant repository"]
   I_01va["I-01va<br/>Europe cells layer, self-hosted cells for the first tenant"]
   I_01vb["I-01vb<br/>Europe cells layer, managed cells"]
-  I_01vc["I-01vc<br/>Europe cells layer, Lakebase cell"]
+  I_01vc["I-01vc<br/>Cells layer, Lakebase cell"]
   I_01l["I-01l<br/>Root environment for the UK geo"]
   I_01f["I-01f<br/>Apply the infrastructure to the three UK accounts"]
   I_02["I-02<br/>Region-to-region latency measurement"]
@@ -269,6 +278,7 @@ flowchart LR
   K_24a --> K_24bc
   I_01vb --> K_24bd
   K_24a --> K_24bd
+  I_01we --> K_24bd
   K_24ba --> K_24ca
   K_24ca --> K_24cc
   K_24d --> K_24cc
@@ -292,6 +302,19 @@ flowchart LR
   K_24bd --> K_24bj
   K_24ca --> K_24bj
   K_24a --> K_24bk
+  S_07 --> S_08
+  I_01vb --> I_01wa
+  I_01wa --> I_01wb
+  I_01wb --> I_01wc
+  S_08 --> I_01wc
+  I_01wa --> I_01wd
+  S_08 --> I_01wd
+  I_01wc --> I_01we
+  I_01wd --> I_01we
+  I_01we --> I_01wf
+  I_01vf --> I_01wf
+  I_01wa --> I_01wg
+  I_01wf --> I_01wg
   I_01vd --> I_01ve
   K_24bd --> I_01ve
   K_24cb --> I_01ve
@@ -350,6 +373,7 @@ flowchart LR
   I_01va --> I_01vb
   I_01vb --> I_01vc
   I_01vf --> I_01vc
+  I_01we --> I_01vc
   I_01e --> I_01l
   I_01kc --> I_01l
   I_01e --> I_01f
@@ -434,7 +458,7 @@ flowchart LR
 | **K-24ba** Let the AWS managed cell's API machine sign in to its database by identity | Infrastructure | I-01vb, K-24a | None | S | Agent | Done |
 | **K-24bb** Let the Azure managed cell's API machine sign in to its database by identity | Infrastructure | I-01vb, K-24a | None | S | Agent | To do |
 | **K-24bc** Let the Google Cloud managed cell's API machine sign in to its database by identity | Infrastructure | I-01vb, K-24a | None | S | Agent | To do |
-| **K-24bd** Let the Lakebase cell's API sign in to its database with a service principal | Infrastructure | I-01vb, K-24a | None | S | Agent | To do |
+| **K-24bd** Let the Lakebase cell's API sign in to its database with a service principal | Infrastructure | I-01vb, K-24a, I-01we | None | S | Agent | To do |
 | **K-24ca** Make the AWS managed cell's application role and give it only the ledger's schema | Ledger kernel | K-24ba | None | M | Agent | Done |
 | **K-24cc** Let an API machine make its managed cell's application role, once | Ledger kernel | K-24ca, K-24d, K-24e | None | M | Agent | Done |
 | **K-24cb** Make the other managed cells' application roles and give them only the ledger's schema | Ledger kernel | K-24ca, K-24bb, K-24bc, K-24bd | None | S | Agent | To do |
@@ -448,6 +472,14 @@ flowchart LR
 | **I-01vf** Refuse a Lakebase cell in a region where Lakebase is not offered | Infrastructure | I-01vb | D-25 | S | Agent | To do |
 | **K-24bj** Make a Lakebase cell's application role and give it only the ledger's schema | Ledger kernel | K-24bd, K-24ca | D-24 | M | Agent | To do |
 | **K-24bk** Prove the API recovers when a Lakebase connection ends | Ledger kernel | K-24a | None | S | Agent | To do |
+| **S-08** Let the credentialed workflow apply Databricks account-level layers | Security and compliance | S-07 | D-26 | S | Agent | To do |
+| **I-01wa** Move the proving deployment's environment to the UK geography | Infrastructure | I-01vb | D-25 | M | Agent | To do |
+| **I-01wb** Network a Lakebase cell's Databricks workspace on AWS | Infrastructure | I-01wa | D-26 | M | Agent | To do |
+| **I-01wc** Create the Databricks workspace on AWS with Private Link and a customer-managed key | Infrastructure | I-01wb, S-08 | D-26 | M | Agent | To do |
+| **I-01wd** Create the Databricks workspace on Azure with Private Link and a customer-managed key | Infrastructure | I-01wa, S-08 | D-26 | M | Agent | To do |
+| **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd | D-24, D-26 | M | Agent | To do |
+| **I-01wf** Run each cell as self-hosted, managed or Lakebase, in any mixture | Infrastructure | I-01we, I-01vf | D-25 | M | Agent | To do |
+| **I-01wg** Apply the UK environment and retire the Europe proving cells | Infrastructure | I-01wa, I-01wf | None | S | Human | To do |
 | **I-01ve** Bring the managed cells runbook up to date for Azure and Google Cloud | Infrastructure | I-01vd, K-24bd, K-24cb, K-24g, K-24i | None | S | Agent | To do |
 | **K-25** Apply the ledger schema to a deployed cell from its API machine | Ledger kernel | K-13 | None | M | Agent | Done |
 | **K-23a** Edge subnets and a route to the internet on AWS, for the load balancer only | Infrastructure | K-20h | D-22 | S | Agent | Done |
@@ -488,7 +520,7 @@ flowchart LR
 | **I-01u** Publish the Postgres node image to each tenant repository | Infrastructure | I-01t, I-01occ | None | M | Agent | Done |
 | **I-01va** Europe cells layer, self-hosted cells for the first tenant | Infrastructure | I-01u, I-01kb | None | M | Agent | Done |
 | **I-01vb** Europe cells layer, managed cells | Infrastructure | I-01va | None | M | Agent | Done |
-| **I-01vc** Europe cells layer, Lakebase cell | Infrastructure | I-01vb, I-01vf | None | M | Agent | To do |
+| **I-01vc** Cells layer, Lakebase cell | Infrastructure | I-01vb, I-01vf, I-01we | None | M | Agent | To do |
 | **I-01l** Root environment for the UK geo | Infrastructure | I-01e, I-01kc | None | M | Agent | To do |
 | **I-01f** Apply the infrastructure to the three UK accounts | Infrastructure | I-01e, I-01l | None | S | Human | To do |
 | **I-02** Region-to-region latency measurement | Infrastructure | I-01f, K-04, R-03 | D-14 | S | Agent | To do |
