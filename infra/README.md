@@ -4,8 +4,8 @@ OpenTofu for three clouds, AWS, Azure and Google Cloud, deployed by geo. Two geo
 
 - **`uk`**: AWS London (`eu-west-2`), Azure UK South and UK West, and Google Cloud London
   (`europe-west2`). This is the production rule: customer and ledger data stays in the UK.
-- **`europe`**: the north Europe region of each cloud, AWS `eu-north-1` (Stockholm), Azure
-  `northeurope` (Dublin) and Google Cloud `europe-north1` (Finland). It exists to **prove the
+- **`europe`**: the north Europe region of each cloud, as `geos.json` lists them. It
+  is kept as a geo, with no environment in it now. It exists to **prove the
   platform** (failover drills, latency, the infrastructure workflow) because the accounts could
   be made there. **No real customer or ledger data goes in it.** The three regions are in
   different countries, so cross-cloud latency is higher than the London design assumes; latency

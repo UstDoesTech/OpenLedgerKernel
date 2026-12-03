@@ -24,7 +24,7 @@ With the setting off there is no such unit, and the machine is exactly as it was
 
 ## 1. Switch the setting on
 
-Add the repository secret `TF_VAR_migrate_database` = `true` (see [How the inputs are given](exposing-the-api-in-aws.md#how-the-inputs-are-given)). Dispatch **`infra-apply`** with `env` = `europe`, `layer` = `api` and `action` = `plan`. Read the plan. It shows nothing replaced, because a machine ignores boot changes. That is expected.
+Add the repository secret `TF_VAR_migrate_database` = `true` (see [How the inputs are given](exposing-the-api-in-aws.md#how-the-inputs-are-given)). Dispatch **`infra-apply`** with `env` = `uk`, `layer` = `api` and `action` = `plan`. Read the plan. It shows nothing replaced, because a machine ignores boot changes. That is expected.
 
 ## 2. Replace the machine
 

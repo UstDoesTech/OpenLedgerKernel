@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BOOT = ROOT / "infra" / "modules" / "api-boot"
 API_AWS = ROOT / "infra" / "modules" / "api" / "aws"
-LAYER = ROOT / "infra" / "envs" / "europe" / "api"
+LAYER = ROOT / "infra" / "envs" / "uk" / "api"
 
 
 def tf(path):

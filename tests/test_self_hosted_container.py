@@ -167,7 +167,7 @@ def test_azure_machines_may_send_https_to_the_endpoints_and_the_endpoints_accept
 
 
 def test_the_private_access_layer_gives_the_cells_the_api_and_the_control_plane_the_rules():
-    text = (ROOT / "infra" / "envs" / "europe" / "private-access" / "main.tf").read_text()
+    text = (ROOT / "infra" / "envs" / "uk" / "private-access" / "main.tf").read_text()
     assert '["cell", "api", "control_plane"]' in text
     assert 'endpoint_cidrs                       = local.plan.azure.subnets["control_plane"]' in text
 

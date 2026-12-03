@@ -261,7 +261,7 @@ def test_nothing_else_of_the_load_balancer_may_be_recreated_with_the_machine(kin
 
 def test_the_guard_names_the_attachment_the_load_balancer_module_really_makes():
     main = (ROOT / "infra" / "modules" / "api-front-aws" / "main.tf").read_text()
-    layer = (ROOT / "infra" / "envs" / "europe" / "api" / "main.tf").read_text()
+    layer = (ROOT / "infra" / "envs" / "uk" / "api" / "main.tf").read_text()
     assert 'resource "aws_lb_target_group_attachment" "api"' in main
     assert "count = local.live" in main[main.index('resource "aws_lb_target_group_attachment"'):][:200]
     assert 'module "front_aws"' in layer and "count  = var.front_domain_name" in layer

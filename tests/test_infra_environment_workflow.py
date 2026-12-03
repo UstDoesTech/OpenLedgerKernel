@@ -276,7 +276,7 @@ def test_the_listing_script_only_lists_and_describes():
 
 
 def test_every_layer_tags_what_it_makes_with_the_environment():
-    envdir = ROOT / "infra" / "envs" / "europe"
+    envdir = ROOT / "infra" / "envs" / "uk"
     for layer in sorted(p.parent for p in envdir.glob("*/main.tf")):
         main = (layer / "main.tf").read_text()
         assert "env_name = basename(dirname(abspath(path.module)))" in (layer / "environment.tf").read_text()
@@ -326,10 +326,10 @@ def test_the_gate_never_echoes_a_file_it_cannot_read(tmp_path):
     assert r.returncode == 1 and "hunter2" not in r.stdout + r.stderr and "explode" not in r.stdout + r.stderr
 
 
-def test_the_sequence_for_the_europe_environment_matches_its_lifecycle_file():
-    r = run(SCRIPTS / "environment_sequence.py", "europe")
+def test_the_sequence_for_the_uk_environment_matches_its_lifecycle_file():
+    r = run(SCRIPTS / "environment_sequence.py", "uk")
     assert r.returncode == 0
-    life = json.loads((ROOT / "infra/envs/europe/lifecycle.json").read_text())
+    life = json.loads((ROOT / "infra/envs/uk/lifecycle.json").read_text())
     assert [l.split()[1] for l in r.stdout.splitlines() if l.startswith("layer ")] == life["layers"]
     lines = r.stdout.splitlines()
     assert lines.index("layer registries") < lines.index("step publish-etcd workflow etcd") < lines.index("layer control-plane")
@@ -342,7 +342,7 @@ def test_the_sequence_refuses_a_bad_name_and_a_missing_digest(tmp_path, monkeypa
     sys.path.insert(0, str(SCRIPTS))
     import environment_sequence as es
 
-    life = json.loads((ROOT / "infra/envs/europe/lifecycle.json").read_text())
+    life = json.loads((ROOT / "infra/envs/uk/lifecycle.json").read_text())
     images = json.loads((ROOT / "infra/images.json").read_text())
     images["api"]["digest"] = "latest"
     with pytest.raises(ValueError, match="image api has no digest"):
@@ -377,8 +377,8 @@ def test_the_down_gates(tmp_path, mode, actions, code):
 
 
 def test_the_reverse_sequence_is_the_layers_backwards_and_refuses_what_is_not_disposable(tmp_path):
-    r = run(SCRIPTS / "environment_sequence.py", "--down", "europe")
-    life = json.loads((ROOT / "infra/envs/europe/lifecycle.json").read_text())
+    r = run(SCRIPTS / "environment_sequence.py", "--down", "uk")
+    life = json.loads((ROOT / "infra/envs/uk/lifecycle.json").read_text())
     assert r.returncode == 0 and [l.split()[1] for l in r.stdout.splitlines()] == list(reversed(life["layers"]))
     assert "step" not in r.stdout
     sys.path.insert(0, str(SCRIPTS))
@@ -406,54 +406,54 @@ BUCKET = "arn:aws:s3:::secret-bucket-name"
 
 
 def test_nothing_left_passes_and_names_only_what_was_checked(tmp_path):
-    r = run(SCRIPTS / "count_leftovers.py", "count", "europe", listing(tmp_path))
+    r = run(SCRIPTS / "count_leftovers.py", "count", "uk", listing(tmp_path))
     assert r.returncode == 0 and "AWS: 0 left" in r.stdout and "Azure: not checked." in r.stdout
     assert "Nothing is left in what was checked." in r.stdout
 
 
 def test_a_key_waiting_to_be_deleted_is_not_a_leftover_but_any_other_resource_is(tmp_path):
     d = listing(tmp_path, aws=[KEY, BUCKET], states=[(KEY, "PendingDeletion")])
-    r = run(SCRIPTS / "count_leftovers.py", "count", "europe", d)
+    r = run(SCRIPTS / "count_leftovers.py", "count", "uk", d)
     assert r.returncode == 1 and "AWS: 1 left, 1 key(s) waiting to be deleted." in r.stdout
     d = listing(tmp_path, aws=[KEY], states=[(KEY, "Enabled")])
-    assert run(SCRIPTS / "count_leftovers.py", "count", "europe", d).returncode == 1
+    assert run(SCRIPTS / "count_leftovers.py", "count", "uk", d).returncode == 1
 
 
 def test_azure_groups_count_only_when_they_carry_this_environment(tmp_path):
-    d = listing(tmp_path, azure=[{"name": "rg-a", "tags": {"ledger_environment": "europe"}}, {"name": "rg-b", "tags": {"ledger_environment": "uk"}}, {"name": "rg-c"}])
-    r = run(SCRIPTS / "count_leftovers.py", "count", "europe", d)
+    d = listing(tmp_path, azure=[{"name": "rg-a", "tags": {"ledger_environment": "uk"}}, {"name": "rg-b", "tags": {"ledger_environment": "other"}}, {"name": "rg-c"}])
+    r = run(SCRIPTS / "count_leftovers.py", "count", "uk", d)
     assert r.returncode == 1 and "Azure: 1 resource group(s) left." in r.stdout
 
 
 def test_google_key_rings_and_keys_are_expected_to_remain(tmp_path):
-    label = {"ledger_environment": "europe"}
+    label = {"ledger_environment": "uk"}
     gcp = [
         {"assetType": "cloudkms.googleapis.com/KeyRing", "labels": label},
         {"assetType": "cloudkms.googleapis.com/CryptoKey", "labels": label},
         {"assetType": "compute.googleapis.com/Instance", "labels": label},
-        {"assetType": "compute.googleapis.com/Instance", "labels": {"ledger_environment": "uk"}},
+        {"assetType": "compute.googleapis.com/Instance", "labels": {"ledger_environment": "other"}},
     ]
-    r = run(SCRIPTS / "count_leftovers.py", "count", "europe", listing(tmp_path, gcp=gcp))
+    r = run(SCRIPTS / "count_leftovers.py", "count", "uk", listing(tmp_path, gcp=gcp))
     assert r.returncode == 1 and "Google Cloud: 1 left, 2 key ring(s) and key(s) that cannot be deleted." in r.stdout
     only_keys = [g for g in gcp[:2]]
-    assert run(SCRIPTS / "count_leftovers.py", "count", "europe", listing(tmp_path, gcp=only_keys)).returncode == 0
+    assert run(SCRIPTS / "count_leftovers.py", "count", "uk", listing(tmp_path, gcp=only_keys)).returncode == 0
 
 
 def test_the_counts_never_print_an_address_a_name_or_an_error_text(tmp_path):
-    d = listing(tmp_path, aws=[KEY, BUCKET], azure=[{"name": "rg-secret-name", "tags": {"ledger_environment": "europe"}}], gcp=[{"name": "//secret/name", "assetType": "x", "labels": {"ledger_environment": "europe"}}])
-    r = run(SCRIPTS / "count_leftovers.py", "count", "europe", d)
+    d = listing(tmp_path, aws=[KEY, BUCKET], azure=[{"name": "rg-secret-name", "tags": {"ledger_environment": "uk"}}], gcp=[{"name": "//secret/name", "assetType": "x", "labels": {"ledger_environment": "uk"}}])
+    r = run(SCRIPTS / "count_leftovers.py", "count", "uk", d)
     for secret in ("123456789012", "secret-bucket-name", "rg-secret-name", "//secret", "0a1b2c3d"):
         assert secret not in r.stdout + r.stderr, secret
     (tmp_path / "aws-eu-west-2.json").write_text('{"password": "hunter2"')
-    broken = run(SCRIPTS / "count_leftovers.py", "count", "europe", tmp_path)
+    broken = run(SCRIPTS / "count_leftovers.py", "count", "uk", tmp_path)
     assert broken.returncode == 3 and "hunter2" not in broken.stdout + broken.stderr
     assert run(SCRIPTS / "count_leftovers.py", "count", "../etc", tmp_path).returncode == 2
 
 
 def test_the_regions_to_ask_come_from_the_geography():
-    r = run(SCRIPTS / "count_leftovers.py", "regions", "europe")
+    r = run(SCRIPTS / "count_leftovers.py", "regions", "uk")
     geos = json.loads((ROOT / "infra" / "geos.json").read_text())["geos"]
-    assert r.stdout.split() == geos["europe"]["aws"]
+    assert r.stdout.split() == geos["uk"]["aws"]
 
 
 def test_the_listing_script_refuses_a_bad_name_and_prints_nothing():

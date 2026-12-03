@@ -725,8 +725,8 @@ tasks:
   - K-13
   - K-15
   deliverables:
-  - infra/envs/europe/api
-  - infra/envs/europe/cell-first
+  - infra/envs/uk/api
+  - infra/envs/uk/cell-first
   - infra/flows.json
   acceptance:
   - A layer of the Europe environment makes one API machine next to each cell on all three clouds from
@@ -756,7 +756,7 @@ tasks:
   deliverables:
   - crates/pki
   - crates/api/src/reload.rs
-  - infra/envs/europe/authority
+  - infra/envs/uk/authority
   - scripts/rotation_manifest.py
   - .github/workflows/rotate-credentials.yml
   - docs/runbooks/rotating-credentials.md
@@ -808,7 +808,7 @@ tasks:
   - K-17
   deliverables:
   - infra/modules/rotation-identity
-  - infra/envs/europe/identities
+  - infra/envs/uk/identities
   - tests
   acceptance:
   - In each cloud the rotation identity may read and add a version to each etcd member's certificate secret, and to no other secret it cannot already reach, shown by tests of the modules and the layer.
@@ -904,7 +904,7 @@ tasks:
   decisions:
   - D-18
   deliverables:
-  - infra/envs/europe/identities
+  - infra/envs/uk/identities
   - infra/modules/rotation-identity
   - infra/rotation-identity.json
   - infra/applier-rights.json
@@ -937,7 +937,7 @@ tasks:
   decisions: []
   deliverables:
   - infra/modules/rotation-identity/aws
-  - infra/envs/europe/identities
+  - infra/envs/uk/identities
   - docs/credentialed-workflows.md
   acceptance:
   - When the state bucket is encrypted with its own key, the role may decrypt with that key and no other,
@@ -1075,7 +1075,7 @@ tasks:
   - K-19c
   decisions: []
   deliverables:
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - infra/modules/postgres
   - docs/self-hosted-postgres.md
   acceptance:
@@ -1157,7 +1157,7 @@ tasks:
   decisions: []
   deliverables:
   - infra/modules/private-access-azure
-  - infra/envs/europe/private-access
+  - infra/envs/uk/private-access
   - docs/runbooks/troubleshooting.md
   acceptance:
   - Each of the cell, API and control plane tiers may send HTTPS, and only HTTPS, to the subnets the private endpoints are in, and those subnets accept HTTPS from those tiers only, shown by a test of the module and the layer.
@@ -1353,7 +1353,7 @@ tasks:
   deliverables:
   - infra/modules/postgres
   - infra/modules/api
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - tests/test_managed_cell_identity.py
   acceptance:
   - A managed AWS cell turns on IAM database authentication and lets the API machine's own role connect as one database role, and no other identity, shown by tests of the modules (an IAM policy with `rds-db:connect` on that one role, and the setting on the cluster).
@@ -1375,7 +1375,7 @@ tasks:
   deliverables:
   - infra/modules/postgres
   - infra/modules/api
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - tests/test_managed_cell_identity.py
   acceptance:
   - A managed Azure cell has an Entra administrator and lets the API machine's managed identity connect as one database role, and no other identity, shown by tests of the modules.
@@ -1397,7 +1397,7 @@ tasks:
   deliverables:
   - infra/modules/postgres
   - infra/modules/api
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - tests/test_managed_cell_identity.py
   acceptance:
   - A managed Google Cloud cell has an IAM database user for the API machine's service account, and no other identity can connect as the role, shown by tests of the modules.
@@ -1420,7 +1420,7 @@ tasks:
   deliverables:
   - infra/modules/postgres
   - infra/modules/api
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - tests/test_managed_cell_identity.py
   acceptance:
   - Lakebase takes a service principal for the API, and a test checks that it gets no long-lived secret on the machine when the workspace allows federation of the machine's own identity. If it does not, the secret is held in the cell's API secret and a test checks that it is never an output or a value.
@@ -1465,7 +1465,7 @@ tasks:
   - crates/api
   - infra/modules/api-boot
   - infra/modules/api/aws
-  - infra/envs/europe/api
+  - infra/envs/uk/api
   - tests/test_managed_role_step.py
   - docs/runbooks/applying-the-ledger-schema.md
   acceptance:
@@ -1610,8 +1610,8 @@ tasks:
   - K-24cc
   decisions: []
   deliverables:
-  - infra/envs/europe/cells/variables.tf
-  - infra/envs/europe/cells/cells.tf
+  - infra/envs/uk/cells/variables.tf
+  - infra/envs/uk/cells/cells.tf
   - tests/test_cells_layer.py
   - docs/runbooks/moving-to-managed-cells.md
   acceptance:
@@ -1738,7 +1738,7 @@ tasks:
   phase: P1
   workstream: I
   size: M
-  status: todo
+  status: done
   depends_on:
   - I-01vb
   decisions:
@@ -1907,7 +1907,7 @@ tasks:
   decisions:
   - D-27
   deliverables:
-  - infra/envs/europe/lifecycle.json
+  - infra/envs/uk/lifecycle.json
   - infra/envs/README.md
   - tests/test_environment_lifecycle.py
   acceptance:
@@ -2060,7 +2060,7 @@ tasks:
   deliverables:
   - crates/api
   - infra/modules/api-boot
-  - infra/envs/europe/api
+  - infra/envs/uk/api
   - tests/test_api_migration_step.py
   - docs/runbooks/applying-the-ledger-schema.md
   acceptance:
@@ -2110,7 +2110,7 @@ tasks:
   - D-22
   deliverables:
   - infra/modules/api-front-aws
-  - infra/envs/europe/api
+  - infra/envs/uk/api
   - tests/test_api_front_aws.py
   acceptance:
   - An internet-facing application load balancer in the edge subnets takes HTTPS on port 443 only, with a certificate from AWS Certificate Manager for a name the person gives, no port 80 listener, and
@@ -2684,10 +2684,10 @@ tasks:
   - I-01m
   - I-01b
   deliverables:
-  - infra/envs/europe
+  - infra/envs/uk
   - infra/envs/README.md
   acceptance:
-  - infra/envs/europe holds deployment.json naming the europe geo and a networks layer at infra/envs/europe/network,
+  - infra/envs/uk holds deployment.json naming the europe geo and a networks layer at infra/envs/uk/network,
     a root configuration with an empty S3 backend block (the infra-apply workflow supplies the settings
     and the state path europe/network), that builds the regions, address plan and the three networks.
   - The root takes its regions only from the regions module, and sets every input the modules take. Nothing
@@ -2711,9 +2711,9 @@ tasks:
   - I-01oa
   - I-01c
   deliverables:
-  - infra/envs/europe
+  - infra/envs/uk
   acceptance:
-  - infra/envs/europe/private-access and infra/envs/europe/interconnect are root configurations with their
+  - infra/envs/uk/private-access and infra/envs/uk/interconnect are root configurations with their
     own state, reading the networks layer's outputs from its state.
   - The tunnels' pre-shared keys come from a variable with no default, so they reach the run as a TF_VAR_
     secret. No secret is in the repository or in any .tfvars file.
@@ -2734,7 +2734,7 @@ tasks:
   - I-01ob
   deliverables:
   - .github/workflows/infra-apply.yml
-  - infra/envs/europe/private-access
+  - infra/envs/uk/private-access
   - docs/credentialed-workflows.md
   acceptance:
   - The Azure Key Vault from I-01ob keeps its private endpoint and no public access for machines, but
@@ -2763,10 +2763,10 @@ tasks:
   - I-01e
   - I-01kc
   deliverables:
-  - infra/envs/europe/control-plane
+  - infra/envs/uk/control-plane
   - infra/envs/README.md
   acceptance:
-  - infra/envs/europe/control-plane is a root configuration with its own state and an empty S3 backend
+  - infra/envs/uk/control-plane is a root configuration with its own state and an empty S3 backend
     block, reading the networks and private access layers from state.
   - It makes what the control plane module takes but does not make: the AWS KMS key and ECR repository,
       the Azure disk encryption set (with its Key Vault key and the role it needs), and the Google Cloud
@@ -2789,10 +2789,10 @@ tasks:
   depends_on:
   - I-01ocb
   deliverables:
-  - infra/envs/europe/cell-first
+  - infra/envs/uk/cell-first
   - infra/envs/README.md
   acceptance:
-  - infra/envs/europe/cell-<name> is a root configuration with its own state, reading the earlier layers
+  - infra/envs/uk/cell-<name> is a root configuration with its own state, reading the earlier layers
     from state, for the first tenant (a ten_ id a person gives).
   - The tenant's own encryption keys on each cloud, its registries or repositories, and the cell administrator
     identities are made. The Postgres image digests are variables with no default. A cell never uses another
@@ -2813,7 +2813,7 @@ tasks:
   - I-01ocb
   deliverables:
   - infra/images.json
-  - infra/envs/europe/control-plane
+  - infra/envs/uk/control-plane
   - tests/test_images_manifest.py
   - docs/credentialed-workflows.md
   acceptance:
@@ -2844,11 +2844,11 @@ tasks:
   depends_on:
   - I-01p
   deliverables:
-  - infra/envs/europe/registries
-  - infra/envs/europe/control-plane
+  - infra/envs/uk/registries
+  - infra/envs/uk/control-plane
   - infra/envs/README.md
   acceptance:
-  - infra/envs/europe/registries is a root configuration with its own state that makes the etcd repository
+  - infra/envs/uk/registries is a root configuration with its own state that makes the etcd repository
     in each cloud (ECR, the Azure registry's repository path and Artifact Registry) with immutable tags,
     so the image can be published before the control plane layer is applied.
   - The control plane layer reads the repositories from that layer's state and no longer makes them. The
@@ -2896,7 +2896,7 @@ tasks:
   - I-01r
   deliverables:
   - .github/workflows/publish-images.yml
-  - infra/envs/europe/registries
+  - infra/envs/uk/registries
   - infra/images.json
   - docs/credentialed-workflows.md
   acceptance:
@@ -2960,7 +2960,7 @@ tasks:
   - infra/images.json gains a postgres entry with the GitHub Container Registry address and the digest
     that I-01t printed (a test checks their form, and that no tag is used to select it).
   - publish-images also copies the Postgres image from that package, by digest, to the repository of each
-    cloud named in the outputs of the cell layer (infra/envs/europe/cell-first, postgres_repositories),
+    cloud named in the outputs of the cell layer (infra/envs/uk/cell-first, postgres_repositories),
     and fails unless every copy has the manifest's digest. Re-running it is safe.
   - The same safety rules as for etcd hold and are tested: environment approval, no stored key, the Azure
       registry opened for the run only.
@@ -2981,11 +2981,11 @@ tasks:
   - I-01u
   - I-01kb
   deliverables:
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - infra/modules/postgres
   - infra/envs/README.md
   acceptance:
-  - infra/envs/europe/cells is a root configuration with its own state, an empty S3 backend block and
+  - infra/envs/uk/cells is a root configuration with its own state, an empty S3 backend block and
     the first tenant's id written once, reading the networks, private access, registries and cell-first
     layers from state. It calls modules/postgres once for each cloud with provider_kind self_hosted, using
     the tenant's own key, repository and administrator from the cell-first layer's outputs and the node
@@ -3015,7 +3015,7 @@ tasks:
   depends_on:
   - I-01va
   deliverables:
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - infra/envs/README.md
   acceptance:
   - The cells layer can run each cloud's cell as the cloud's own managed PostgreSQL (RDS Multi-AZ cluster,

@@ -7,9 +7,9 @@ state, so the `infra-apply` workflow can plan and apply one layer at a time
 
 | Environment | Layers | Geo |
 | --- | --- | --- |
-| `europe` | `network` (I-01oa), `private-access` and `interconnect` (I-01ob), `registries` (I-01q) and `control-plane` (I-01ocb) `cell-first` (I-01occ), the first tenant's keys, repositories and administrators, `cells` (I-01va), the tenant's self-hosted database cells, `api` (K-16), the API machine next to each cell, and `authority` (K-17), the one KMS signing key and the secret for its public certificate, and `identities` (K-19c), the rotate-credentials role, managed identity and service account. | `europe` |
+| `uk` | `network` (I-01oa), `private-access` and `interconnect` (I-01ob), `registries` (I-01q) and `control-plane` (I-01ocb) `cell-first` (I-01occ), the first tenant's keys, repositories and administrators, `cells` (I-01va), the tenant's self-hosted database cells, `api` (K-16), the API machine next to each cell, and `authority` (K-17), the one KMS signing key and the secret for its public certificate, and `identities` (K-19c), the rotate-credentials role, managed identity and service account. | `uk` |
 
-Apply order: `network`, `private-access`, `interconnect`, `registries`, `control-plane`, `cell-first`, `cells`, `api`, `authority`, `identities`. It is written once, in each environment's `lifecycle.json`, with the steps that are not OpenTofu: the etcd image is published between `registries` and `control-plane`, and the postgres and API images after `cell-first`. A test keeps this line, `lifecycle.json` and `docs/infrastructure.md` the same. Destroy in the reverse order. Each later layer reads the networks layer's outputs from its state (`europe/network`).
+Apply order: `network`, `private-access`, `interconnect`, `registries`, `control-plane`, `cell-first`, `cells`, `api`, `authority`, `identities`. It is written once, in each environment's `lifecycle.json`, with the steps that are not OpenTofu: the etcd image is published between `registries` and `control-plane`, and the postgres and API images after `cell-first`. A test keeps this line, `lifecycle.json` and `docs/infrastructure.md` the same. Destroy in the reverse order. Each later layer reads the networks layer's outputs from its state (`uk/network`).
 
 A layer's `backend "s3" {}` block is empty on purpose: the workflow supplies the bucket, region
 and a state path of `<env>/<layer>`. Nothing secret is written in a layer. Secrets reach it as
@@ -19,18 +19,18 @@ Secrets and identifiers a layer takes:
 
 | Layer | Variable | Set as | Notes |
 | --- | --- | --- | --- |
-| `europe/network`, `europe/private-access`, `europe/interconnect` | `azure_subscription_id` | `TF_VAR_azure_subscription_id` secret | The Azure provider needs the subscription named. It is an account identifier, not a credential. |
-| `europe/private-access`, `europe/interconnect` | `state_bucket` | `TF_VAR_state_bucket` secret | The bucket that holds the state, to read the networks layer. It names a bucket, it is not a credential. |
-| `europe/control-plane` | `azure_subscription_id`, `state_bucket` | as above | |
-| `europe/control-plane` | `azure_flatcar_image_id` | `TF_VAR_azure_flatcar_image_id` secret | A resource id of a managed or gallery image in `northeurope`. |
-| `europe/control-plane` | `administrator_ssh_public_key` | `TF_VAR_administrator_ssh_public_key` secret | A public key for the Azure members' administrator. |
-| `europe/cell-first` | `azure_subscription_id`, `state_bucket` | as above | |
-| `europe/cell-first` | `postgres_image_digest` | `TF_VAR_postgres_image_digest` secret | The PostgreSQL node image's digest, `sha256:` and 64 hex digits. No tags. |
-| `europe/cell-first` | `azure_administrator_object_id`, `azure_administrator_name` | `TF_VAR_azure_administrator_object_id`, `TF_VAR_azure_administrator_name` secrets | The Entra group that administers the tenant's PostgreSQL servers. A person makes it (`docs/infrastructure.md`). A group's id and name are not credentials. |
-| `europe/cells` | `azure_subscription_id`, `state_bucket`, `azure_flatcar_image_id`, `administrator_ssh_public_key` | as for the control plane | The same secrets as the control plane. |
-| `europe/api` | `azure_subscription_id`, `state_bucket`, `azure_flatcar_image_id`, `administrator_ssh_public_key` | as for the control plane | The same secrets as the cells. |
-| `europe/api` | `client_cidrs` | a variable, not a secret | Private ranges that may call the API's public port, 8443. None by default. |
-| `europe/interconnect` | `preshared_keys` | `TF_VAR_preshared_keys` secret | The one real secret. A JSON map of tunnel name to key, below. |
+| `uk/network`, `uk/private-access`, `uk/interconnect` | `azure_subscription_id` | `TF_VAR_azure_subscription_id` secret | The Azure provider needs the subscription named. It is an account identifier, not a credential. |
+| `uk/private-access`, `uk/interconnect` | `state_bucket` | `TF_VAR_state_bucket` secret | The bucket that holds the state, to read the networks layer. It names a bucket, it is not a credential. |
+| `uk/control-plane` | `azure_subscription_id`, `state_bucket` | as above | |
+| `uk/control-plane` | `azure_flatcar_image_id` | `TF_VAR_azure_flatcar_image_id` secret | A resource id of a managed or gallery image in `uksouth`. |
+| `uk/control-plane` | `administrator_ssh_public_key` | `TF_VAR_administrator_ssh_public_key` secret | A public key for the Azure members' administrator. |
+| `uk/cell-first` | `azure_subscription_id`, `state_bucket` | as above | |
+| `uk/cell-first` | `postgres_image_digest` | `TF_VAR_postgres_image_digest` secret | The PostgreSQL node image's digest, `sha256:` and 64 hex digits. No tags. |
+| `uk/cell-first` | `azure_administrator_object_id`, `azure_administrator_name` | `TF_VAR_azure_administrator_object_id`, `TF_VAR_azure_administrator_name` secrets | The Entra group that administers the tenant's PostgreSQL servers. A person makes it (`docs/infrastructure.md`). A group's id and name are not credentials. |
+| `uk/cells` | `azure_subscription_id`, `state_bucket`, `azure_flatcar_image_id`, `administrator_ssh_public_key` | as for the control plane | The same secrets as the control plane. |
+| `uk/api` | `azure_subscription_id`, `state_bucket`, `azure_flatcar_image_id`, `administrator_ssh_public_key` | as for the control plane | The same secrets as the cells. |
+| `uk/api` | `client_cidrs` | a variable, not a secret | Private ranges that may call the API's public port, 8443. None by default. |
+| `uk/interconnect` | `preshared_keys` | `TF_VAR_preshared_keys` secret | The one real secret. A JSON map of tunnel name to key, below. |
 
 `TF_VAR_preshared_keys` holds one key for each of these names. Each key is 32 to 64 letters and
 digits, and no two are the same:
@@ -74,18 +74,18 @@ Deny and no standing address. The `infra-apply` workflow adds each run's own add
 away at the end (see [`../../docs/infrastructure.md`](../../docs/infrastructure.md)). Set the
 GitHub variables `AZURE_KEY_VAULT_NAME` and `AZURE_KEY_VAULT_RESOURCE_GROUP` from the layer's
 outputs (`azure_key_vault_name`, `azure_key_vault_resource_group_name`) and give both identities
-their roles on the vault. Then apply `europe/private-access` again to switch the endpoint on.
+their roles on the vault. Then apply `uk/private-access` again to switch the endpoint on.
 
 ## The control plane layer
 
-`europe/registries` makes the private repository for the etcd image in AWS and in Google Cloud
-(the Azure registry is made by `private-access`). `europe/control-plane` makes an encryption key
+`uk/registries` makes the private repository for the etcd image in AWS and in Google Cloud
+(the Azure registry is made by `private-access`). `uk/control-plane` makes an encryption key
 in each cloud, then the five-member etcd cluster over the three clouds. The order is:
 
-1. Apply `europe/registries`.
+1. Apply `uk/registries`.
 2. Copy the etcd image into the three repositories (below). The `etcd_repositories` output of
    the registries layer prints the three destinations.
-3. Plan, then apply `europe/control-plane`. The members pull the image on first boot.
+3. Plan, then apply `uk/control-plane`. The members pull the image on first boot.
 4. Put the certificates into each member's secret (`certificate_secrets` output) and let the
    members restart. The module makes the secrets and never holds their contents.
 
@@ -97,7 +97,7 @@ change a version, change the file in a pull request.
   output of the registries layer) with a tool that keeps the digest, such as `crane copy <source>@<digest>
   <repository>:<tag>`, and check that `crane digest <repository>:<tag>` gives the manifest's
   digest in each. The `publish-images` workflow does this (see `docs/infrastructure.md`):
-  run it from `main` after `europe/registries` is applied.
+  run it from `main` after `uk/registries` is applied.
 - **Flatcar on AWS and Google Cloud.** The layer looks up Flatcar's own published images by the
   release in the manifest: in AWS the Flatcar account's AMI named
   `Flatcar-<channel>-<version>-hvm`, and in Google Cloud the image in the `kinvolk-public`
@@ -113,7 +113,7 @@ that uses it. Both the key and its role assignment need the apply identity's rol
 
 ## The first tenant's cell layer
 
-`europe/cell-first` is for one tenant, `ten_bankofmumanddad` (an example customer), whose id is written in the layer's `main.tf`. Apply it after `control-plane`. It makes what that tenant's database cells need and that nothing else may share:
+`uk/cell-first` is for one tenant, `ten_bankofmumanddad` (an example customer), whose id is written in the layer's `main.tf`. Apply it after `control-plane`. It makes what that tenant's database cells need and that nothing else may share:
 
 | Cloud | Made |
 | --- | --- |
@@ -123,17 +123,17 @@ that uses it. Both the key and its role assignment need the apply identity's rol
 
 Its outputs `aws`, `azure` and `gcp` are what the database cells take as inputs, and `postgres_repositories` says where to copy the node image. The cells themselves follow in a later layer. The control plane's keys and this tenant's keys are separate, and a second tenant gets a layer of its own with its own keys.
 
-To publish the Postgres node image: run `publish-postgres-image` (it prints the digest), put the digest in the `postgres` entry of `infra/images.json` in a pull request, set `TF_VAR_postgres_image_digest` to the same digest, apply `europe/cell-first`, then run `publish-images` with `image` set to `postgres`.
+To publish the Postgres node image: run `publish-postgres-image` (it prints the digest), put the digest in the `postgres` entry of `infra/images.json` in a pull request, set `TF_VAR_postgres_image_digest` to the same digest, apply `uk/cell-first`, then run `publish-images` with `image` set to `postgres`.
 
 ## The first tenant's database cells
 
-`europe/cells` makes one self-hosted PostgreSQL cell in each cloud for the tenant that `cell-first` is for: three nodes in three zones, running the node image as a container. Apply it after `cell-first`, once the Postgres image is published to the tenant's repositories (`publish-images` with `image` set to `postgres`). It makes no key, repository or identity: it uses the tenant's own from `cell-first`, and the private endpoints and DNS zones from `private-access` (`reuse_private_access`). It stops with a message if `cell-first` holds a different image digest from `infra/images.json`.
+`uk/cells` makes one self-hosted PostgreSQL cell in each cloud for the tenant that `cell-first` is for: three nodes in three zones, running the node image as a container. Apply it after `cell-first`, once the Postgres image is published to the tenant's repositories (`publish-images` with `image` set to `postgres`). It makes no key, repository or identity: it uses the tenant's own from `cell-first`, and the private endpoints and DNS zones from `private-access` (`reuse_private_access`). It stops with a message if `cell-first` holds a different image digest from `infra/images.json`.
 
 Its sizes are proving sizes (shared-CPU: `t3.medium`, `Standard_B1ms` (one core, to fit the Azure core quota), `e2-medium`) to keep the bill low. Delete the `machine_sizes` lines to use the module's own size table in production. Its outputs give each cell's private host, port and where its administrator's credential is held, never the credential. A Lakebase form follows.
 
 ## The API machines
 
-`europe/api` makes one small machine next to each of the tenant's database cells, in each cloud, from `modules/api`. Each has a private address in the `api` tier and no public one, an empty secret and an identity that may read that secret, decrypt with the tenant's key and pull the API image, and nothing else. It stops with a message if `cell-first` holds a different API image digest from `infra/images.json`.
+`uk/api` makes one small machine next to each of the tenant's database cells, in each cloud, from `modules/api`. Each has a private address in the `api` tier and no public one, an empty secret and an identity that may read that secret, decrypt with the tenant's key and pull the API image, and nothing else. It stops with a message if `cell-first` holds a different API image digest from `infra/images.json`.
 
 Order, after the cells are applied:
 

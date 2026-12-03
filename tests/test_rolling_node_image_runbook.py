@@ -27,7 +27,7 @@ def test_each_address_passes_the_guard_the_workflow_runs(layer, address):
 
 @pytest.mark.parametrize("layer,address", ROWS)
 def test_each_address_names_modules_and_a_resource_that_exist(layer, address):
-    layer_dir = ROOT / "infra" / "envs" / "europe" / layer
+    layer_dir = ROOT / "infra" / "envs" / "uk" / layer
     assert layer_dir.is_dir(), layer
     parts = re.findall(r"module\.([a-z0-9_]+)(?:\[\d+\])?", address)
     resource = re.search(r"\.([a-z_]+)\.(node|member)\[\d+\]$", address)

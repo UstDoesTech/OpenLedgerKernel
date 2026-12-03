@@ -141,19 +141,19 @@ def test_no_other_module_or_layer_can_make_a_way_to_the_internet():
 
 
 def test_the_api_layer_makes_the_edge_only_when_asked_and_gives_it_only_the_edge_subnets():
-    main = read("envs", "europe", "api", "main.tf")
+    main = read("envs", "uk", "api", "main.tf")
     block = main[main.index('module "edge_aws"'):]
     block = block[: block.index("\n}\n") + 3]
     assert "count  = var.edge_enabled ? 1 : 0" in block
     assert 'subnet_ids = local.network.aws.subnet_ids["edge"]' in block
     assert "local.network.aws.vpc_id" in block
-    variables = read("envs", "europe", "api", "variables.tf")
+    variables = read("envs", "uk", "api", "variables.tf")
     declared = variables[variables.index('variable "edge_enabled"'):]
     assert re.search(r"type\s*=\s*bool", declared) and re.search(r"default\s*=\s*false", declared)
 
 
 def test_the_network_layer_hands_on_the_vpc_and_every_tier_including_edge():
-    out = read("envs", "europe", "network", "outputs.tf")
+    out = read("envs", "uk", "network", "outputs.tf")
     assert "vpc_id" in out and "module.network_aws.subnet_ids" in out
     outputs = read("modules", "network-aws", "outputs.tf")
     assert "keys(var.plan.subnets)" in outputs, "every tier in the plan is handed on, edge included"

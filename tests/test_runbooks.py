@@ -91,7 +91,7 @@ def test_it_separates_the_once_per_account_steps_from_each_environment_and_ends_
 
 
 def test_it_covers_every_step_in_the_lifecycle_file_and_the_confirmation_and_the_check():
-    life = json.loads((ROOT / "infra" / "envs" / "europe" / "lifecycle.json").read_text())
+    life = json.loads((ROOT / "infra" / "envs" / "uk" / "lifecycle.json").read_text())
     for step in life["steps"]:
         if step["by"] == "workflow":
             assert step["workflow"] in TEXT and f"`image` set to" in TEXT

@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BOOT = ROOT / "infra" / "modules" / "api-boot"
 API = ROOT / "infra" / "modules" / "api"
-ENV = ROOT / "infra" / "envs" / "europe" / "api"
+ENV = ROOT / "infra" / "envs" / "uk" / "api"
 MIGRATE = (BOOT / "files" / "ledger-api-migrate.service.tpl").read_text()
 SERVICE = (BOOT / "files" / "ledger-api.service.tpl").read_text()
 MAIN = (BOOT / "main.tf").read_text()

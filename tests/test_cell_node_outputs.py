@@ -6,7 +6,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 POSTGRES = ROOT / "infra" / "modules" / "postgres"
-CELLS = ROOT / "infra" / "envs" / "europe" / "cells"
+CELLS = ROOT / "infra" / "envs" / "uk" / "cells"
 
 # Where each module makes the secret that holds a node's certificates.
 TLS_SECRET = {

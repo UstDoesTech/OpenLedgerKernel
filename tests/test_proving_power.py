@@ -17,7 +17,7 @@ case "$(basename "$0") $*" in
   "aws rds describe-db-clusters"*) [[ "$state" == running ]] && echo available || echo stopped ;;
   "az vm list"*) [[ "$state" == running ]] && printf 'rg\tbankofmumanddad-azure-001-n1\n' || printf 'rg\tbankofmumanddad-azure-001-n1\n' ;;
   "az postgres flexible-server list"*) printf 'rg\tbankofmumanddad-azure-001\tZoneRedundant\n' ;;
-  "gcloud compute instances list"*) echo "bankofmumanddad-gcp-001-n1 europe-north1-a" ;;
+  "gcloud compute instances list"*) echo "bankofmumanddad-gcp-001-n1 europe-west2-a" ;;
   "gcloud sql instances describe"*) [[ "$state" == running ]] && echo ALWAYS || echo NEVER ;;
 esac
 exit 0

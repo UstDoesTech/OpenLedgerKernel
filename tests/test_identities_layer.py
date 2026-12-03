@@ -11,7 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 INFRA = ROOT / "infra"
-LAYER = INFRA / "envs" / "europe" / "identities"
+LAYER = INFRA / "envs" / "uk" / "identities"
 MODULES = INFRA / "modules" / "rotation-identity"
 PERMISSIONS = json.loads((INFRA / "rotation-identity.json").read_text())
 DOC = (ROOT / "docs" / "credentialed-workflows.md").read_text()
@@ -334,7 +334,7 @@ def test_the_layer_takes_the_members_secrets_and_key_from_the_control_plane_and_
     assert 'try(data.terraform_remote_state.control_plane[0].outputs.aws_kms_key_arn, "")' in layer
     variable = re.search(r'variable "control_plane" \{(.*?)\n\}', layer, re.S).group(1)
     assert "type        = bool" in variable and "default     = true" in variable
-    outputs = hcl(INFRA / "envs" / "europe" / "control-plane")
+    outputs = hcl(INFRA / "envs" / "uk" / "control-plane")
     assert 'output "aws_kms_key_arn"' in outputs and "aws_kms_key.control_plane.arn" in outputs
 
 

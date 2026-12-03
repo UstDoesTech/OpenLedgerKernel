@@ -44,23 +44,23 @@ def test_it_sets_only_values_the_workflows_allow():
 
 def test_the_layers_it_names_exist():
     for layer in ["cells", "api"]:
-        assert (ROOT / "infra" / "envs" / "europe" / layer / "main.tf").is_file() or (
-            ROOT / "infra" / "envs" / "europe" / layer / "cells.tf"
+        assert (ROOT / "infra" / "envs" / "uk" / layer / "main.tf").is_file() or (
+            ROOT / "infra" / "envs" / "uk" / layer / "cells.tf"
         ).is_file(), layer
         assert f"`layer` = `{layer}`" in TEXT
     for layer in ["network", "interconnect", "private-access"]:
-        assert (ROOT / "infra" / "envs" / "europe" / layer).is_dir(), layer
+        assert (ROOT / "infra" / "envs" / "uk" / layer).is_dir(), layer
 
 
 def test_the_settings_it_names_exist_with_the_defaults_it_relies_on():
-    variables = (ROOT / "infra" / "envs" / "europe" / "cells" / "variables.tf").read_text()
+    variables = (ROOT / "infra" / "envs" / "uk" / "cells" / "variables.tf").read_text()
     kind = re.search(r'variable "cell_kind" \{(.*?)\n\}', variables, re.S).group(1)
     assert 'default     = "self_hosted"' in kind and "managed" in kind
     protection = re.search(r'variable "deletion_protection" \{(.*?)\n\}', variables, re.S).group(1)
     assert "default     = true" in protection
     for secret in ["TF_VAR_cell_kinds", "TF_VAR_deletion_protection", "TF_VAR_create_database_role", "TF_VAR_migrate_database"]:
         assert f"`{secret}`" in TEXT, secret
-    api = (ROOT / "infra" / "envs" / "europe" / "api" / "variables.tf").read_text()
+    api = (ROOT / "infra" / "envs" / "uk" / "api" / "variables.tf").read_text()
     for name in ["create_database_role", "migrate_database"]:
         assert f'variable "{name}"' in api, name
 
@@ -86,7 +86,7 @@ def test_the_status_table_matches_what_the_code_does():
     for cloud in ["azure", "gcp"]:
         assert "database_resource_id" not in (ROOT / "infra" / "modules" / "api" / cloud / "variables.tf").read_text()
     # The cell kind is one setting: each cell module reads it.
-    cells = (ROOT / "infra" / "envs" / "europe" / "cells" / "cells.tf").read_text()
+    cells = (ROOT / "infra" / "envs" / "uk" / "cells" / "cells.tf").read_text()
     assert cells.count("provider_kind        = local.kinds[") == 3
     assert "cell_kinds" in TEXT and '`{"aws":"managed"}`' in TEXT and "Do not set `cell_kind` to `managed` yet" in TEXT
 
@@ -121,7 +121,7 @@ def test_it_says_what_the_user_gives_up():
     ]:
         assert part in TEXT, part
     # And the claim about the control plane is true: the cells layer has nothing to do with etcd.
-    for source in (ROOT / "infra" / "envs" / "europe" / "cells").glob("*.tf"):
+    for source in (ROOT / "infra" / "envs" / "uk" / "cells").glob("*.tf"):
         body = source.read_text().lower()
         assert "etcd" not in body and "control_plane" not in body, source.name
 
