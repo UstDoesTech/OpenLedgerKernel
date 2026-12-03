@@ -1804,11 +1804,11 @@ tasks:
   - docs/lakebase-fit.md
   - docs/infrastructure.md
 - id: I-01wc
-  title: Create the Databricks workspace on AWS with Private Link and a customer-managed key
+  title: Create the serverless Databricks workspace on AWS with Private Link and a customer-managed key
   phase: P1
   workstream: I
   size: M
-  status: todo
+  status: done
   depends_on:
   - I-01wb
   - S-08
@@ -1818,12 +1818,11 @@ tasks:
   - infra/modules/databricks-workspace-aws
   - tests/test_databricks_workspace.py
   acceptance:
-  - A module makes the workspace, its root storage, the cross-account role, the key configuration bound to a key the module makes, and the private access setting, in the cell's region, from an account id given as a variable. It has no Databricks credential as a variable or a value.
+  - A module makes a serverless workspace, a key configuration bound to a key the module makes, the registrations of the two endpoints from I-01wb, and a private access setting with public access off, in the cell's region, from an account id given as a variable. It has no Databricks credential as a variable or a value. It makes the account owner an administrator of the workspace, and the owner's email address is a variable with no default that is set from a TF_VAR secret, shown by a test that no address is in the module.
   - The workspace is refused unless Private Link and the key are both set, and its outputs say that they are, so that the Lakebase cell can read them instead of being told (I-01vc). A test checks both.
-  - The role trusts the Databricks account and nothing else, and its policy names the workspace's own resources, shown by a test on the policy text.
-  - The account owner's email address is a variable that is set from a TF_VAR secret, with no default and no value in the repository, a log or a test fixture. A test fails if an address appears in the module or the layer.
+  - The key's policy lets this account and the Databricks AWS account use it, for encryption and decryption only, and no other principal, shown by a test on the policy text.
   - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
-  notes: Account-level, so it is applied only through the credentialed workflow. Needs a person's review.
+  notes: Changed on 2026-12-03 by Ust Oldfield's choice. The first version asked for a classic workspace with a cross-account role and a root bucket, but Databricks requires a customer-managed VPC for inbound Private Link on a classic workspace, and a serverless workspace needs no role, bucket or VPC of its own. The layer that applies this module, named workspace-aws so that infra-apply gives it the credential (S-08), is a new task. Account-level, so it is applied only through the credentialed workflow. Needs a person's review.
   refs:
   - docs/credentialed-workflows.md
   - docs/infrastructure.md
