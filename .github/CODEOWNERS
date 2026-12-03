@@ -9,6 +9,8 @@
 /scripts/plan_gate.py             @UstDoesTech
 /scripts/environment_sequence.py  @UstDoesTech
 /scripts/image_published.sh       @UstDoesTech
+/scripts/count_leftovers.py       @UstDoesTech
+/scripts/leftover_listing.sh      @UstDoesTech
 /scripts/replace_guard.py         @UstDoesTech
 /infra/                           @UstDoesTech
 /docs/credentialed-workflows.md   @UstDoesTech

@@ -10,6 +10,7 @@ locals {
 resource "azurerm_resource_group" "this" {
   name     = "${var.name}-identity"
   location = var.location
+  tags     = var.tags
 }
 
 resource "azurerm_user_assigned_identity" "this" {

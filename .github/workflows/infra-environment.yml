@@ -27,6 +27,9 @@ name: infra-environment
 #   the approval of `infra-apply`. It stops at a layer whose state no longer matches its code, because
 #   a protection that is still switched on would block the destroy: run "up" first, which brings the
 #   protections into line.
+# - After "down", a read-only job lists what each cloud still holds under the environment's tag
+#   (ledger_environment) with the plan identity, which cannot change anything. It prints counts only
+#   and fails if anything is left (I-04e).
 # - Do not run infra-apply on the same environment while this runs: they share state and the
 #   state lock, though not a concurrency group.
 #
@@ -425,3 +428,67 @@ jobs:
         run: |
           az keyvault network-rule remove --name "$VAULT" --resource-group "$VAULT_GROUP" --ip-address "$RUNNER_IP/32" --only-show-errors -o none \
             || echo "::warning::could not remove the runner's address from the Key Vault's firewall. Remove it by hand."
+
+  leftovers:
+    name: leftovers (read-only)
+    needs: down
+    if: inputs.action == 'down' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: infra-plan
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      INPUT_ENV: ${{ inputs.env }}
+      PLAN_STORE: ${{ secrets.PLAN_STORE }}
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+      HAS_AZURE: ${{ secrets.AZURE_CLIENT_ID != '' }}
+      HAS_GCP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the inputs
+        run: |
+          set -euo pipefail
+          re='^[a-z][a-z0-9-]{0,30}$'
+          [[ "$INPUT_ENV" =~ $re ]] || { echo "::error::env must match $re"; exit 1; }
+          [ -f "infra/envs/$INPUT_ENV/deployment.json" ] || { echo "::error::infra/envs/$INPUT_ENV/deployment.json is missing"; exit 1; }
+          [[ "$PLAN_STORE" =~ ^s3://[a-z0-9.-]+(/[A-Za-z0-9._/-]*)?$ ]] || { echo "::error::the variable PLAN_STORE must be an s3:// address on this environment"; exit 1; }
+          [ -n "$AWS_ROLE_ARN" ] || { echo "::error::the plan store is in AWS, so AWS_ROLE_ARN must be set on this environment"; exit 1; }
+          echo "LOG_DIR=$RUNNER_TEMP/logs" >> "$GITHUB_ENV"
+      - name: AWS (federated)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 3600
+      - name: Azure (federated)
+        if: env.HAS_AZURE == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Google Cloud (federated)
+        if: env.HAS_GCP == 'true'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - name: Count what is left
+        run: |
+          set -euo pipefail
+          # The listings hold addresses and names, so they go to the log directory and then to the
+          # private plan store. Only the counts reach this log and the summary.
+          export OUT="$LOG_DIR/listings"
+          scripts/quiet.sh leftover-listing scripts/leftover_listing.sh "$INPUT_ENV"
+          {
+            echo "## What is left of \`$INPUT_ENV\`"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/count_leftovers.py count "$INPUT_ENV" "$OUT" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Keep the logs in the plan store
+        if: always()
+        run: scripts/keep_logs.sh leftovers

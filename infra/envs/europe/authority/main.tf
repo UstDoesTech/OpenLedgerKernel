@@ -14,6 +14,10 @@ module "regions" {
 
 provider "aws" {
   region = module.regions.aws[0]
+
+  default_tags {
+    tags = { ledger_environment = local.env_name }
+  }
 }
 
 resource "aws_kms_key" "authority" {
