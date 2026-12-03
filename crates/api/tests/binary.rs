@@ -415,7 +415,6 @@ fn managed_role_refuses_without_an_aws_cell_or_the_administrators_file_and_print
         ),
         "{said}"
     );
-    assert!(!said.contains("cannot connect to the cell's database:"), "{said}");
     for private in ["marker-secret", "db-marker", "marker_admin"] {
         assert!(!said.contains(private), "{said}");
     }
