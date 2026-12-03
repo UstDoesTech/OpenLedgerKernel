@@ -1,4 +1,5 @@
 """The Databricks account-level credential reaches only the workspace layers, only in infra-apply (S-08)."""
+import json
 import os
 import re
 import subprocess
@@ -12,50 +13,52 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "databricks_credential.py"
 WORKFLOWS = ROOT / ".github" / "workflows"
 APPLY = yaml.safe_load((WORKFLOWS / "infra-apply.yml").read_text())
-STEP = "Give the Databricks provider its credential"
 SECRETS = [f"DATABRICKS_{c}_{n}" for c in ("AWS", "AZURE") for n in ("HOST", "CLIENT_ID", "OAUTH_SECRET")]
 SENTINELS = ["https://accounts.example.invalid", "client-id-sentinel", "client-secret-sentinel"]
 
 
-def run(layer, tmp_path, **env):
-    gh = tmp_path / "github_env"
-    gh.write_text("")
-    full = {"PATH": os.environ["PATH"], "GITHUB_ENV": str(gh), **env}
-    r = subprocess.run([sys.executable, "-I", str(SCRIPT), layer], env=full, capture_output=True, text=True)
-    return r, gh.read_text()
+PROBE = "import json, os; print(json.dumps({k: v for k, v in os.environ.items() if k.startswith(('DATABRICKS_', 'DBX_'))}))"
+
+
+def run(layer, **env):
+    """Run the probe through the script, as the workflow runs tofu. Returns the process and what the probe saw."""
+    full = {"PATH": os.environ["PATH"], **env}
+    r = subprocess.run([sys.executable, "-I", str(SCRIPT), layer, "--", sys.executable, "-c", PROBE], env=full, capture_output=True, text=True)
+    seen = json.loads(r.stdout) if r.returncode == 0 else None
+    return r, seen
 
 
 def aws(**more):
     return {"DBX_AWS_HOST": SENTINELS[0], "DBX_AWS_CLIENT_ID": SENTINELS[1], **more}
 
 
-def test_a_workspace_layer_gets_the_credential_of_its_cloud(tmp_path):
-    r, written = run("workspace-aws", tmp_path, **aws(DBX_AWS_OAUTH_SECRET=SENTINELS[2], DBX_AZURE_CLIENT_ID="other-cloud"))
-    assert r.returncode == 0
-    for name in ("DATABRICKS_HOST", "DATABRICKS_CLIENT_ID", "DATABRICKS_CLIENT_SECRET"):
-        assert name in written
-    assert "other-cloud" not in written and "AUTH_TYPE" not in written
+def test_a_workspace_layer_gets_the_credential_of_its_cloud_and_no_other():
+    r, seen = run("workspace-aws", **aws(DBX_AWS_OAUTH_SECRET=SENTINELS[2], DBX_AZURE_CLIENT_ID="other-cloud"))
+    assert seen == {
+        "DATABRICKS_HOST": SENTINELS[0],
+        "DATABRICKS_CLIENT_ID": SENTINELS[1],
+        "DATABRICKS_CLIENT_SECRET": SENTINELS[2],
+    }
 
 
-def test_without_a_secret_the_run_signs_in_by_federation(tmp_path):
-    r, written = run("workspace-aws", tmp_path, **aws())
-    assert r.returncode == 0
-    assert "DATABRICKS_AUTH_TYPE" in written and "github-oidc" in written
-    assert "DATABRICKS_CLIENT_SECRET" not in written
+def test_without_a_secret_the_run_signs_in_by_federation():
+    r, seen = run("workspace-azure", DBX_AZURE_HOST="https://a", DBX_AZURE_CLIENT_ID="c")
+    assert seen == {"DATABRICKS_HOST": "https://a", "DATABRICKS_CLIENT_ID": "c", "DATABRICKS_AUTH_TYPE": "github-oidc"}
 
 
 @pytest.mark.parametrize("layer", ["network", "cells", "api", "identities", "workspace", "workspace-gcp", "workspace-aws2"])
-def test_every_other_layer_gets_nothing_even_when_the_secrets_exist(layer, tmp_path):
-    r, written = run(layer, tmp_path, **aws(DBX_AWS_OAUTH_SECRET=SENTINELS[2]))
-    assert r.returncode == 0 and written == ""
+def test_every_other_layer_gets_nothing_even_when_the_secrets_exist(layer):
+    r, seen = run(layer, **aws(DBX_AWS_OAUTH_SECRET=SENTINELS[2]))
+    assert r.returncode == 0 and seen == {}
 
 
-def test_the_log_never_holds_a_value_except_in_a_mask_command(tmp_path):
-    r, _ = run("workspace-aws", tmp_path, **aws(DBX_AWS_OAUTH_SECRET=SENTINELS[2]))
-    shown = [l for l in (r.stdout + r.stderr).splitlines() if not l.startswith("::add-mask::")]
-    assert not any(v in l for l in shown for v in SENTINELS)
-    masked = {l[len("::add-mask::"):] for l in r.stdout.splitlines() if l.startswith("::add-mask::")}
-    assert masked == set(SENTINELS)
+def test_the_script_itself_prints_nothing_and_replaces_itself_with_the_command():
+    r, _ = run("workspace-aws", **aws(DBX_AWS_OAUTH_SECRET=SENTINELS[2]))
+    assert r.stderr == ""
+    assert "print(" not in SCRIPT.read_text().split("def main")[0].split("def environment")[1]
+    code = SCRIPT.read_text()
+    assert "GITHUB_ENV" not in code and "open(" not in code, "the credential is never written to a file"
+    assert "os.execvpe" in code
 
 
 @pytest.mark.parametrize(
@@ -67,26 +70,37 @@ def test_the_log_never_holds_a_value_except_in_a_mask_command(tmp_path):
         {"DBX_AWS_HOST": "https://h\nINJECT=1", "DBX_AWS_CLIENT_ID": "x"},  # a line break
     ],
 )
-def test_a_missing_or_odd_value_fails_without_writing_anything(env, tmp_path):
-    r, written = run("workspace-aws", tmp_path, **env)
-    assert r.returncode == 1 and written == ""
-    assert "INJECT" not in r.stdout + r.stderr
+def test_a_missing_or_odd_value_fails_before_the_command_runs(env):
+    r, seen = run("workspace-aws", **env)
+    assert r.returncode == 1 and seen is None
+    assert "INJECT" not in r.stdout + r.stderr and "https://h" not in r.stdout + r.stderr
+
+
+def test_a_bad_call_is_refused():
+    r = subprocess.run([sys.executable, "-I", str(SCRIPT), "workspace-aws"], capture_output=True, text=True)
+    assert r.returncode == 2
 
 
 def jobs():
     return APPLY["jobs"].items()
 
 
-def test_both_jobs_run_the_step_before_tofu_initialises_and_name_every_secret_once():
+WRAPPED = ("Plan", "Plan again and check it is the plan that was shown", "Apply the saved plan")
+
+
+def test_only_the_plan_and_apply_steps_get_the_secrets_and_each_runs_tofu_through_the_script():
+    seen = set()
     for name, job in jobs():
-        steps = job["steps"]
-        names = [s.get("name") for s in steps]
-        assert STEP in names, name
-        assert names.index(STEP) < names.index("Initialise")
-        step = steps[names.index(STEP)]
-        assert re.search(r"databricks_credential\.py", step["run"])
-        used = {m for m in re.findall(r"secrets\.(DATABRICKS_[A-Z_]+)", yaml.safe_dump(step))}
-        assert used == set(SECRETS)
+        for step in job["steps"]:
+            used = set(re.findall(r"secrets\.(DATABRICKS_[A-Z_]+)", yaml.safe_dump(step)))
+            if not used:
+                continue
+            seen.add(step["name"])
+            assert used == set(SECRETS), step["name"]
+            assert set(step["env"]) == {f"DBX_{c}_{n}" for c in ("AWS", "AZURE") for n in ("HOST", "CLIENT_ID", "OAUTH_SECRET")}
+            tofu = [l for l in step["run"].splitlines() if re.search(r"\btofu\b.* (plan|apply) ", l) and "show" not in l]
+            assert tofu and all('databricks_credential.py "$INPUT_LAYER" -- tofu' in l and l.strip().startswith("scripts/quiet.sh ") for l in tofu), step["name"]
+    assert seen == set(WRAPPED)
 
 
 def test_the_credential_is_in_no_other_step_job_or_workflow():
@@ -95,7 +109,7 @@ def test_the_credential_is_in_no_other_step_job_or_workflow():
         for name, job in doc["jobs"].items():
             for step in job["steps"]:
                 text = yaml.safe_dump({k: v for k, v in step.items() if k != "name"})
-                if path.name == "infra-apply.yml" and step.get("name") == STEP:
+                if path.name == "infra-apply.yml" and step.get("name") in WRAPPED:
                     continue
                 assert "DATABRICKS_" not in text and "DBX_" not in text, f"{path.name}/{name}/{step.get('name')}"
             assert "DATABRICKS_" not in yaml.safe_dump(job.get("env", {}))

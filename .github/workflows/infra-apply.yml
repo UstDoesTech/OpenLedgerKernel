@@ -155,17 +155,6 @@ jobs:
                       end = "END_" + uuid.uuid4().hex
                       out.write(f"{name}<<{end}\n{value}\n{end}\n")
           PY
-      - name: Give the Databricks provider its credential
-        # Only the account-level workspace layers get one (scripts/databricks_credential.py). The six
-        # secrets are named here, one by one, and are in this step's environment alone.
-        env:
-          DBX_AWS_HOST: ${{ secrets.DATABRICKS_AWS_HOST }}
-          DBX_AWS_CLIENT_ID: ${{ secrets.DATABRICKS_AWS_CLIENT_ID }}
-          DBX_AWS_OAUTH_SECRET: ${{ secrets.DATABRICKS_AWS_OAUTH_SECRET }}
-          DBX_AZURE_HOST: ${{ secrets.DATABRICKS_AZURE_HOST }}
-          DBX_AZURE_CLIENT_ID: ${{ secrets.DATABRICKS_AZURE_CLIENT_ID }}
-          DBX_AZURE_OAUTH_SECRET: ${{ secrets.DATABRICKS_AZURE_OAUTH_SECRET }}
-        run: python3 -I scripts/databricks_credential.py "$INPUT_LAYER"
       - name: Initialise
         run: |
           set -euo pipefail
@@ -174,12 +163,19 @@ jobs:
           scripts/quiet.sh init tofu -chdir="$ROOT" init -no-color -input=false -backend-config="$RUNNER_TEMP/backend.hcl"
       - name: Plan
         id: plan
+        env:
+          DBX_AWS_HOST: ${{ secrets.DATABRICKS_AWS_HOST }}
+          DBX_AWS_CLIENT_ID: ${{ secrets.DATABRICKS_AWS_CLIENT_ID }}
+          DBX_AWS_OAUTH_SECRET: ${{ secrets.DATABRICKS_AWS_OAUTH_SECRET }}
+          DBX_AZURE_HOST: ${{ secrets.DATABRICKS_AZURE_HOST }}
+          DBX_AZURE_CLIENT_ID: ${{ secrets.DATABRICKS_AZURE_CLIENT_ID }}
+          DBX_AZURE_OAUTH_SECRET: ${{ secrets.DATABRICKS_AZURE_OAUTH_SECRET }}
         run: |
           set -euo pipefail
           # Read-only: no state lock. Nothing tofu says reaches this log.
           replace_args=()
           if [ -n "$INPUT_REPLACE" ]; then replace_args+=("-replace=$INPUT_REPLACE"); fi
-          scripts/quiet.sh plan tofu -chdir="$ROOT" plan -no-color -input=false -lock=false -out="$RUNNER_TEMP/tfplan" "${replace_args[@]}"
+          scripts/quiet.sh plan python3 -I scripts/databricks_credential.py "$INPUT_LAYER" -- tofu -chdir="$ROOT" plan -no-color -input=false -lock=false -out="$RUNNER_TEMP/tfplan" "${replace_args[@]}"
           scripts/quiet.sh plan-text bash -c 'tofu -chdir="$ROOT" show -no-color "$RUNNER_TEMP/tfplan" > "$LOG_DIR/plan.txt"'
           scripts/quiet.sh plan-json bash -c 'tofu -chdir="$ROOT" show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"'
           if [ -n "$INPUT_REPLACE" ]; then python3 scripts/replace_guard.py plan "$INPUT_REPLACE" "$RUNNER_TEMP/plan.json"; fi
@@ -305,17 +301,6 @@ jobs:
                       end = "END_" + uuid.uuid4().hex
                       out.write(f"{name}<<{end}\n{value}\n{end}\n")
           PY
-      - name: Give the Databricks provider its credential
-        # Only the account-level workspace layers get one (scripts/databricks_credential.py). The six
-        # secrets are named here, one by one, and are in this step's environment alone.
-        env:
-          DBX_AWS_HOST: ${{ secrets.DATABRICKS_AWS_HOST }}
-          DBX_AWS_CLIENT_ID: ${{ secrets.DATABRICKS_AWS_CLIENT_ID }}
-          DBX_AWS_OAUTH_SECRET: ${{ secrets.DATABRICKS_AWS_OAUTH_SECRET }}
-          DBX_AZURE_HOST: ${{ secrets.DATABRICKS_AZURE_HOST }}
-          DBX_AZURE_CLIENT_ID: ${{ secrets.DATABRICKS_AZURE_CLIENT_ID }}
-          DBX_AZURE_OAUTH_SECRET: ${{ secrets.DATABRICKS_AZURE_OAUTH_SECRET }}
-        run: python3 -I scripts/databricks_credential.py "$INPUT_LAYER"
       - name: Initialise
         run: |
           set -euo pipefail
@@ -323,11 +308,18 @@ jobs:
           printf '%s = "%s/%s"\n' "$STATE_KEY_NAME" "$INPUT_ENV" "$INPUT_LAYER" >> "$RUNNER_TEMP/backend.hcl"
           scripts/quiet.sh init tofu -chdir="$ROOT" init -no-color -input=false -backend-config="$RUNNER_TEMP/backend.hcl"
       - name: Plan again and check it is the plan that was shown
+        env:
+          DBX_AWS_HOST: ${{ secrets.DATABRICKS_AWS_HOST }}
+          DBX_AWS_CLIENT_ID: ${{ secrets.DATABRICKS_AWS_CLIENT_ID }}
+          DBX_AWS_OAUTH_SECRET: ${{ secrets.DATABRICKS_AWS_OAUTH_SECRET }}
+          DBX_AZURE_HOST: ${{ secrets.DATABRICKS_AZURE_HOST }}
+          DBX_AZURE_CLIENT_ID: ${{ secrets.DATABRICKS_AZURE_CLIENT_ID }}
+          DBX_AZURE_OAUTH_SECRET: ${{ secrets.DATABRICKS_AZURE_OAUTH_SECRET }}
         run: |
           set -euo pipefail
           replace_args=()
           if [ -n "$INPUT_REPLACE" ]; then replace_args+=("-replace=$INPUT_REPLACE"); fi
-          scripts/quiet.sh replan tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan" "${replace_args[@]}"
+          scripts/quiet.sh replan python3 -I scripts/databricks_credential.py "$INPUT_LAYER" -- tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan" "${replace_args[@]}"
           scripts/quiet.sh replan-text bash -c 'tofu -chdir="$ROOT" show -no-color "$RUNNER_TEMP/tfplan" > "$LOG_DIR/plan.txt"'
           sha=$(sha256sum "$LOG_DIR/plan.txt" | cut -d' ' -f1)
           if [ "$sha" != "$REVIEWED_PLAN_SHA" ]; then
@@ -335,11 +327,18 @@ jobs:
             exit 1
           fi
       - name: Apply the saved plan
+        env:
+          DBX_AWS_HOST: ${{ secrets.DATABRICKS_AWS_HOST }}
+          DBX_AWS_CLIENT_ID: ${{ secrets.DATABRICKS_AWS_CLIENT_ID }}
+          DBX_AWS_OAUTH_SECRET: ${{ secrets.DATABRICKS_AWS_OAUTH_SECRET }}
+          DBX_AZURE_HOST: ${{ secrets.DATABRICKS_AZURE_HOST }}
+          DBX_AZURE_CLIENT_ID: ${{ secrets.DATABRICKS_AZURE_CLIENT_ID }}
+          DBX_AZURE_OAUTH_SECRET: ${{ secrets.DATABRICKS_AZURE_OAUTH_SECRET }}
         run: |
           set -euo pipefail
           # The output holds every resource's identifiers, so it goes to the log file. Only the
           # final line, which is made of numbers, is printed.
-          scripts/quiet.sh apply tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
+          scripts/quiet.sh apply python3 -I scripts/databricks_credential.py "$INPUT_LAYER" -- tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
           grep -m1 -E '^Apply complete! Resources: [0-9]+ added, [0-9]+ changed, [0-9]+ destroyed\.$' "$LOG_DIR/apply.log" || true
       - name: Keep the logs in the plan store
         if: always()

@@ -1,64 +1,57 @@
 #!/usr/bin/env python3
-"""Give the Databricks provider its account-level credential, for the layers that need it (S-08).
+"""Run a command with the Databricks account-level credential in its environment, if its layer needs one (S-08).
 
-Only a layer named workspace-aws or workspace-azure gets one. Every other layer gets nothing, so a
-credential is never in the environment of a step that does not need it. The values arrive as
-environment variables from one step's secrets (DBX_<CLOUD>_HOST, DBX_<CLOUD>_CLIENT_ID and
-DBX_<CLOUD>_OAUTH_SECRET) and leave as DATABRICKS_* lines in the file GITHUB_ENV names.
+Only a layer named workspace-aws or workspace-azure gets a credential. Every other layer runs the
+command with nothing added, so a credential is never in the environment of a process that does not
+need it. The values arrive as environment variables from the step's secrets (DBX_<CLOUD>_HOST,
+DBX_<CLOUD>_CLIENT_ID and DBX_<CLOUD>_OAUTH_SECRET) and reach the command as DATABRICKS_* variables.
+The command replaces this process, so nothing is written to a file or printed. GitHub masks the
+values in the log because they are secrets.
 
 With a client secret the provider signs in with it. Without one, it signs in by workload identity
 federation, with the run's own GitHub token, which needs no secret at all.
 
-It masks every value and prints only the cloud's name or the word none. Never a value.
-
-Usage: databricks_credential.py <layer>
+Usage: databricks_credential.py <layer> -- <command> [argument...]
 """
 import os
 import re
 import sys
-import uuid
 
 LAYER = re.compile(r"^workspace-(aws|azure)$")
 
 
-def main(argv):
-    if len(argv) != 2:
-        print("usage: databricks_credential.py <layer>", file=sys.stderr)
-        return 2
-    match = LAYER.match(argv[1])
+def fail(message):
+    print(f"::error::{message}")
+    return 1
+
+
+def environment(layer, env):
+    """The variables to add for this layer, or None for an error. An empty dict means none."""
+    match = LAYER.match(layer)
     if not match:
-        print("Databricks credential: none")
-        return 0
+        return {}
     cloud = match.group(1).upper()
-    host = os.environ.get(f"DBX_{cloud}_HOST", "")
-    client_id = os.environ.get(f"DBX_{cloud}_CLIENT_ID", "")
-    secret = os.environ.get(f"DBX_{cloud}_OAUTH_SECRET", "")
-    if not host or not client_id:
-        print(f"::error::this layer needs the DATABRICKS_{cloud}_HOST and DATABRICKS_{cloud}_CLIENT_ID secrets on this environment")
-        return 1
-    values = {"DATABRICKS_HOST": host, "DATABRICKS_CLIENT_ID": client_id}
-    if secret:
-        values["DATABRICKS_CLIENT_SECRET"] = secret
-    else:
-        values["DATABRICKS_AUTH_TYPE"] = "github-oidc"
-    if any(re.search(r"[\r\n]", v) for v in values.values()):
-        print("::error::a Databricks secret holds a line break")
-        return 1
-    if not host.startswith("https://"):
-        print("::error::the Databricks host secret must start with https://")
-        return 1
-    out = os.environ.get("GITHUB_ENV")
-    if not out:
-        print("::error::GITHUB_ENV is not set")
-        return 1
-    with open(out, "a") as handle:
-        for name, value in values.items():
-            if name != "DATABRICKS_AUTH_TYPE":
-                print(f"::add-mask::{value}")
-            end = "END_" + uuid.uuid4().hex
-            handle.write(f"{name}<<{end}\n{value}\n{end}\n")
-    print(f"Databricks credential: {cloud.lower()}")
-    return 0
+    host, client, secret = (env.get(f"DBX_{cloud}_{n}", "") for n in ("HOST", "CLIENT_ID", "OAUTH_SECRET"))
+    if not host or not client:
+        return None
+    values = {"DATABRICKS_HOST": host, "DATABRICKS_CLIENT_ID": client}
+    values.update({"DATABRICKS_CLIENT_SECRET": secret} if secret else {"DATABRICKS_AUTH_TYPE": "github-oidc"})
+    if any(re.search(r"[\r\n]", v) for v in values.values()) or not host.startswith("https://"):
+        return None
+    return values
+
+
+def main(argv):
+    if len(argv) < 4 or argv[2] != "--":
+        print("usage: databricks_credential.py <layer> -- <command> [argument...]", file=sys.stderr)
+        return 2
+    added = environment(argv[1], os.environ)
+    if added is None:
+        return fail("this layer needs its Databricks host and client id secrets, the host starting https://, and no value with a line break")
+    # No other layer, and no command, sees the credentials of a cloud this layer does not use.
+    child = {k: v for k, v in os.environ.items() if not k.startswith("DBX_")}
+    child.update(added)
+    os.execvpe(argv[3], argv[3:], child)
 
 
 if __name__ == "__main__":

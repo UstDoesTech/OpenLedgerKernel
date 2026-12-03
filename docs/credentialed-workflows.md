@@ -231,7 +231,7 @@ A managed cell's API signs in as its machine's identity, so its database needs o
 
 ## The Databricks account-level credential
 
-The workspace layers make Databricks workspaces, so their provider needs an account-level credential. Only two layers get one: `workspace-aws` and `workspace-azure`. `scripts/databricks_credential.py` reads the credential for the layer's own cloud and writes it for that one run. Any other layer gets nothing, even when the secrets exist. `infra-environment` does not read it yet (see S-08's follow-up), so the workspace layers are applied through `infra-apply` for now.
+The workspace layers make Databricks workspaces, so their provider needs an account-level credential. Only two layers get one: `workspace-aws` and `workspace-azure`. `scripts/databricks_credential.py` runs `tofu plan` and `tofu apply` for those layers with the credential of the layer's own cloud in their environment, and nowhere else. It writes no file and prints nothing. Any other layer gets nothing, even when the secrets exist. `infra-environment` does not read it yet (see S-08's follow-up), so the workspace layers are applied through `infra-apply` for now.
 
 There are two accounts, one for each cloud (D-26). Set these secrets on the environment that holds the principal:
 
