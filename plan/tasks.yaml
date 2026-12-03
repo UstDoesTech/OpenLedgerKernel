@@ -1831,7 +1831,7 @@ tasks:
   phase: P1
   workstream: I
   size: M
-  status: todo
+  status: in_progress
   depends_on:
   - I-01wa
   - S-08
@@ -1839,15 +1839,16 @@ tasks:
   - D-26
   deliverables:
   - infra/modules/databricks-workspace-azure
-  - infra/modules/network-azure
-  - infra/modules/private-access-azure
+  - infra/databricks_privatelink.json
+  - infra/envs/uk/private-access
   - tests/test_databricks_workspace.py
   acceptance:
   - A module makes the workspace in the cell's region with its own network, private endpoints for the workspace and for performance-intensive services such as Lakebase, private DNS, public access off and a customer-managed key, with no Databricks credential as a variable or a value.
-  - The workspace is refused unless Private Link and the key are both set, and its outputs say that they are. The API tier's one allowed flow to it is in infra/flows.json, shown by a test.
+  - The workspace is refused unless Private Link and the key are both set, and its outputs say that they are. The API tier's one allowed flow into each endpoint is in infra/flows.json, and the module's security group rules come from it and refuse everything else, shown by a test.
   - The account owner's email address is a variable that is set from a TF_VAR secret, with no default and no value in the repository, a log or a test fixture. A test fails if an address appears in the module or the layer.
+  - The platform Key Vault is purge-protected in every environment, because a customer-managed key needs that, and a disposable environment now soft-deletes it on Down and recovers it on the next Up instead of purging it. Tests show the vault setting and that no layer purges it.
   - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
-  notes: The Azure twin of I-01wb and I-01wc. Needs a person's review.
+  notes: The Azure twin of I-01wb and I-01wc. Changed on 2026-12-03 by Ust Oldfield's choice about the key vault (purge-protected, recovered on Up). The classic kind of workspace is needed here, because Private Link needs a virtual network of its own and a customer-managed key is not allowed on a serverless workspace. The new module is not the existing network or private access modules, whose tests count their contents. Registering the performance-intensive endpoint in the Databricks account console has no resource in the provider yet, so a person does it (I-01wh, I-01wg). The browser authentication endpoint, for people signing in privately, is not made here. Needs a person's review.
   refs:
   - docs/credentialed-workflows.md
   - docs/infrastructure.md
