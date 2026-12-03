@@ -1783,15 +1783,16 @@ tasks:
   phase: P1
   workstream: I
   size: M
-  status: todo
+  status: done
   depends_on:
   - I-01wa
   decisions:
   - D-26
   deliverables:
-  - infra/modules/network-aws
-  - infra/modules/private-access-aws
+  - infra/modules/databricks-endpoints-aws
+  - infra/envs/uk/private-access
   - infra/flows.json
+  - infra/databricks_privatelink.json
   - tests/test_network_flows.py
   acceptance:
   - The AWS network can make the interface endpoints that Databricks documents for Private Link to its workspace, including the one for performance-intensive services such as Lakebase, with private DNS, in tiers that default to deny. Nothing is made unless a Lakebase cell asks for it.
