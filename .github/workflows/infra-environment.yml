@@ -1,6 +1,6 @@
 name: infra-environment
 
-# Stands up a whole environment with one dispatch (I-04c, decision D-27). Runbook:
+# Stands up, or tears down, a whole environment with one dispatch (I-04c, I-04d, decision D-27). Runbook:
 # docs/credentialed-workflows.md. It does what infra-apply does for one layer, for every layer of
 # an environment in the order of infra/envs/<env>/lifecycle.json, with the same guards.
 #
@@ -22,6 +22,11 @@ name: infra-environment
 #   The files are kept in the private plan store under this run's id (scripts/keep_logs.sh). The
 #   job's log and summary hold layer names, counts and nothing else.
 # - No cloud secret is stored in GitHub. Each cloud trusts GitHub's identity token.
+# - "down" destroys the layers in reverse order. It works only on an environment that lifecycle.json marks
+#   disposable, only when the person types the environment's name as the confirmation, and only after
+#   the approval of `infra-apply`. It stops at a layer whose state no longer matches its code, because
+#   a protection that is still switched on would block the destroy: run "up" first, which brings the
+#   protections into line.
 # - Do not run infra-apply on the same environment while this runs: they share state and the
 #   state lock, though not a concurrency group.
 #
@@ -35,11 +40,16 @@ on:
         required: true
         type: string
       action:
-        description: "list shows the order. up shows it, waits for approval, then applies every layer."
+        description: "list shows the order. up shows it, waits for approval, then applies every layer. down destroys every layer of a disposable environment."
         required: true
         type: choice
         default: list
-        options: [list, up]
+        options: [list, up, down]
+      confirm:
+        description: "For down only: type the environment's name again."
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -63,6 +73,7 @@ jobs:
       contents: read
     env:
       INPUT_ENV: ${{ inputs.env }}
+      INPUT_ACTION: ${{ inputs.action }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,7 +93,11 @@ jobs:
           {
             echo "## Order for \`$INPUT_ENV\`"
             echo
-            python3 scripts/environment_sequence.py --summary "$INPUT_ENV"
+            if [ "$INPUT_ACTION" = "down" ]; then
+              python3 scripts/environment_sequence.py --down --summary "$INPUT_ENV"
+            else
+              python3 scripts/environment_sequence.py --summary "$INPUT_ENV"
+            fi
             echo
             echo "Run $GITHUB_RUN_ID."
           } >> "$GITHUB_STEP_SUMMARY"
@@ -235,6 +250,172 @@ jobs:
       - name: Keep the logs in the plan store
         if: always()
         run: scripts/keep_logs.sh up
+      - name: Close the Azure Key Vault again
+        if: always() && steps.keyvault.outputs.ip != ''
+        env:
+          VAULT: ${{ secrets.AZURE_KEY_VAULT_NAME }}
+          VAULT_GROUP: ${{ secrets.AZURE_KEY_VAULT_RESOURCE_GROUP }}
+          RUNNER_IP: ${{ steps.keyvault.outputs.ip }}
+        run: |
+          az keyvault network-rule remove --name "$VAULT" --resource-group "$VAULT_GROUP" --ip-address "$RUNNER_IP/32" --only-show-errors -o none \
+            || echo "::warning::could not remove the runner's address from the Key Vault's firewall. Remove it by hand."
+
+  down:
+    name: down (needs approval)
+    needs: list
+    if: inputs.action == 'down' && github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 360 # the longest a job may run; never cancel part-way, run it again to carry on
+    environment: infra-apply
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      INPUT_ENV: ${{ inputs.env }}
+      INPUT_CONFIRM: ${{ inputs.confirm }}
+      STATE_KEY_NAME: ${{ vars.TOFU_STATE_KEY_NAME || 'key' }}
+      BACKEND_CONFIG: ${{ secrets.TOFU_BACKEND_CONFIG }}
+      PLAN_STORE: ${{ secrets.PLAN_STORE }}
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+      HAS_AZURE: ${{ secrets.AZURE_CLIENT_ID != '' }}
+      HAS_GCP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
+      HAS_VAULT: ${{ secrets.AZURE_KEY_VAULT_NAME != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the inputs
+        run: |
+          set -euo pipefail
+          re='^[a-z][a-z0-9-]{0,30}$'
+          [[ "$INPUT_ENV" =~ $re ]] || { echo "::error::env must match $re"; exit 1; }
+          [ -f "infra/envs/$INPUT_ENV/deployment.json" ] || { echo "::error::infra/envs/$INPUT_ENV/deployment.json is missing"; exit 1; }
+          [ -f "infra/envs/$INPUT_ENV/lifecycle.json" ] || { echo "::error::infra/envs/$INPUT_ENV/lifecycle.json is missing"; exit 1; }
+          [ "$INPUT_CONFIRM" = "$INPUT_ENV" ] || { echo "::error::Nothing was destroyed. To tear an environment down, type its name in the confirm input."; exit 1; }
+          python3 scripts/environment_sequence.py --down "$INPUT_ENV" > /dev/null
+          [ -n "$BACKEND_CONFIG" ] || { echo "::error::the variable TOFU_BACKEND_CONFIG is not set on this environment"; exit 1; }
+          [[ "$PLAN_STORE" =~ ^s3://[a-z0-9.-]+(/[A-Za-z0-9._/-]*)?$ ]] || { echo "::error::the variable PLAN_STORE must be an s3:// address on this environment"; exit 1; }
+          [ -n "$AWS_ROLE_ARN" ] || { echo "::error::the plan store is in AWS, so AWS_ROLE_ARN must be set on this environment"; exit 1; }
+          echo "LOG_DIR=$RUNNER_TEMP/logs" >> "$GITHUB_ENV"
+      - name: Region guard
+        run: scripts/quiet.sh region-guard python3 scripts/check_uk_regions.py "infra/envs/$INPUT_ENV"
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+      - name: AWS (federated)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 14400
+      - name: Azure (federated)
+        if: env.HAS_AZURE == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Google Cloud (federated)
+        if: env.HAS_GCP == 'true'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - name: Open the Azure Key Vault to this run
+        id: keyvault
+        if: env.HAS_AZURE == 'true' && env.HAS_VAULT == 'true'
+        env:
+          VAULT: ${{ secrets.AZURE_KEY_VAULT_NAME }}
+          VAULT_GROUP: ${{ secrets.AZURE_KEY_VAULT_RESOURCE_GROUP }}
+        run: |
+          set -euo pipefail
+          # The vault's firewall stays on Deny. This run's own address is added for the run
+          # and taken away again at the end (the last step), even if the run fails. The commands
+          # print the vault's settings, so their output is dropped (-o none).
+          ip=$(curl -fsS --max-time 20 https://api.ipify.org)
+          [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "::error::could not find this runner's address"; exit 1; }
+          echo "ip=$ip" >> "$GITHUB_OUTPUT"
+          az keyvault network-rule add --name "$VAULT" --resource-group "$VAULT_GROUP" --ip-address "$ip/32" --only-show-errors -o none
+          sleep 45 # the firewall takes a short while to apply
+      - name: Pass the TF_VAR_ secrets to OpenTofu
+        env:
+          # Map only the TF_VAR_ secrets this workflow needs; do not pass all secrets.
+          # Add/remove entries here as infrastructure variables change.
+          TF_VAR_EXAMPLE: ${{ secrets.TF_VAR_EXAMPLE }}
+        run: |
+          python3 - <<'PY'
+          import os, uuid
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              for name, value in os.environ.items():
+                  if name.startswith("TF_VAR_") and value:
+                      # GitHub keeps secret names in capitals, and OpenTofu's variables are
+                      # in lower case, so the part after the prefix is lower-cased.
+                      out_name = "TF_VAR_" + name[len("TF_VAR_"):].lower()
+                      end = "END_" + uuid.uuid4().hex
+                      out.write(f"{out_name}<<{end}\n{value}\n{end}\n")
+          PY
+      - name: Work through the environment in reverse
+        run: |
+          set -euo pipefail
+          python3 scripts/environment_sequence.py --down "$INPUT_ENV" > "$RUNNER_TEMP/sequence.txt"
+          printf '%s\n' "$BACKEND_CONFIG" > "$RUNNER_TEMP/base.hcl"
+          {
+            echo "## Down for \`$INPUT_ENV\`"
+            echo
+          } >> "$GITHUB_STEP_SUMMARY"
+          while read -r kind name <&3; do
+            export ROOT="infra/envs/$INPUT_ENV/$name"
+            cp "$RUNNER_TEMP/base.hcl" "$RUNNER_TEMP/backend.hcl"
+            printf '%s = "%s/%s"\n' "$STATE_KEY_NAME" "$INPUT_ENV" "$name" >> "$RUNNER_TEMP/backend.hcl"
+            scripts/quiet.sh "init-$name" tofu -chdir="$ROOT" init -no-color -input=false -reconfigure -backend-config="$RUNNER_TEMP/backend.hcl"
+            # First check that the state matches the code. A protection that is still on (it was made
+            # before the environment was marked disposable) would block the destroy half way.
+            scripts/quiet.sh "current-$name" tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan"
+            scripts/quiet.sh "current-json-$name" bash -c 'tofu -chdir="$ROOT" show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"'
+            set +e
+            counts=$(python3 scripts/plan_gate.py --current "$RUNNER_TEMP/plan.json")
+            rc=$?
+            set -e
+            rm -f "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/tfplan"
+            if [ "$rc" -ne 0 ]; then
+              echo "- layer \`$name\`: **stopped.** Its state does not match its code. $counts" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Layer $name does not match its code, so Down stopped before destroying it. $counts Run this workflow with up to bring it into line, then run down again."
+              exit 1
+            fi
+            scripts/quiet.sh "destroy-plan-$name" tofu -chdir="$ROOT" plan -destroy -no-color -input=false -out="$RUNNER_TEMP/tfplan"
+            scripts/quiet.sh "destroy-text-$name" bash -c 'tofu -chdir="$ROOT" show -no-color "$RUNNER_TEMP/tfplan" > "$LOG_DIR/destroy-'"$name"'.txt"'
+            scripts/quiet.sh "destroy-json-$name" bash -c 'tofu -chdir="$ROOT" show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"'
+            set +e
+            counts=$(python3 scripts/plan_gate.py --destroy "$RUNNER_TEMP/plan.json")
+            rc=$?
+            set -e
+            rm -f "$RUNNER_TEMP/plan.json"
+            case "$rc" in
+              0)
+                scripts/quiet.sh "destroy-$name" tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
+                echo "- layer \`$name\`: destroyed. $counts" >> "$GITHUB_STEP_SUMMARY"
+                echo "Layer $name destroyed. $counts"
+                ;;
+              10)
+                echo "- layer \`$name\`: nothing left to destroy." >> "$GITHUB_STEP_SUMMARY"
+                echo "Layer $name has nothing left to destroy."
+                ;;
+              20)
+                echo "- layer \`$name\`: **stopped.** $counts" >> "$GITHUB_STEP_SUMMARY"
+                echo "::error::The destroy plan for layer $name would add, change or replace something, so Down stopped. $counts"
+                exit 1
+                ;;
+              *)
+                echo "::error::could not read the destroy plan for layer $name"
+                exit 1
+                ;;
+            esac
+            rm -f "$RUNNER_TEMP/tfplan"
+          done 3< "$RUNNER_TEMP/sequence.txt"
+      - name: Keep the logs in the plan store
+        if: always()
+        run: scripts/keep_logs.sh down
       - name: Close the Azure Key Vault again
         if: always() && steps.keyvault.outputs.ip != ''
         env:

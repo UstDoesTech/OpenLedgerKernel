@@ -6,8 +6,10 @@ step ids and image names, which are fixed words in this repository, never an ide
 estate. A problem is reported as one short line naming the thing that is wrong.
 
 Usage:
-  environment_sequence.py <env>             one line per item: "layer <name>" or "step <id> <by> [<arg>]"
-  environment_sequence.py --summary <env>   the same as a Markdown list, for the job summary
+  environment_sequence.py <env>                  one line per item: "layer <name>" or "step <id> <by> [<arg>]"
+  environment_sequence.py --summary <env>        the same as a Markdown list, for the job summary
+  environment_sequence.py --down <env>           the layers in reverse, for Down (refused unless disposable)
+  environment_sequence.py --down --summary <env> the same as a Markdown list
 """
 import json
 import re
@@ -49,17 +51,26 @@ def sequence(life: dict, images: dict) -> list[tuple]:
     return out
 
 
+def teardown(life: dict) -> list[tuple]:
+    """The layers in reverse order. Only a disposable environment with layers may be torn down."""
+    if life["disposable"] is not True:
+        raise ValueError("the lifecycle file does not mark this environment disposable")
+    if not life["layers"]:
+        raise ValueError("the lifecycle file lists no layers")
+    return [("layer", layer) for layer in reversed(life["layers"])]
+
+
 def main(argv: list) -> int:
     args = argv[1:]
-    summary = args[:1] == ["--summary"]
-    if summary:
-        args = args[1:]
+    summary = "--summary" in args
+    down = "--down" in args
+    args = [a for a in args if a not in ("--summary", "--down")]
     if len(args) != 1:
-        print("usage: environment_sequence.py [--summary] <env>", file=sys.stderr)
+        print("usage: environment_sequence.py [--down] [--summary] <env>", file=sys.stderr)
         return 2
     try:
         life, images = load(args[0])
-        items = sequence(life, images)
+        items = teardown(life) if down else sequence(life, images)
     except Exception as why:  # a short, fixed kind of message, never the file's contents
         text = str(why) if isinstance(why, ValueError) else "could not read the lifecycle file"
         print(f"::error::{text}")
@@ -67,6 +78,11 @@ def main(argv: list) -> int:
     if not summary:
         for item in items:
             print(" ".join(item))
+        return 0
+    if down:
+        print("Down destroys these layers in this order, and stops at the first failure and at any layer whose state no longer matches its code. It needs the environment's name typed as the confirmation, and the approval of the `infra-apply` environment:\n")
+        for n, item in enumerate(items, 1):
+            print(f"{n}. layer `{item[1]}`")
         return 0
     print(f"Disposable: {'yes' if life['disposable'] else 'no'}.\n")
     print("Up works through these in order, and stops at the first failure, at any plan that destroys or replaces something, and at an image that is not yet published:\n")
