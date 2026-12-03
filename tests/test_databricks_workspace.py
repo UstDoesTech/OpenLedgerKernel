@@ -86,8 +86,8 @@ def test_the_key_is_not_optional():
     text = src()
     workspace = block(text, 'resource "databricks_mws_workspaces" "this"')
     assert "databricks_mws_customer_managed_keys.workspace.customer_managed_key_id" in workspace
-    assert "count" not in block(text, 'resource "databricks_mws_customer_managed_keys" "workspace"')
-    assert "count" not in block(text, 'resource "aws_kms_key" "workspace"')
+    for header in ('resource "databricks_mws_customer_managed_keys" "workspace"', 'resource "aws_kms_key" "workspace"'):
+        assert not re.search(r"^\s*(count|for_each)\s*=", block(text, header), re.M), header
 
 
 def test_the_outputs_say_that_private_link_and_the_key_are_set():
