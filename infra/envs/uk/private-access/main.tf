@@ -74,12 +74,19 @@ module "private_access_aws" {
   subnet_ids     = local.network.aws.subnet_ids["control_plane"]
   client_cidrs   = local.client_cidrs
   route_table_id = local.network.aws.route_table_id
+}
 
-  # Only when a Lakebase cell in AWS needs its workspace (D-26). Otherwise the network is as it was.
-  databricks = var.databricks_private_link ? {
-    subnet_ids               = local.network.aws.subnet_ids["api"]
-    client_security_group_id = local.network.aws.security_group_ids["api"]
-  } : null
+# Only when a Lakebase cell in AWS needs its Databricks workspace (D-26). Otherwise nothing is made
+# and the network is as it was.
+module "databricks_endpoints_aws" {
+  count  = var.databricks_private_link ? 1 : 0
+  source = "../../../modules/databricks-endpoints-aws"
+
+  name                     = local.name
+  vpc_id                   = local.network.aws.vpc_id
+  region                   = module.regions.aws[0]
+  subnet_ids               = local.network.aws.subnet_ids["api"]
+  client_security_group_id = local.network.aws.security_group_ids["api"]
 }
 
 module "private_access_azure" {

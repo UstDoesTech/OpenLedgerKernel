@@ -34,6 +34,6 @@ output "azure_key_vault_resource_group_name" {
 }
 
 output "databricks_endpoint_ids" {
-  description = "The Databricks workspace and performance-intensive endpoints, empty unless databricks_private_link is on. The workspace layer registers them."
-  value       = module.private_access_aws.databricks_endpoint_ids
+  description = "The Databricks workspace and performance-intensive endpoints, null unless databricks_private_link is on. The workspace layer registers them."
+  value       = one(module.databricks_endpoints_aws[*].endpoint_ids)
 }
