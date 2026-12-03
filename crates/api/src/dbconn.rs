@@ -91,13 +91,36 @@ fn cause_of(err: &tokio_postgres::Error) -> Cause {
     classify(code.as_deref(), &chain)
 }
 
+/// Reads every certificate in a PEM file. A managed database's bundle holds one per authority
+/// (the regional RDS bundle has several), and `Certificate::from_pem` reads only the first, so
+/// a service given the bundle trusted one authority and refused a database signed by another.
+fn certificates(pem: &str) -> Result<Vec<Certificate>, String> {
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    let not_one = || "db-ca.crt: not a certificate".to_owned();
+    let mut found = Vec::new();
+    let mut rest = pem;
+    while let Some(end) = rest.find(END) {
+        let (block, tail) = rest.split_at(end + END.len());
+        let start = block.find(BEGIN).ok_or_else(not_one)?;
+        let bytes = &block.as_bytes()[start..];
+        let cert = Certificate::from_pem(bytes).map_err(|_| not_one())?;
+        found.push(cert);
+        rest = tail;
+    }
+    if found.is_empty() {
+        return Err(not_one());
+    }
+    Ok(found)
+}
+
 /// Builds the TLS connector: the system's roots, plus the given authority when there is one.
 pub fn connector(ca_pem: Option<&str>) -> Result<MakeTlsConnector, String> {
     let mut builder = TlsConnector::builder();
     if let Some(pem) = ca_pem {
-        let cert = Certificate::from_pem(pem.as_bytes())
-            .map_err(|_| "db-ca.crt: not a certificate".to_owned())?;
-        builder.add_root_certificate(cert);
+        for cert in certificates(pem)? {
+            builder.add_root_certificate(cert);
+        }
     }
     let connector = builder
         .build()
@@ -364,5 +387,34 @@ mod tests {
             .err()
             .unwrap();
         assert_eq!(err, "db-ca.crt: not a certificate");
+    }
+
+    #[test]
+    fn every_certificate_in_a_bundle_is_read_not_only_the_first() {
+        let pem = |name: &str| {
+            rcgen::generate_simple_self_signed(vec![name.to_owned()])
+                .unwrap()
+                .cert
+                .pem()
+        };
+        let (a, b, c) = (pem("a.example"), pem("b.example"), pem("c.example"));
+        assert_eq!(certificates(&a).unwrap().len(), 1);
+        assert_eq!(certificates(&format!("{a}{b}{c}")).unwrap().len(), 3);
+        // Text around and between the blocks, as in a published bundle, is ignored.
+        let two = certificates(&format!("# one\n{a}\n# two\n{b}\n")).unwrap();
+        assert_eq!(two.len(), 2);
+        assert!(connector(Some(&format!("{a}{b}"))).is_ok());
+    }
+
+    #[test]
+    fn a_file_with_no_certificate_or_a_broken_one_is_refused_without_quoting_it() {
+        for bad in [
+            "",
+            "not a certificate",
+            "-----BEGIN CERTIFICATE-----\nnot base64 at all\n-----END CERTIFICATE-----\n",
+        ] {
+            let why = certificates(bad).err().unwrap();
+            assert_eq!(why, "db-ca.crt: not a certificate");
+        }
     }
 }
