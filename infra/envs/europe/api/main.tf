@@ -25,7 +25,13 @@ provider "aws" {
 }
 
 provider "azurerm" {
-  features {}
+  features {
+    key_vault {
+      purge_soft_delete_on_destroy          = local.disposable
+      purge_soft_deleted_keys_on_destroy    = local.disposable
+      purge_soft_deleted_secrets_on_destroy = local.disposable
+    }
+  }
   subscription_id = var.azure_subscription_id
 
   # The plan identity only reads, so it cannot register resource providers. A person registers
@@ -199,6 +205,7 @@ module "front_aws" {
 module "api_aws" {
   source = "../../../modules/api/aws"
 
+  disposable                = local.disposable
   name                      = "${local.names.aws}-api"
   cell                      = local.names.aws
   image                     = terraform_data.image.output.aws

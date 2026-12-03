@@ -26,7 +26,7 @@ module "boot" {
 resource "aws_secretsmanager_secret" "api" {
   name                    = "${var.name}/api"
   kms_key_id              = var.kms_key_arn
-  recovery_window_in_days = 7
+  recovery_window_in_days = var.disposable ? 0 : 7
   tags                    = var.tags
 }
 

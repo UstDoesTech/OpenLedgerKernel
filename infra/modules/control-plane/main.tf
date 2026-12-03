@@ -59,6 +59,8 @@ module "aws_members" {
   source = "./aws-members"
   count  = length(local.in_cloud.aws) > 0 ? 1 : 0
 
+  disposable = var.disposable
+
   name                      = var.name
   members                   = local.in_cloud.aws
   initial_cluster           = local.initial_cluster

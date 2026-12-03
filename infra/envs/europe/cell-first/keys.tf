@@ -5,7 +5,7 @@
 resource "aws_kms_key" "cell" {
   description             = "Data and repository for tenant ${local.tenant}"
   enable_key_rotation     = true
-  deletion_window_in_days = 30
+  deletion_window_in_days = local.disposable ? 7 : 30
   tags                    = local.tags
 }
 
@@ -59,12 +59,28 @@ resource "azurerm_role_assignment" "cell_disk_key" {
 
 # Google Cloud: a key ring and key in the region, which the Compute Engine and Secret Manager
 # service agents may use, for the tenant's disks and its certificate and administrator secrets.
+# Key rings and keys in Google Cloud cannot be deleted and their names cannot be used again, so a
+# disposable environment gets a new ring name each time it is made.
+resource "terraform_data" "gcp_generation" {
+  count = local.disposable ? 1 : 0
+
+  input = formatdate("YYMMDDhhmm", timestamp())
+
+  lifecycle {
+    ignore_changes = [input]
+  }
+}
+
 resource "google_kms_key_ring" "cell" {
-  name     = local.hyphen
+  name     = local.disposable ? "${local.hyphen}-${terraform_data.gcp_generation[0].output}" : local.hyphen
   location = module.regions.gcp[0]
 }
 
+# The key is made twice over, once with protection against destroy and once without, because that
+# setting cannot depend on a value. Exactly one of them exists.
 resource "google_kms_crypto_key" "cell" {
+  count = local.disposable ? 0 : 1
+
   name            = "cell"
   key_ring        = google_kms_key_ring.cell.id
   rotation_period = "7776000s"
@@ -75,13 +91,31 @@ resource "google_kms_crypto_key" "cell" {
   }
 }
 
+moved {
+  from = google_kms_crypto_key.cell
+  to   = google_kms_crypto_key.cell[0]
+}
+
+resource "google_kms_crypto_key" "cell_disposable" {
+  count = local.disposable ? 1 : 0
+
+  name            = "cell"
+  key_ring        = google_kms_key_ring.cell.id
+  rotation_period = "7776000s"
+  labels          = local.tags
+}
+
+locals {
+  gcp_key_id = one(concat(google_kms_crypto_key.cell[*].id, google_kms_crypto_key.cell_disposable[*].id))
+}
+
 resource "google_kms_crypto_key_iam_member" "agents" {
   for_each = {
     compute        = "serviceAccount:service-${data.google_project.current.number}@compute-system.iam.gserviceaccount.com"
     secret_manager = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-secretmanager.iam.gserviceaccount.com"
   }
 
-  crypto_key_id = google_kms_crypto_key.cell.id
+  crypto_key_id = local.gcp_key_id
   role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
   member        = each.value
 }
