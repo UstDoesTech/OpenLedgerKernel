@@ -130,6 +130,10 @@ decisions:
   status: decided
   proposed: For now the proving run copies the managed service's administrator connection into db.conn, as it does for self-hosted cells (D-19), and a managed cell's CA bundle comes from the cloud. The end state is a dedicated application role per managed cell, made by a one-off step that a person approves and that is run with the cell's own credential, with the connection string written to the cell's API secret, so the long-lived administrator credential is never read by a run. Signing in to the database with the machine's own cloud identity instead (no password) is a later option that needs the kernel to refresh a token.
   outcome: For a managed cell, including Lakebase, the application role is an identity that the cell's own cloud or Databricks assigns to a database role, with no password. That is a managed identity, a service account, an IAM role or a service principal. The API signs in as that identity and gets a short-lived token from its machine's own identity when it connects. The administrator's credential is never copied to the API or into any secret the API reads. Self-hosted cells keep D-19. (Ust Oldfield, 2026-11-25)
+- id: D-25
+  title: Where the first Lakebase cell runs
+  status: open
+  proposed: Azure UK South for the UK geography, which is the one UK region where Lakebase is offered on a cloud the kernel already proves. AWS London (eu-west-2) is the other choice and is also offered. The Europe geography uses Azure North Europe. Lakebase is not offered in AWS Stockholm (eu-north-1), where the proving AWS cell runs, nor in Google Cloud London or Finland, so those cells stay on their managed database. A Lakebase cell is refused in any region where Lakebase is not offered (I-01vf).
 
 tasks:
 - id: F-01
@@ -1631,6 +1635,72 @@ tasks:
   refs:
   - docs/runbooks/pausing-for-cost.md
   - docs/runbooks/rolling-the-api-image.md
+- id: I-01vf
+  title: Refuse a Lakebase cell in a region where Lakebase is not offered
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  depends_on:
+  - I-01vb
+  decisions:
+  - D-25
+  deliverables:
+  - infra/lakebase_regions.json
+  - scripts/check_uk_regions.py
+  - tests/test_lakebase_regions.py
+  acceptance:
+  - A file lists, for each cloud, the regions where Lakebase is offered, with the page it was read from and the date. A test fails if a region in infra/geos.json is named as a Lakebase region and is not in that file.
+  - The region guard refuses a Lakebase cell in AWS eu-north-1, Google Cloud europe-west2 and europe-north1, and accepts Azure uksouth and northeurope and AWS eu-west-2, shown by tests.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: The first AWS cell runs in eu-north-1, so the API machine's own cloud and the database's cloud can differ. This task only stops a wrong choice early. It does not choose the region (D-25).
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
+- id: K-24bj
+  title: Make a Lakebase cell's application role and give it only the ledger's schema
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-24bd
+  - K-24ca
+  decisions:
+  - D-24
+  deliverables:
+  - crates/api/src/main.rs
+  - crates/api/src/dbauth.rs
+  - tests/test_managed_cell_identity.py
+  acceptance:
+  - The one-off role step, run for a Lakebase cell, makes the service principal's Postgres role with the Databricks role function and grants it only the ledger's schema, never superuser or the Databricks superuser group, shown by a test on the statements it sends.
+  - The step runs with the administrator's short-lived token and never writes that token or the administrator's connection into any secret the API reads, shown by a test.
+  - A second run changes nothing, and the step's failure lines name no host, user or token, shown by tests.
+  - Every test that talks to a database runs against real Postgres nodes. Nothing is applied to Databricks.
+  notes: Lakebase makes roles through a Databricks function in an extension, not plain CREATE ROLE. Whether the creating role can use it is checked against a real Lakebase project by a person, before the task is marked done.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/api-design.md
+- id: K-24bk
+  title: Prove the API recovers when a Lakebase connection ends
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-24a
+  deliverables:
+  - crates/api/src/dbauth.rs
+  - crates/api/src/dbconn.rs
+  - tests/test_managed_cell_identity.py
+  acceptance:
+  - When a connection ends, because the token's life is over, the compute failed over or the connection reached its maximum age, the API opens a new one with a fresh token and the request that failed is not repeated unless it is idempotent, shown by a test with a simulated token source.
+  - The API never keeps a token past its expiry in a pool, shown by a test.
+  - A failover test against the self-hosted three-node harness shows the same recovery on a real connection loss.
+  notes: Lakebase connections end after a fixed life and on failover, and its high availability is extra compute, not extra copies of the data. The kernel must treat both as ordinary. No Databricks access is needed.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/design.md
 - id: I-01ve
   title: Bring the managed cells runbook up to date for Azure and Google Cloud
   phase: P1
@@ -2644,6 +2714,7 @@ tasks:
   status: todo
   depends_on:
   - I-01vb
+  - I-01vf
   deliverables:
   - infra/envs/europe/cells
   - infra/envs/README.md
