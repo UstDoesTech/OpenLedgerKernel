@@ -1860,6 +1860,8 @@ tasks:
   depends_on:
   - I-01wc
   - I-01wd
+  - I-01wi
+  - I-01wj
   decisions:
   - D-24
   - D-26
@@ -1920,6 +1922,56 @@ tasks:
   notes: Human only. No agent makes an account or reads its credential. Without it I-01wg cannot apply a Lakebase cell.
   refs:
   - docs/credentialed-workflows.md
+- id: I-01wi
+  title: Make the workspace-aws layer
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01wc
+  - I-01wa
+  - S-08
+  decisions:
+  - D-26
+  deliverables:
+  - infra/envs/uk/workspace-aws
+  - infra/envs/uk/lifecycle.json
+  - tests/test_workspace_layer.py
+  acceptance:
+  - A layer named workspace-aws in infra/envs/uk is a root configuration with its own state, a Databricks provider for the account console and an account id variable, and one call to the AWS workspace module. It reads the other layers it needs from their state, not from variables. It has the layer files every layer has, including disposable.tf and environment.tf.
+  - The name is exactly workspace-aws, because scripts/databricks_credential.py gives the Databricks credential to that name and to no other layer. A test fails if the two disagree.
+  - The Databricks credential is not a variable or a value in the layer. The owner's email address is a variable with no default, set from a TF_VAR secret, and no address is in the layer.
+  - The layer is listed in infra/envs/uk/lifecycle.json after the layers it reads and before cells, and the lifecycle tests still pass. Nothing is applied.
+  notes: Split out of I-01wc on 2026-12-03. It reads the endpoint ids that uk/private-access outputs, which it makes only when its databricks_private_link variable is true, so the lifecycle must set that. infra-environment cannot apply it until S-09 is done, so a person applies it through infra-apply first.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
+- id: I-01wj
+  title: Make the workspace-azure layer
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01wd
+  - I-01wa
+  - S-08
+  decisions:
+  - D-26
+  deliverables:
+  - infra/envs/uk/workspace-azure
+  - infra/envs/uk/lifecycle.json
+  - tests/test_workspace_layer.py
+  acceptance:
+  - A layer named workspace-azure in infra/envs/uk is a root configuration with its own state, a Databricks provider for the account console and an account id variable, and one call to the Azure workspace module. It reads the other layers it needs from their state, not from variables. It has the layer files every layer has, including disposable.tf and environment.tf.
+  - The name is exactly workspace-azure, because scripts/databricks_credential.py gives the Databricks credential to that name and to no other layer. A test fails if the two disagree.
+  - The Databricks credential is not a variable or a value in the layer. The owner's email address is a variable with no default, set from a TF_VAR secret, and no address is in the layer.
+  - The layer is listed in infra/envs/uk/lifecycle.json after the layers it reads and before cells, and the lifecycle tests still pass. Nothing is applied.
+  notes: Split out of I-01wc and I-01wd on 2026-12-03. It reads the workspace network that the Azure workspace module makes. infra-environment cannot apply it until S-09 is done.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
 - id: I-01wg
   title: Apply the UK environment and retire the Europe proving cells
   phase: P1
@@ -1931,6 +1983,8 @@ tasks:
   - I-01wa
   - I-01wf
   - I-01wh
+  - I-01wi
+  - I-01wj
   deliverables:
   - docs/runbooks/troubleshooting.md
   acceptance:
