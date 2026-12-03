@@ -1901,7 +1901,7 @@ tasks:
   phase: P1
   workstream: I
   size: S
-  status: todo
+  status: in_progress
   depends_on:
   - I-01vb
   decisions:

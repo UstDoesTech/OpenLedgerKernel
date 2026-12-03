@@ -496,7 +496,7 @@ flowchart LR
 | **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd | D-24, D-26 | M | Agent | To do |
 | **I-01wf** Run each cell as self-hosted, managed or Lakebase, in any mixture | Infrastructure | I-01we, I-01vf | D-25 | M | Agent | To do |
 | **I-01wg** Apply the UK environment and retire the Europe proving cells | Infrastructure | I-01wa, I-01wf | None | S | Human | To do |
-| **I-04a** Describe an environment's whole lifecycle in one committed file | Infrastructure | I-01vb | D-27 | S | Agent | To do |
+| **I-04a** Describe an environment's whole lifecycle in one committed file | Infrastructure | I-01vb | D-27 | S | Agent | In progress |
 | **I-04b** Make every layer of a disposable environment destroyable and re-creatable at once | Infrastructure | I-04a | None | M | Agent | To do |
 | **I-04c** Stand up a whole environment with one dispatch | Infrastructure | I-04a, S-07 | D-27 | M | Agent | To do |
 | **I-04d** Tear down a whole disposable environment with one dispatch | Infrastructure | I-04b, I-04c | D-27 | M | Agent | To do |
