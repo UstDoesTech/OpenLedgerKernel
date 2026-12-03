@@ -147,7 +147,7 @@ flowchart LR
   S_09["S-09<br/>Let infra-environment give the Databricks provider its credential"]
   I_01wa["I-01wa<br/>Move the proving deployment's environment to the UK geography"]
   I_01wb["I-01wb<br/>Network a Lakebase cell's Databricks workspace on AWS"]
-  I_01wc["I-01wc<br/>Create the Databricks workspace on AWS with Private Link and a customer-managed key"]
+  I_01wc["I-01wc<br/>Create the serverless Databricks workspace on AWS with Private Link and a customer-managed key"]
   I_01wd["I-01wd<br/>Create the Databricks workspace on Azure with Private Link and a customer-managed key"]
   I_01we["I-01we<br/>Create the Lakebase cell's service principal and its federation inside the workspace"]
   I_01wf["I-01wf<br/>Run each cell as self-hosted, managed or Lakebase, in any mixture"]
@@ -497,7 +497,7 @@ flowchart LR
 | **S-09** Let infra-environment give the Databricks provider its credential | Security and compliance | S-08 | D-26 | S | Agent | To do |
 | **I-01wa** Move the proving deployment's environment to the UK geography | Infrastructure | I-01vb | D-25 | M | Agent | Done |
 | **I-01wb** Network a Lakebase cell's Databricks workspace on AWS | Infrastructure | I-01wa | D-26 | M | Agent | Done |
-| **I-01wc** Create the Databricks workspace on AWS with Private Link and a customer-managed key | Infrastructure | I-01wb, S-08 | D-26 | M | Agent | To do |
+| **I-01wc** Create the serverless Databricks workspace on AWS with Private Link and a customer-managed key | Infrastructure | I-01wb, S-08 | D-26 | M | Agent | In progress |
 | **I-01wd** Create the Databricks workspace on Azure with Private Link and a customer-managed key | Infrastructure | I-01wa, S-08 | D-26 | M | Agent | To do |
 | **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd | D-24, D-26 | M | Agent | To do |
 | **I-01wf** Run each cell as self-hosted, managed or Lakebase, in any mixture | Infrastructure | I-01we, I-01vf | D-25 | M | Agent | To do |
