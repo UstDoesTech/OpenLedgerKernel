@@ -1718,7 +1718,7 @@ tasks:
   phase: P1
   workstream: S
   size: S
-  status: in_progress
+  status: done
   depends_on:
   - S-07
   decisions:
@@ -1732,6 +1732,26 @@ tasks:
   - A test fails if a step prints the credential or a plan, if the credential is a variable or a value in any layer, or if a pull request or a branch other than main can reach it.
   - docs/credentialed-workflows.md says what the credential may do and how a person rotates it.
   notes: Edits a workflow that holds credentials, so a person must review it and no agent merges it. Nothing is applied.
+  refs:
+  - docs/credentialed-workflows.md
+- id: S-09
+  title: Let infra-environment give the Databricks provider its credential
+  phase: P1
+  workstream: S
+  size: S
+  status: todo
+  depends_on:
+  - S-08
+  decisions:
+  - D-26
+  deliverables:
+  - .github/workflows/infra-environment.yml
+  - docs/credentialed-workflows.md
+  - tests/test_databricks_credential.py
+  acceptance:
+  - The up and down jobs of infra-environment run the same credential step as infra-apply, before Initialise, with the same six secrets named one by one, and a test shows that no other step or workflow reads them.
+  - The environment's lifecycle file lists the workspace layers, and a test shows that the order of the layers still matches.
+  notes: Edits a workflow that holds credentials, so a person must review it and no agent merges it. S-08 keeps the credential to infra-apply, so the workspace layers cannot be chained by Up until this is done. Needs the workspace layers (I-01wc, I-01wd) to exist first.
   refs:
   - docs/credentialed-workflows.md
 - id: I-01wa
