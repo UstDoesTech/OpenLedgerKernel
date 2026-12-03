@@ -61,6 +61,7 @@ These are human decisions. A task that lists one can still be built up to its in
 | **D-24** Who makes a managed cell's application role, and how the API proves who it is | Decided | For a managed cell, including Lakebase, the application role is an identity that the cell's own cloud or Databricks assigns to a database role, with no password. That is a managed identity, a service account, an IAM role or a service principal. The API signs in as that identity and gets a short-lived token from its machine's own identity when it connects. The administrator's credential is never copied to the API or into any secret the API reads. Self-hosted cells keep D-19. (Ust Oldfield, 2026-11-25) | None |
 | **D-25** Where the first Lakebase cell runs | Decided | The proving deployment moves to the UK geography, so its AWS cell runs in London (eu-west-2) and its Azure cell in UK South. Google Cloud stays as it is, in London, where Lakebase is not offered, so that cell is self-hosted or managed. The system must run each cell on its own as self-hosted, managed or Lakebase, and any mixture of the three, wherever the cloud and region offer it. (Ust Oldfield, 2026-12-03) | None |
 | **D-26** Who creates a cell's Databricks workspace, its networking and its principals | Open | This repository's OpenTofu creates them. For each cloud that has a Lakebase cell, a workspace layer makes one Databricks workspace in the cell's region, with Private Link and a customer-managed key bound to it, the network endpoints that the API machine reaches it by, and one service principal for each Lakebase cell with the grants and the federation policy that let the machine's own identity sign in as it. The layer is applied only by the infra-apply workflow, with an account-level Databricks credential held in its approved environment and never in a variable, a value or a log. The Databricks account id is a variable. A cell that is not Lakebase makes none of this. | S-08, I-01wb, I-01wc, I-01wd, I-01we |
+| **D-27** How a whole environment is stood up and torn down | Decided | Accepted as proposed. A person approves once, at the start of Up, after reading the list of layers, and not once for each layer. Down keeps its own approval and the typed environment name. (Ust Oldfield, 2026-12-03) | None |
 <!-- /generated:decisions -->
 
 ## Tasks
@@ -68,7 +69,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-99 of 127 tasks done.
+99 of 133 tasks done.
 
 ```mermaid
 flowchart LR
@@ -150,6 +151,12 @@ flowchart LR
   I_01we["I-01we<br/>Create the Lakebase cell's service principal and its federation inside the workspace"]
   I_01wf["I-01wf<br/>Run each cell as self-hosted, managed or Lakebase, in any mixture"]
   I_01wg["I-01wg<br/>Apply the UK environment and retire the Europe proving cells"]
+  I_04a["I-04a<br/>Describe an environment's whole lifecycle in one committed file"]
+  I_04b["I-04b<br/>Make every layer of a disposable environment destroyable and re-creatable at once"]
+  I_04c["I-04c<br/>Stand up a whole environment with one dispatch"]
+  I_04d["I-04d<br/>Tear down a whole disposable environment with one dispatch"]
+  I_04e["I-04e<br/>Check that nothing is left after an environment is torn down"]
+  I_04f["I-04f<br/>Write the runbook for a fresh environment, and for trashing one"]
   I_01ve["I-01ve<br/>Bring the managed cells runbook up to date for Azure and Google Cloud"]
   K_25["K-25<br/>Apply the ledger schema to a deployed cell from its API machine"]
   K_23a["K-23a<br/>Edge subnets and a route to the internet on AWS, for the load balancer only"]
@@ -315,6 +322,15 @@ flowchart LR
   I_01vf --> I_01wf
   I_01wa --> I_01wg
   I_01wf --> I_01wg
+  I_01vb --> I_04a
+  I_04a --> I_04b
+  I_04a --> I_04c
+  S_07 --> I_04c
+  I_04b --> I_04d
+  I_04c --> I_04d
+  I_04d --> I_04e
+  I_04c --> I_04f
+  I_04d --> I_04f
   I_01vd --> I_01ve
   K_24bd --> I_01ve
   K_24cb --> I_01ve
@@ -480,6 +496,12 @@ flowchart LR
 | **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd | D-24, D-26 | M | Agent | To do |
 | **I-01wf** Run each cell as self-hosted, managed or Lakebase, in any mixture | Infrastructure | I-01we, I-01vf | D-25 | M | Agent | To do |
 | **I-01wg** Apply the UK environment and retire the Europe proving cells | Infrastructure | I-01wa, I-01wf | None | S | Human | To do |
+| **I-04a** Describe an environment's whole lifecycle in one committed file | Infrastructure | I-01vb | D-27 | S | Agent | To do |
+| **I-04b** Make every layer of a disposable environment destroyable and re-creatable at once | Infrastructure | I-04a | None | M | Agent | To do |
+| **I-04c** Stand up a whole environment with one dispatch | Infrastructure | I-04a, S-07 | D-27 | M | Agent | To do |
+| **I-04d** Tear down a whole disposable environment with one dispatch | Infrastructure | I-04b, I-04c | D-27 | M | Agent | To do |
+| **I-04e** Check that nothing is left after an environment is torn down | Infrastructure | I-04d | None | S | Agent | To do |
+| **I-04f** Write the runbook for a fresh environment, and for trashing one | Infrastructure | I-04c, I-04d | None | S | Agent | To do |
 | **I-01ve** Bring the managed cells runbook up to date for Azure and Google Cloud | Infrastructure | I-01vd, K-24bd, K-24cb, K-24g, K-24i | None | S | Agent | To do |
 | **K-25** Apply the ledger schema to a deployed cell from its API machine | Ledger kernel | K-13 | None | M | Agent | Done |
 | **K-23a** Edge subnets and a route to the internet on AWS, for the load balancer only | Infrastructure | K-20h | D-22 | S | Agent | Done |
