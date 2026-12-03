@@ -166,3 +166,10 @@ def test_the_owner_is_made_an_administrator_of_this_workspace_only():
 
 def test_the_layer_that_applies_it_is_not_in_this_task():
     assert not (ROOT / "infra" / "envs" / "uk" / "workspace-aws").exists()
+
+
+def test_every_account_level_resource_is_given_the_account_id():
+    text = src()
+    for kind in ("databricks_mws_customer_managed_keys", "databricks_mws_vpc_endpoint", "databricks_mws_private_access_settings", "databricks_mws_workspaces"):
+        body = block(text, f'resource "{kind}"')
+        assert re.search(r"account_id\s*=\s*var\.account_id", body), kind

@@ -68,7 +68,8 @@ resource "aws_kms_alias" "workspace" {
 }
 
 resource "databricks_mws_customer_managed_keys" "workspace" {
-  use_cases = ["MANAGED_SERVICES"]
+  account_id = var.account_id
+  use_cases  = ["MANAGED_SERVICES"]
 
   aws_key_info {
     key_arn   = aws_kms_key.workspace.arn
@@ -81,12 +82,14 @@ resource "databricks_mws_customer_managed_keys" "workspace" {
 resource "databricks_mws_vpc_endpoint" "this" {
   for_each = toset(local.endpoint_names)
 
+  account_id          = var.account_id
   aws_vpc_endpoint_id = var.vpc_endpoint_ids[each.key]
   vpc_endpoint_name   = "${var.name}-${replace(each.key, "_", "-")}"
   region              = var.region
 }
 
 resource "databricks_mws_private_access_settings" "this" {
+  account_id                   = var.account_id
   private_access_settings_name = "${var.name}-private-access"
   region                       = var.region
   public_access_enabled        = false
@@ -98,6 +101,7 @@ resource "databricks_mws_private_access_settings" "this" {
 # ---- The workspace ---------------------------------------------------------------------------
 
 resource "databricks_mws_workspaces" "this" {
+  account_id                               = var.account_id
   workspace_name                           = var.name
   aws_region                               = var.region
   compute_mode                             = "SERVERLESS"
