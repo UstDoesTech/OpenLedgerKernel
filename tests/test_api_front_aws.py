@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODULE = ROOT / "infra" / "modules" / "api-front-aws"
-LAYER = ROOT / "infra" / "envs" / "europe" / "api"
+LAYER = ROOT / "infra" / "envs" / "uk" / "api"
 
 
 def code(path):

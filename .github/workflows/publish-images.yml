@@ -29,7 +29,7 @@ on:
         description: "Environment under infra/envs whose registries layer has been applied"
         required: true
         type: string
-        default: europe
+        default: uk
       image:
         description: "Which image to publish"
         required: true

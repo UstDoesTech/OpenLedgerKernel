@@ -489,7 +489,7 @@ flowchart LR
 | **K-24bj** Make a Lakebase cell's application role and give it only the ledger's schema | Ledger kernel | K-24bd, K-24ca | D-24 | M | Agent | To do |
 | **K-24bk** Prove the API recovers when a Lakebase connection ends | Ledger kernel | K-24a | None | S | Agent | To do |
 | **S-08** Let the credentialed workflow apply Databricks account-level layers | Security and compliance | S-07 | D-26 | S | Agent | To do |
-| **I-01wa** Move the proving deployment's environment to the UK geography | Infrastructure | I-01vb | D-25 | M | Agent | To do |
+| **I-01wa** Move the proving deployment's environment to the UK geography | Infrastructure | I-01vb | D-25 | M | Agent | In progress |
 | **I-01wb** Network a Lakebase cell's Databricks workspace on AWS | Infrastructure | I-01wa | D-26 | M | Agent | To do |
 | **I-01wc** Create the Databricks workspace on AWS with Private Link and a customer-managed key | Infrastructure | I-01wb, S-08 | D-26 | M | Agent | To do |
 | **I-01wd** Create the Databricks workspace on Azure with Private Link and a customer-managed key | Infrastructure | I-01wa, S-08 | D-26 | M | Agent | To do |

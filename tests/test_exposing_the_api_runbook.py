@@ -10,7 +10,7 @@ import yaml
 ROOT = Path(__file__).resolve().parent.parent
 RUNBOOKS = ROOT / "docs" / "runbooks"
 TEXT = (RUNBOOKS / "exposing-the-api-in-aws.md").read_text()
-LAYER = ROOT / "infra" / "envs" / "europe" / "api"
+LAYER = ROOT / "infra" / "envs" / "uk" / "api"
 FRONT = (ROOT / "infra" / "modules" / "api-front-aws" / "main.tf").read_text()
 EDGE = (ROOT / "infra" / "modules" / "edge-aws" / "main.tf").read_text()
 
@@ -31,13 +31,13 @@ def test_the_workflow_and_its_inputs_exist():
     for name in ("env", "layer", "action"):
         assert name in have and f"`{name}`" in TEXT
     assert {"plan", "apply"} <= set(have["action"]["options"])
-    assert "europe" in have["env"].get("options", ["europe"])
+    assert "uk" in have["env"].get("options", ["uk"])
     assert "replace" in have
 
 
 def test_the_layers_it_names_exist_and_are_applied_in_the_order_it_gives():
     for layer in ("network", "api", "interconnect", "private-access"):
-        assert (ROOT / "infra" / "envs" / "europe" / layer / "main.tf").is_file(), layer
+        assert (ROOT / "infra" / "envs" / "uk" / layer / "main.tf").is_file(), layer
         assert f"`{layer}`" in TEXT
     assert TEXT.index("`layer` = `network`") < TEXT.index("`layer` = `api`")
     for step in ("## 1.", "## 2.", "## 3.", "## 4.", "## 5.", "## 6.", "## 7.", "## 8."):

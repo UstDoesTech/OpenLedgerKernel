@@ -22,8 +22,8 @@ EC2_LIMIT = 16_384
 OUR_LIMIT = 14_000
 
 # As long as the real values, and no real name in them.
-ARN = "arn:aws:secretsmanager:eu-north-1:000000000000:secret:" + "a" * 20 + "-api/api-" + "b" * 6
-IMAGE = "000000000000.dkr.ecr.eu-north-1.amazonaws.com/ten_example/api@sha256:" + "c" * 64
+ARN = "arn:aws:secretsmanager:eu-west-2:000000000000:secret:" + "a" * 20 + "-api/api-" + "b" * 6
+IMAGE = "000000000000.dkr.ecr.eu-west-2.amazonaws.com/ten_example/api@sha256:" + "c" * 64
 FILES = "db.conn tokens.json internal-auth.json cells.json server.crt server.key ca.crt etcd-ca.crt etcd-client.crt etcd-client.key optional:db-ca.crt optional:users.json optional:db-sign-in"
 ENV = " ".join(f"--env LEDGER_{name}=/run/secrets/api/{name.lower()}.file" for name in [
     "CELLS_FILE", "DB_CA_FILE", "DB_FILE", "DB_SIGN_IN_FILE", "ETCD_CA_FILE", "ETCD_CERT_FILE", "ETCD_KEY_FILE",
@@ -33,9 +33,9 @@ ENV = " ".join(f"--env LEDGER_{name}=/run/secrets/api/{name.lower()}.file" for n
 VALUES = {
     "name": "example-aws-001",
     "image": IMAGE,
-    "login_arguments": "eu-north-1 000000000000.dkr.ecr.eu-north-1.amazonaws.com",
+    "login_arguments": "eu-west-2 000000000000.dkr.ecr.eu-west-2.amazonaws.com",
     "secret_arguments": f"{ARN} {FILES}",
-    "administrator_secret": "arn:aws:secretsmanager:eu-north-1:000000000000:secret:rds!cluster-" + "d" * 36 + "-" + "e" * 6,
+    "administrator_secret": "arn:aws:secretsmanager:eu-west-2:000000000000:secret:rds!cluster-" + "d" * 36 + "-" + "e" * 6,
     "environment_arguments": ENV,
     "public_port": 8443,
     "internal_port": 8444,

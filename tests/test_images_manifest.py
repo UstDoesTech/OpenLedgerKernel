@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = ROOT / "infra" / "images.json"
-CONTROL_PLANE = ROOT / "infra" / "envs" / "europe" / "control-plane"
+CONTROL_PLANE = ROOT / "infra" / "envs" / "uk" / "control-plane"
 
 
 def manifest():

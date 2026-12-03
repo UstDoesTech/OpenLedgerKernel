@@ -5,7 +5,7 @@ from pathlib import Path
 from test_envs import ENVS, blocks, text
 
 ROOT = Path(__file__).resolve().parent.parent
-LAYER = ENVS / "europe" / "cells"
+LAYER = ENVS / "uk" / "cells"
 PG = ROOT / "infra" / "modules" / "postgres"
 
 

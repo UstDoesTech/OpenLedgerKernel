@@ -50,7 +50,7 @@ Add the repository secret `TF_VAR_cell_kinds` = `{"aws":"managed"}` (see [How th
 
 ## 2. Plan the `cells` layer, and read it
 
-Dispatch **`infra-apply`** with `env` = `europe`, `layer` = `cells` and `action` = `plan`. Read it. You should see:
+Dispatch **`infra-apply`** with `env` = `uk`, `layer` = `cells` and `action` = `plan`. Read it. You should see:
 
 - The AWS cell's three database machines and their data disks **destroyed**, and its managed database made. No Azure or Google Cloud machine, disk or database appears. The Azure cell's certificate secrets may show an in-place change to their tags (tags added, `file-encoding` removed). That is drift from earlier applies, it touches no value, and it is safe to apply.
 - Nothing else. The `network`, `interconnect`, `private-access` and `api` layers are not in this plan, and an API machine and the load balancer are in the `api` layer. If the plan names anything outside the cells, stop.
@@ -67,7 +67,7 @@ The `api` layer reads the new cells' outputs. Dispatch **`infra-apply`** with `l
 
 ## 5. Write the connection and the sign-in word
 
-Dispatch **`rotate-credentials`** with `env` = `europe` and `kind` = `credentials`. Leave `proving` off: a managed cell's `db.conn` has no password, and the run never reads the managed database's administrator secret. Approve it. The run:
+Dispatch **`rotate-credentials`** with `env` = `uk` and `kind` = `credentials`. Leave `proving` off: a managed cell's `db.conn` has no password, and the run never reads the managed database's administrator secret. Approve it. The run:
 
 - fetches each managed cell's public CA bundle and puts it in the cell's secret as `db-ca.crt`;
 - writes `db.conn` (a host, a port, the role `ledger_app` and no password) and `db-sign-in` (the word the service signs in by) into the secret of each managed cell, whatever was there before.

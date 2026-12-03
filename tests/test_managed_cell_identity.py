@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 MODULES = ROOT / "infra" / "modules"
 API_AWS = MODULES / "api" / "aws"
 MANAGED = MODULES / "postgres" / "aws-managed"
-API_LAYER = ROOT / "infra" / "envs" / "europe" / "api"
-CELLS_LAYER = ROOT / "infra" / "envs" / "europe" / "cells"
+API_LAYER = ROOT / "infra" / "envs" / "uk" / "api"
+CELLS_LAYER = ROOT / "infra" / "envs" / "uk" / "cells"
 
 
 def code(path: Path) -> str:

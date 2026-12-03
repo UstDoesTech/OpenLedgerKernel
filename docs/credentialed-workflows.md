@@ -125,7 +125,7 @@ This lets the plan identity read the VPN keys, which the apply identity and the 
 
 #### The Azure Key Vault and the runs
 
-The Key Vault from `infra/envs/europe/private-access` keeps its firewall on **Deny**. A run adds its own address (one host, `/32`) to the vault's firewall, plans or applies, and a last step that always runs removes it, even after a failure. If the removal fails, the run warns, and you remove the address by hand (`az keyvault network-rule remove`). Give each identity these roles **on the vault only**:
+The Key Vault from `infra/envs/uk/private-access` keeps its firewall on **Deny**. A run adds its own address (one host, `/32`) to the vault's firewall, plans or applies, and a last step that always runs removes it, even after a failure. If the removal fails, the run warns, and you remove the address by hand (`az keyvault network-rule remove`). Give each identity these roles **on the vault only**:
 
 | Identity | Roles on the vault |
 | --- | --- |
@@ -177,7 +177,7 @@ For a cell whose database a cloud runs, the run writes the API secret's `db.conn
 
 #### How the identities are made (K-19c, decision D-18)
 
-You do not make these identities by hand. The `identities` layer (`infra/envs/europe/identities`) makes them, and you apply it with `infra-apply` like any other layer. The one list of what they may do is [`infra/rotation-identity.json`](../infra/rotation-identity.json). The modules read it, and a test holds this page to it. The identities are:
+You do not make these identities by hand. The `identities` layer (`infra/envs/uk/identities`) makes them, and you apply it with `infra-apply` like any other layer. The one list of what they may do is [`infra/rotation-identity.json`](../infra/rotation-identity.json). The modules read it, and a test holds this page to it. The identities are:
 
 - AWS: the role `rotate-credentials`, trusted only for the web identity subject `repo:UstDoesTech/OpenLedgerKernel:environment:rotate-credentials` and the audience `sts.amazonaws.com`. A second policy, `ledger-rotate-credentials-boundary`, holds the same document and is the role's permissions boundary.
 - Azure: a user-assigned managed identity `rotate-credentials` with a federated credential for the same subject. It is a managed identity and not an app registration, so making it needs no right in Microsoft Entra ID. The workflow signs in with its client id in the same way.

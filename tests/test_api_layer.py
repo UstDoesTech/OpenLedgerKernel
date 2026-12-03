@@ -8,8 +8,8 @@ from pathlib import Path
 from test_envs import ENVS, blocks, text
 
 ROOT = Path(__file__).resolve().parent.parent
-LAYER = ENVS / "europe" / "api"
-CELL_FIRST = ENVS / "europe" / "cell-first"
+LAYER = ENVS / "uk" / "api"
+CELL_FIRST = ENVS / "uk" / "cell-first"
 FLOWS = json.loads((ROOT / "infra" / "flows.json").read_text())
 
 
@@ -30,7 +30,7 @@ def test_it_reads_the_earlier_layers_and_the_cell_names_match_the_cells_layer():
     s = src()
     for layer in ("network", "private_access", "control_plane", "cell_first"):
         assert f'data "terraform_remote_state" "{layer}"' in s, layer
-    cells = (ENVS / "europe" / "cells" / "cells.tf").read_text()
+    cells = (ENVS / "uk" / "cells" / "cells.tf").read_text()
     for cloud in ("aws", "azure", "gcp"):
         assert f'name                 = "${{local.slug}}-{cloud}-001"' in cells
         assert f'{cloud}   = "${{local.slug}}-{cloud}-001"' in s or f'{cloud} = "${{local.slug}}-{cloud}-001"' in s

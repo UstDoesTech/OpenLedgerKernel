@@ -11,7 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 INFRA = ROOT / "infra"
-ENV = INFRA / "envs" / "europe"
+ENV = INFRA / "envs" / "uk"
 TF = sorted(p for p in INFRA.rglob("*.tf") if ".terraform" not in p.parts)
 
 # Resource types that keep a name, or a record, after they are destroyed. A new one in the code

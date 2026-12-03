@@ -16,7 +16,7 @@ DER = b"\x30\x03\x02\x01\x01"
 GOOD = "-----BEGIN CERTIFICATE-----\n" + base64.b64encode(DER).decode() + "\n-----END CERTIFICATE-----\n"
 
 
-HOST = "cell-001.cluster-abc123.eu-north-1.rds.amazonaws.com"
+HOST = "cell-001.cluster-abc123.eu-west-2.rds.amazonaws.com"
 
 
 def cells(tmp_path, **kinds):
@@ -75,10 +75,10 @@ def test_it_asks_for_the_bundle_of_the_cells_own_region_and_never_the_global_one
     asked = []
     monkeypatch.setattr(ca, "fetch", lambda url: asked.append(url) or GOOD)
     assert ca.main(["x", cells(tmp_path, aws="managed"), str(tmp_path / "out")]) == 0
-    assert asked == ["https://truststore.pki.rds.amazonaws.com/eu-north-1/eu-north-1-bundle.pem"]
+    assert asked == ["https://truststore.pki.rds.amazonaws.com/eu-west-2/eu-west-2-bundle.pem"]
 
 
-@pytest.mark.parametrize("host", [None, "", "10.11.0.10", "db.example.com", "x.eu-north-1.rds.amazonaws.com.evil.example"])
+@pytest.mark.parametrize("host", [None, "", "10.11.0.10", "db.example.com", "x.eu-west-2.rds.amazonaws.com.evil.example"])
 def test_a_host_that_gives_no_region_is_refused_and_nothing_is_fetched(tmp_path, monkeypatch, host):
     monkeypatch.setattr(ca, "fetch", lambda url: pytest.fail("fetched"))
     path = tmp_path / "cells.json"
