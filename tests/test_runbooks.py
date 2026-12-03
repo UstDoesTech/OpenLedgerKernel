@@ -35,16 +35,17 @@ def test_every_input_it_sets_exists_and_every_value_is_one_the_input_accepts():
     # A value in backticks is a literal one, and is checked. "set to the image it names" is prose.
     sets = re.findall(r"`(\w+)` set to `([\w./-]+)`", TEXT)
     assert sets, "the runbook sets no inputs"
+    # Two workflows can each have an input called "action", so a value passes if any workflow the
+    # runbook names takes it.
     inputs = {}
-    for name in named_workflows():
-        inputs.update({k: (name, v) for k, v in workflow_inputs(name).items()})
+    for name in sorted(named_workflows()):
+        for key, spec in workflow_inputs(name).items():
+            inputs.setdefault(key, []).append(spec.get("options"))
     for key, value in sets:
         if key.startswith("TF_VAR"):
             continue
         assert key in inputs, f"no workflow has an input called {key}"
-        options = inputs[key][1].get("options")
-        if options:
-            assert value in options, f"{key} does not take {value}"
+        assert any(options is None or value in options for options in inputs[key]), f"{key} does not take {value}"
 
 
 def test_the_actions_it_describes_are_the_actions_the_workflow_has():
