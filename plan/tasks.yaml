@@ -2011,7 +2011,7 @@ tasks:
   phase: P1
   workstream: I
   size: S
-  status: todo
+  status: done
   depends_on:
   - I-04c
   - I-04d
