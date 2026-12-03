@@ -139,6 +139,10 @@ decisions:
   title: Who creates a cell's Databricks workspace, its networking and its principals
   status: open
   proposed: This repository's OpenTofu creates them. For each cloud that has a Lakebase cell, a workspace layer makes one Databricks workspace in the cell's region, with Private Link and a customer-managed key bound to it, the network endpoints that the API machine reaches it by, and one service principal for each Lakebase cell with the grants and the federation policy that let the machine's own identity sign in as it. The layer is applied only by the infra-apply workflow, with an account-level Databricks credential held in its approved environment and never in a variable, a value or a log. The Databricks account id is a variable. A cell that is not Lakebase makes none of this.
+- id: D-27
+  title: How a whole environment is stood up and torn down
+  status: open
+  proposed: One workflow, infra-environment, with two actions. Up runs the layers in the order that a committed file gives, one after another, and stops at the first failure, at any plan that would destroy anything, and at an image that is not yet published. A person approves the infra-apply environment once at the start, having read the list of layers, and not once for each layer. Down runs the same list in reverse and works only on an environment that the committed file marks as disposable, and only when the person types the environment's name. Both use the existing guards, which are dispatch from main by the owner, output to the private plan store, counts only in the log. Images are published by the existing publish workflows, called from Up with their own approval. Because a digest in images.json is merged by a person, Up stops and says which pull request to merge when a digest is new. A check after Down lists what is left in each cloud by the environment's tag, as counts.
 
 tasks:
 - id: F-01
@@ -1891,6 +1895,135 @@ tasks:
   notes: Human only. No agent applies or destroys anything.
   refs:
   - docs/credentialed-workflows.md
+- id: I-04a
+  title: Describe an environment's whole lifecycle in one committed file
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  depends_on:
+  - I-01vb
+  decisions:
+  - D-27
+  deliverables:
+  - infra/envs/europe/lifecycle.json
+  - infra/envs/README.md
+  - tests/test_environment_lifecycle.py
+  acceptance:
+  - A file for each environment lists its layers in apply order, the steps that are not OpenTofu (publish the etcd image, publish the postgres image, publish the API image, the one-off role step, the migration), where each one goes in the order, and whether the environment is disposable. Destroy order is the reverse, and the file does not repeat it.
+  - A test fails if a layer directory is missing from the file, if a layer is listed that does not exist, or if a layer reads another layer's state that the file puts after it.
+  - A test fails if the order differs from the one in infra/envs/README.md or docs/infrastructure.md, so that the three cannot drift.
+  - Nothing is applied and no workflow changes.
+  notes: The one list that the Up and Down workflows read. Also the place to see every manual step a new environment still needs.
+  refs:
+  - infra/envs/README.md
+  - docs/infrastructure.md
+- id: I-04b
+  title: Make every layer of a disposable environment destroyable and re-creatable at once
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-04a
+  deliverables:
+  - infra/modules
+  - infra/envs
+  - tests/test_environment_teardown.py
+  acceptance:
+  - For an environment marked disposable, no module keeps a name for later after destroy. AWS secrets have no recovery window (they use 7 days today, in postgres aws-self-hosted, api aws and control-plane aws-members), Azure vaults are purged or have no purge protection, and key deletion waits are the shortest the cloud allows. A test fails if a disposable environment sets any of these to a longer wait.
+  - For an environment that is not disposable, the same settings keep their protection, shown by a test. Deletion protection on managed databases and Lakebase projects follows the same flag, so one setting turns it off and no manual apply is needed first.
+  - Registries, buckets and anything that holds data are made to empty on destroy only when disposable, shown by a test.
+  - A test plans a destroy of every layer from the modules' inputs and checks that no resource is left with a name that a second create would collide with.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Today infra/envs/README.md says to set deletion_protection to false, apply, and then destroy, and AWS secrets hold their names for 7 days. Both stop a quick redeploy. Weakening a protection is allowed only for a disposable environment, so a person reviews it.
+  refs:
+  - infra/envs/README.md
+  - docs/infrastructure.md
+- id: I-04c
+  title: Stand up a whole environment with one dispatch
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-04a
+  - S-07
+  decisions:
+  - D-27
+  deliverables:
+  - .github/workflows/infra-environment.yml
+  - docs/credentialed-workflows.md
+  - tests/test_infra_environment_workflow.py
+  acceptance:
+  - The Up action runs each layer in the lifecycle file's order with the same guards as infra-apply: dispatch from main by the owner only, never a pull request, output to the private plan store, counts and a fingerprint only in the log, one run at a time for an environment.
+  - A person approves once, after reading the layer list. Up stops at the first failed layer, at any plan that destroys or replaces a resource, and at an image whose digest is not yet in images.json on main, saying which one, shown by tests on the workflow text.
+  - Up can resume: run again, it plans each layer, skips the ones with no changes and carries on from the first that has.
+  - A test fails if a step prints a plan, an identifier or an output, and if the workflow can be reached by an event other than dispatch.
+  notes: Edits a workflow that holds credentials, so a person must review it and no agent merges it or dispatches it. Nothing is applied.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-04d
+  title: Tear down a whole disposable environment with one dispatch
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-04b
+  - I-04c
+  decisions:
+  - D-27
+  deliverables:
+  - .github/workflows/infra-environment.yml
+  - docs/credentialed-workflows.md
+  - tests/test_infra_environment_workflow.py
+  acceptance:
+  - The Down action runs the layers in reverse order, and refuses an environment that the lifecycle file does not mark disposable, shown by a test.
+  - It needs the person to type the environment's name, and the approval of the infra-apply environment, before it destroys anything, shown by tests on the workflow text.
+  - It stops at the first failure and can be run again to carry on, and its log holds counts only.
+  - A test fails if Down can run against an environment whose lifecycle file lists no layers, or against more than one environment in a run.
+  notes: Edits a workflow that holds credentials. Only a person dispatches it. No agent runs it or any destroy.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-04e
+  title: Check that nothing is left after an environment is torn down
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  depends_on:
+  - I-04d
+  deliverables:
+  - .github/workflows/infra-environment.yml
+  - scripts/count_leftovers.py
+  - tests/test_count_leftovers.py
+  acceptance:
+  - After Down, a read-only step counts the resources in each cloud that carry the environment's tag, and fails if any remain, printing counts and cloud names only, never identifiers.
+  - The counting script is tested with recorded, made-up listings, and a test fails if it prints an identifier or a name.
+  - The step uses the plan job's read-only roles, never the apply role.
+  notes: VPN gateways and private endpoints cost money while they exist, so a leftover is worth seeing. Needs a person's review because it edits the workflow.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-04f
+  title: Write the runbook for a fresh environment, and for trashing one
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  depends_on:
+  - I-04c
+  - I-04d
+  deliverables:
+  - docs/runbooks/environment-lifecycle.md
+  - tests/test_runbooks.py
+  acceptance:
+  - The runbook lists what is done once for an account (the roles, the Entra group, the secrets of the GitHub environment) and what is done for each environment, which is the Up dispatch, the approvals, the pull request for any new image digest, and the short checks.
+  - A test fails if the runbook names a workflow input, a layer or a script that does not exist, or if it says to run a command that changes a cloud account.
+  - It ends with how to trash the environment and how to check nothing is left.
+  refs:
+  - docs/infrastructure.md
+  - docs/runbooks/troubleshooting.md
 - id: I-01ve
   title: Bring the managed cells runbook up to date for Azure and Google Cloud
   phase: P1
