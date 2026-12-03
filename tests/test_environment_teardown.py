@@ -68,17 +68,20 @@ def test_every_ecr_repository_empties_itself_only_when_disposable(tf):
     assert len(re.findall(r"force_delete\s*=\s*local\.disposable\b", body)) == n
 
 
-def test_the_key_vault_is_purgeable_only_when_disposable_and_keeps_its_old_values_otherwise():
+def test_the_key_vault_is_always_purge_protected_and_waits_less_only_when_disposable():
     body = text(ENV / "private-access" / "registries.tf")
-    assert "purge_protection_enabled   = !local.disposable" in body
+    assert re.search(r"purge_protection_enabled\s*=\s*true\b", body), "a customer-managed key needs a purge-protected vault (I-01wd)"
     assert "soft_delete_retention_days = local.disposable ? 7 : 90" in body
 
 
 @pytest.mark.parametrize("layer", ["private-access", "cell-first", "control-plane", "cells", "api"])
-def test_layers_that_keep_things_in_a_vault_purge_them_when_disposable(layer):
+def test_layers_that_keep_things_in_a_vault_never_purge_it_and_recover_it_on_the_next_up(layer):
+    # The vault is purge-protected, so a purge would fail. Down soft-deletes, and Up recovers by name.
     body = text(ENV / layer / "main.tf")
     for flag in ["purge_soft_delete_on_destroy", "purge_soft_deleted_keys_on_destroy", "purge_soft_deleted_secrets_on_destroy"]:
-        assert re.search(rf"{flag}\s*=\s*local\.disposable\b", body), f"{layer} lacks {flag}"
+        assert re.search(rf"{flag}\s*=\s*false\b", body), f"{layer} lacks {flag} = false"
+    for flag in ["recover_soft_deleted_key_vaults", "recover_soft_deleted_keys", "recover_soft_deleted_secrets"]:
+        assert re.search(rf"{flag}\s*=\s*true\b", body), f"{layer} lacks {flag} = true"
 
 
 @pytest.mark.parametrize("tf", TF, ids=lambda p: str(p.relative_to(INFRA)))
