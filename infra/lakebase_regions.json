@@ -1,0 +1,14 @@
+{
+  "read_on": "2026-12-03",
+  "pages": [
+    "https://docs.databricks.com/aws/en/resources/feature-region-support",
+    "https://docs.databricks.com/gcp/en/resources/feature-region-support",
+    "https://learn.microsoft.com/en-gb/azure/databricks/oltp/projects/manage-projects"
+  ],
+  "note": "The regions where Lakebase is offered, as far as infra/geos.json is concerned: the European regions on each page. A region that is not here is refused for a Lakebase cell. A person checks this file against the pages before relying on it, because the pages change.",
+  "regions": {
+    "aws": ["eu-west-1", "eu-west-2", "eu-west-3"],
+    "azure": ["uksouth", "northeurope", "westeurope"],
+    "gcp": ["europe-west3"]
+  }
+}

@@ -29,6 +29,11 @@ Scans .tf and .tfvars files. Rules:
    never allowed.
 5. The policy file is checked: names are known, regions are well formed, and no region is in
    two geos.
+6. A cell that runs Lakebase needs a region where Lakebase is offered (infra/lakebase_regions.json,
+   with the pages it was read from and the date). An environment that sets a cell kind of
+   "lakebase" (`cell_kind`, `provider_kind` or an entry of `cell_kinds`) in a .tf or .tfvars
+   file is refused if that cloud's region in its geo (the first one the geo lists, which is the
+   one modules/regions gives the layers) is not in that file. The file is checked too.
 
 Add `# uk-guard: ignore` to a line to exempt it, with a reason beside it. Values built from
 variables (`"${var.x}"`) cannot be checked here, so they should come from modules/regions.
@@ -89,6 +94,12 @@ def norm(value: str) -> str:
 class Policy:
     enabled: list[str] = field(default_factory=list)
     geos: dict[str, dict[str, set[str]]] = field(default_factory=dict)
+    order: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+
+    def first(self, geo: str, cloud: str) -> str | None:
+        """The region a layer uses: the first one the geo lists for the cloud."""
+        regions = self.order.get(geo, {}).get(cloud)
+        return regions[0] if regions else None
 
     def allowed(self, geo: str) -> dict[str, set[str]]:
         return {c: set(self.geos[geo].get(c, ())) for c in CLOUDS}
@@ -138,6 +149,7 @@ def load_policy(path: Path) -> tuple[Policy, list[str]]:
                     owner[(cloud, norm(r))] = geo
                     ok.add(r)
             policy.geos[geo][cloud] = ok
+            policy.order.setdefault(geo, {})[cloud] = [r for r in regions if r in ok]
     if not isinstance(enabled, list) or not enabled or not all(isinstance(g, str) for g in enabled):
         errors.append(f'{path}: "enabled" must be a non-empty list of geo names')
     else:
@@ -278,6 +290,59 @@ def read_deployment(env_dir: Path, policy: Policy) -> tuple[str | None, list[str
     return geo, []
 
 
+LAKEBASE_FILE = "lakebase_regions.json"
+KIND_ALL = re.compile(r'\b(?:cell_kind|provider_kind)\s*=\s*"lakebase"')
+KIND_MAP = re.compile(r"\bcell_kinds\s*=\s*\{([^}]*)\}")
+KIND_ENTRY = re.compile(r'\b(aws|azure|gcp)\s*=\s*"lakebase"')
+
+
+def load_lakebase(path: Path) -> tuple[dict[str, set[str]], list[str]]:
+    """The regions where Lakebase is offered, per cloud, and any problems with the file."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        return {}, [f"{path}: cannot read: {e}"]
+    errors: list[str] = []
+    if not isinstance(data, dict) or not {"read_on", "pages", "regions"} <= set(data):
+        return {}, [f'{path}: must hold "read_on", "pages" and "regions"']
+    if not isinstance(data["read_on"], str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", data["read_on"]):
+        errors.append(f'{path}: "read_on" must be a date, YYYY-MM-DD')
+    pages = data["pages"]
+    if not isinstance(pages, list) or not pages or not all(isinstance(p, str) and p.startswith("https://") for p in pages):
+        errors.append(f'{path}: "pages" must list the https pages the regions were read from')
+    regions = data["regions"]
+    if not isinstance(regions, dict) or set(regions) != set(CLOUDS):
+        return {}, errors + [f'{path}: "regions" must list exactly {", ".join(CLOUDS)}']
+    out: dict[str, set[str]] = {}
+    for cloud in CLOUDS:
+        names = regions[cloud]
+        if not isinstance(names, list) or not names or not all(isinstance(r, str) and _well_formed(cloud, r) for r in names):
+            errors.append(f"{path}: {cloud} must be a non-empty list of {cloud} region names")
+            out[cloud] = set()
+        else:
+            out[cloud] = {norm(r) for r in names}
+    return out, errors
+
+
+def lakebase_clouds(text: str) -> set[str]:
+    """The clouds whose cell this configuration sets to Lakebase."""
+    code = "\n".join(strip_comments(text))
+    if KIND_ALL.search(code):
+        return set(CLOUDS)
+    clouds: set[str] = set()
+    for body in KIND_MAP.findall(code):
+        clouds |= set(KIND_ENTRY.findall(body))
+    return clouds
+
+
+def lakebase_problem(cloud: str, region: str | None, offered: dict[str, set[str]]) -> str | None:
+    if region is None:
+        return f"the geo lists no {cloud} region to run a Lakebase cell in"
+    if norm(region) not in offered.get(cloud, set()):
+        return f"Lakebase is not offered in {cloud} {region}, so a Lakebase cell cannot run there (infra/lakebase_regions.json)"
+    return None
+
+
 def main(argv: list[str]) -> int:
     paths = [Path(a) for a in argv] or [ROOT / "infra"]
     entries: list[tuple[Path, tuple[str, ...], Path]] = []  # file, path relative to its root, root
@@ -295,8 +360,13 @@ def main(argv: list[str]) -> int:
     for extra in policy_files[1:]:
         errors += load_policy(extra)[1]
 
+    lakebase_files = [e[0] for e in entries if e[0].name == LAKEBASE_FILE] or [ROOT / "infra" / LAKEBASE_FILE]
+    offered, lakebase_errors = load_lakebase(lakebase_files[0])
+    errors += lakebase_errors
+
     anywhere = policy.allowed_anywhere()
     env_geo: dict[Path, str | None] = {}
+    env_clouds: dict[Path, dict[str, str]] = {}  # environment -> cloud -> the file that sets Lakebase
     scanned = 0
     for f, rel, root in entries:
         env, loose = environment_of(rel)
@@ -325,6 +395,18 @@ def main(argv: list[str]) -> int:
             allowed, label = anywhere, "the enabled geos"
         for no, why in scan_text(f.read_text(), allowed, label):
             errors.append(f"{f}:{no}: {why}")
+        if env_dir is not None:
+            for cloud in lakebase_clouds(f.read_text()):
+                env_clouds.setdefault(env_dir, {}).setdefault(cloud, str(f))
+
+    for env_dir, clouds in sorted(env_clouds.items()):
+        geo = env_geo.get(env_dir)
+        if geo is None:
+            continue
+        for cloud, where in sorted(clouds.items()):
+            why = lakebase_problem(cloud, policy.first(geo, cloud), offered)
+            if why:
+                errors.append(f"{where}: {why}; this environment is in geo {geo!r}")
 
     for e in errors:
         print(e, file=sys.stderr)
