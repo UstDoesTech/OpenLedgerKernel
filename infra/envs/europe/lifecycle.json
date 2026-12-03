@@ -1,0 +1,50 @@
+{
+  "disposable": true,
+  "layers": [
+    "network",
+    "private-access",
+    "interconnect",
+    "registries",
+    "control-plane",
+    "cell-first",
+    "cells",
+    "api",
+    "authority",
+    "identities"
+  ],
+  "steps": [
+    {
+      "id": "entra-group",
+      "after": "private-access",
+      "by": "person",
+      "what": "Make the Entra group that administers the tenant's PostgreSQL servers, once for the account"
+    },
+    {
+      "id": "publish-etcd",
+      "after": "registries",
+      "by": "workflow",
+      "workflow": "publish-images",
+      "inputs": {"image": "etcd"}
+    },
+    {
+      "id": "publish-postgres",
+      "after": "cell-first",
+      "by": "workflow",
+      "workflow": "publish-images",
+      "inputs": {"image": "postgres"}
+    },
+    {
+      "id": "publish-api",
+      "after": "cell-first",
+      "by": "workflow",
+      "workflow": "publish-images",
+      "inputs": {"image": "api"}
+    },
+    {
+      "id": "database-role-and-schema",
+      "after": "api",
+      "by": "boot",
+      "what": "The API machine's first boot makes the application role and the schema, when create_database_role and migrate_database are set"
+    }
+  ]
+}

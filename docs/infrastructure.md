@@ -15,6 +15,9 @@ Each layer is its own OpenTofu root under `infra/envs/<env>/<layer>`, with state
 5. `control-plane`
 6. `cell-first`
 7. `cells`
+8. `api`
+9. `authority`
+10. `identities`
 
 Destroy in the reverse order. The VPN gateways in `interconnect` and the private endpoints in `private-access` cost money whether or not anything runs, so only destroying those layers stops that cost.
 
