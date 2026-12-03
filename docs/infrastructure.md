@@ -14,10 +14,11 @@ Each layer is its own OpenTofu root under `infra/envs/<env>/<layer>`, with state
 4. `registries`
 5. `control-plane`
 6. `cell-first`
-7. `cells`
-8. `api`
-9. `authority`
-10. `identities`
+7. `workspace-aws`
+8. `cells`
+9. `api`
+10. `authority`
+11. `identities`
 
 Destroy in the reverse order. For a disposable environment the `infra-environment` workflow does it for you (`down`, see `credentialed-workflows.md`). The VPN gateways in `interconnect` and the private endpoints in `private-access` cost money whether or not anything runs, so only destroying those layers stops that cost.
 
