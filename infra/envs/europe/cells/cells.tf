@@ -60,6 +60,7 @@ module "cell_aws" {
   cloud                = "aws"
   provider_kind        = local.kinds["aws"]
   deletion_protection  = var.deletion_protection
+  disposable           = local.disposable
   aws                  = local.aws_input
   reuse_private_access = true
   machine_sizes        = { aws = "t3.medium" }
@@ -73,6 +74,7 @@ module "cell_azure" {
   cloud                = "azure"
   provider_kind        = local.kinds["azure"]
   deletion_protection  = var.deletion_protection
+  disposable           = local.disposable
   azure                = local.azure_input
   reuse_private_access = true
   machine_sizes        = { azure = "Standard_B1ms" }
@@ -86,6 +88,8 @@ module "cell_gcp" {
   cloud                = "gcp"
   provider_kind        = local.kinds["gcp"]
   deletion_protection  = var.deletion_protection
+  disposable           = local.disposable
+  generation           = local.generation
   gcp                  = local.gcp_input
   reuse_private_access = true
   machine_sizes        = { gcp = "e2-medium" }

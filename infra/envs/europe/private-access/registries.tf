@@ -25,8 +25,8 @@ resource "azurerm_key_vault" "this" {
   tenant_id                  = data.azurerm_client_config.current.tenant_id
   sku_name                   = "premium"
   rbac_authorization_enabled = true
-  purge_protection_enabled   = true
-  soft_delete_retention_days = 90
+  purge_protection_enabled   = !local.disposable
+  soft_delete_retention_days = local.disposable ? 7 : 90
   # The endpoint is public but the firewall is on Deny with no standing address. Each plan or
   # apply run adds its own runner address and removes it again (the infra-apply workflow), and
   # the machines use the private endpoint. The addresses are managed by the workflow, so a

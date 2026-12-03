@@ -3,7 +3,7 @@
 resource "aws_kms_key" "registries" {
   description             = "Container image repositories"
   enable_key_rotation     = true
-  deletion_window_in_days = 30
+  deletion_window_in_days = local.disposable ? 7 : 30
   tags                    = { managed_by = "opentofu", component = "registries" }
 }
 
@@ -14,6 +14,7 @@ resource "aws_kms_alias" "registries" {
 
 resource "aws_ecr_repository" "etcd" {
   name                 = "etcd"
+  force_delete         = local.disposable
   image_tag_mutability = "IMMUTABLE"
 
   image_scanning_configuration {

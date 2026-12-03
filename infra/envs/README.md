@@ -155,5 +155,5 @@ Two things come with the managed kind. The layer makes Azure's private DNS zone 
 gcloud beta services identity create --service=sqladmin.googleapis.com --project=<project>
 ```
 
-`deletion_protection` (true by default) stops a managed database being deleted. To destroy a proving environment, set it to `false`, apply, and then destroy.
+`deletion_protection` (true by default) stops a managed database being deleted. In an environment that `lifecycle.json` marks `disposable`, it is off whatever this says, so there is nothing to apply before a destroy. A disposable environment also keeps no name for later: AWS secrets have no recovery window, key waits are 7 days, ECR repositories empty themselves, the Azure Key Vault is purged, Cloud SQL and Google key rings get a new suffix each time, and the last RDS snapshot is skipped. Any other environment keeps every protection. The flag is read from `lifecycle.json` and is never a variable.
 

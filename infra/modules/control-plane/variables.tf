@@ -97,3 +97,9 @@ variable "gcp" {
   })
   default = null
 }
+
+variable "disposable" {
+  description = "The environment is thrown away and made again, so nothing keeps a name for later: secrets have no recovery window. Leave false for anything else."
+  type        = bool
+  default     = false
+}

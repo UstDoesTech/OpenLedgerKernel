@@ -68,7 +68,8 @@ module "aws_managed" {
   security_group_ids    = var.aws.security_group_ids
   kms_key_arn           = var.aws.kms_key_arn
   backup_retention_days = var.backup_retention_days
-  deletion_protection   = var.deletion_protection
+  deletion_protection   = var.deletion_protection && !var.disposable
+  skip_final_snapshot   = var.disposable
   tags                  = local.tags
 }
 
@@ -103,7 +104,8 @@ module "gcp_managed" {
   kms_key_id            = var.gcp.kms_key_id
   administrator_email   = var.gcp.administrator_email
   backup_retention_days = var.backup_retention_days
-  deletion_protection   = var.deletion_protection
+  deletion_protection   = var.deletion_protection && !var.disposable
+  name_suffix           = var.generation
   labels                = local.tags
 }
 
@@ -114,12 +116,14 @@ module "lakebase" {
   name                         = var.name
   compute_units                = local.size.lakebase_cu
   administrator_application_id = var.databricks.administrator_application_id
-  deletion_protection          = var.deletion_protection
+  deletion_protection          = var.deletion_protection && !var.disposable
 }
 
 module "aws_self_hosted" {
   source = "./aws-self-hosted"
   count  = var.cloud == "aws" && local.kind == "self_hosted" ? 1 : 0
+
+  disposable = var.disposable
 
   name                      = var.name
   tenant                    = var.tenant

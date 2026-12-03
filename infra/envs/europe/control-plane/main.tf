@@ -25,7 +25,13 @@ provider "aws" {
 }
 
 provider "azurerm" {
-  features {}
+  features {
+    key_vault {
+      purge_soft_delete_on_destroy          = local.disposable
+      purge_soft_deleted_keys_on_destroy    = local.disposable
+      purge_soft_deleted_secrets_on_destroy = local.disposable
+    }
+  }
   subscription_id = var.azure_subscription_id
 
   # The plan identity only reads, so it cannot register resource providers. A person registers
@@ -143,7 +149,7 @@ locals {
     network_id             = local.network.gcp.network_id
     subnet_ids             = local.network.gcp.subnet_ids["control_plane"]
     subnet_cidrs           = local.plan.gcp.subnets["control_plane"]
-    kms_key_id             = google_kms_crypto_key.control_plane.id
+    kms_key_id             = local.gcp_key_id
     image                  = local.gcp_image
     operating_system_image = data.google_compute_image.flatcar.self_link
     registry_repository_id = local.registries.gcp_repository_id
@@ -153,10 +159,11 @@ locals {
 module "control_plane" {
   source = "../../../modules/control-plane"
 
-  name  = local.name
-  aws   = local.aws_input
-  azure = local.azure_input
-  gcp   = local.gcp_input
+  disposable = local.disposable
+  name       = local.name
+  aws        = local.aws_input
+  azure      = local.azure_input
+  gcp        = local.gcp_input
 
   # Proving sizes, chosen to keep the bill low while the architecture is tested: shared-CPU
   # machines with 2 vCPU and 4 GB, except Azure, which is 1 vCPU and 2 GB to fit the subscription's core quota. They run on CPU credits, so a long busy spell can slow etcd and

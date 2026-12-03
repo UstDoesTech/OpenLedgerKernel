@@ -159,3 +159,15 @@ variable "machine_sizes" {
   })
   default = {}
 }
+
+variable "disposable" {
+  description = "The environment is thrown away and made again, so nothing keeps a name for later: secrets have no recovery window. Leave false for anything else."
+  type        = bool
+  default     = false
+}
+
+variable "generation" {
+  description = "A suffix for the name of a Cloud SQL instance, which Google holds back for days after a delete. Empty unless the environment is disposable."
+  type        = string
+  default     = ""
+}

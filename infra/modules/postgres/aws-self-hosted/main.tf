@@ -59,7 +59,7 @@ module "boot" {
 resource "aws_secretsmanager_secret" "administrator" {
   name                    = "${var.name}/administrator"
   kms_key_id              = var.kms_key_arn
-  recovery_window_in_days = 7
+  recovery_window_in_days = var.disposable ? 0 : 7
   tags                    = var.tags
 }
 
@@ -71,7 +71,7 @@ resource "aws_secretsmanager_secret" "tls" {
 
   name                    = "${var.name}/tls/${local.names[count.index]}"
   kms_key_id              = var.kms_key_arn
-  recovery_window_in_days = 7
+  recovery_window_in_days = var.disposable ? 0 : 7
   tags                    = var.tags
 }
 
