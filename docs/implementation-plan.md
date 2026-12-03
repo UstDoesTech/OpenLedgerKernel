@@ -69,7 +69,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-109 of 135 tasks done.
+109 of 137 tasks done.
 
 ```mermaid
 flowchart LR
@@ -152,6 +152,8 @@ flowchart LR
   I_01we["I-01we<br/>Create the Lakebase cell's service principal and its federation inside the workspace"]
   I_01wf["I-01wf<br/>Run each cell as self-hosted, managed or Lakebase, in any mixture"]
   I_01wh["I-01wh<br/>Create a Databricks account on each cloud and hold its credentials"]
+  I_01wi["I-01wi<br/>Make the workspace-aws layer"]
+  I_01wj["I-01wj<br/>Make the workspace-azure layer"]
   I_01wg["I-01wg<br/>Apply the UK environment and retire the Europe proving cells"]
   I_04a["I-04a<br/>Describe an environment's whole lifecycle in one committed file"]
   I_04b["I-04b<br/>Make every layer of a disposable environment destroyable and re-creatable at once"]
@@ -321,12 +323,22 @@ flowchart LR
   S_08 --> I_01wd
   I_01wc --> I_01we
   I_01wd --> I_01we
+  I_01wi --> I_01we
+  I_01wj --> I_01we
   I_01we --> I_01wf
   I_01vf --> I_01wf
   I_01wa --> I_01wh
+  I_01wc --> I_01wi
+  I_01wa --> I_01wi
+  S_08 --> I_01wi
+  I_01wd --> I_01wj
+  I_01wa --> I_01wj
+  S_08 --> I_01wj
   I_01wa --> I_01wg
   I_01wf --> I_01wg
   I_01wh --> I_01wg
+  I_01wi --> I_01wg
+  I_01wj --> I_01wg
   I_01vb --> I_04a
   I_04a --> I_04b
   I_04a --> I_04c
@@ -499,10 +511,12 @@ flowchart LR
 | **I-01wb** Network a Lakebase cell's Databricks workspace on AWS | Infrastructure | I-01wa | D-26 | M | Agent | Done |
 | **I-01wc** Create the serverless Databricks workspace on AWS with Private Link and a customer-managed key | Infrastructure | I-01wb, S-08 | D-26 | M | Agent | Done |
 | **I-01wd** Create the Databricks workspace on Azure with Private Link and a customer-managed key | Infrastructure | I-01wa, S-08 | D-26 | M | Agent | To do |
-| **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd | D-24, D-26 | M | Agent | To do |
+| **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd, I-01wi, I-01wj | D-24, D-26 | M | Agent | To do |
 | **I-01wf** Run each cell as self-hosted, managed or Lakebase, in any mixture | Infrastructure | I-01we, I-01vf | D-25 | M | Agent | To do |
 | **I-01wh** Create a Databricks account on each cloud and hold its credentials | Infrastructure | I-01wa | D-26 | S | Human | To do |
-| **I-01wg** Apply the UK environment and retire the Europe proving cells | Infrastructure | I-01wa, I-01wf, I-01wh | None | S | Human | To do |
+| **I-01wi** Make the workspace-aws layer | Infrastructure | I-01wc, I-01wa, S-08 | D-26 | M | Agent | To do |
+| **I-01wj** Make the workspace-azure layer | Infrastructure | I-01wd, I-01wa, S-08 | D-26 | M | Agent | To do |
+| **I-01wg** Apply the UK environment and retire the Europe proving cells | Infrastructure | I-01wa, I-01wf, I-01wh, I-01wi, I-01wj | None | S | Human | To do |
 | **I-04a** Describe an environment's whole lifecycle in one committed file | Infrastructure | I-01vb | D-27 | S | Agent | Done |
 | **I-04b** Make every layer of a disposable environment destroyable and re-creatable at once | Infrastructure | I-04a | None | M | Agent | Done |
 | **I-04c** Stand up a whole environment with one dispatch | Infrastructure | I-04a, S-07 | D-27 | M | Agent | Done |
