@@ -183,6 +183,8 @@ HISTORY_AND_GUARDS = {
     "docs/lakebase-fit.md",
     "scripts/check_uk_regions.py",  # the guard's list of regions it refuses
     "tests/test_uk_regions.py",  # tests of that guard
+    "infra/lakebase_regions.json",  # where Lakebase is offered, which names North Europe
+    "tests/test_lakebase_regions.py",  # tests of the Lakebase rule in that guard
     "tests/test_envs.py",
 }
 EUROPE_ONLY = ("eu-north-1", "northeurope", "europe-north1")
