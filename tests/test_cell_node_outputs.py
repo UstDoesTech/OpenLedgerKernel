@@ -58,7 +58,8 @@ def test_the_cells_layer_gives_each_cell_its_nodes():
     src = (CELLS / "outputs.tf").read_text()
     cells = output_block(src, "cells")
     for cloud in TLS_SECRET:
-        assert f"nodes      = module.cell_{cloud}.nodes" in cells
+        assert f"nodes      = local.cell.{cloud}.nodes" in cells
+        assert f"nodes                = one(module.cell_{cloud}[*].nodes)" in src
     assert not re.search(r"sensitive|secret_string|password", cells, re.I)
 
 

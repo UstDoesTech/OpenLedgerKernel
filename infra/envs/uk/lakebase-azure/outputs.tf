@@ -13,6 +13,11 @@ output "port" {
   value       = one(module.cell[*].port)
 }
 
+output "secret_ref" {
+  description = "The service principal that administers the project, as a reference. There is no password: it signs in with an OAuth token. Null when this cloud's cell is not Lakebase."
+  value       = one(module.cell[*].secret_ref)
+}
+
 output "project_id" {
   description = "The Lakebase project's id, which lakebase-access-azure gives one principal permission on. Null when this cloud's cell is not Lakebase."
   value       = local.enabled ? local.name : null

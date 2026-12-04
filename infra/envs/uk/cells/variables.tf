@@ -20,7 +20,7 @@ variable "administrator_ssh_public_key" {
 }
 
 variable "cell_kind" {
-  description = "Who runs each cell's Postgres: \"self_hosted\" (three machines running the node image, the default) or \"managed\" (RDS Multi-AZ cluster, Azure zone-redundant flexible server, Cloud SQL regional instance) or \"lakebase\" (Databricks Lakebase, not yet accepted by this layer: I-01wfc). Changing it replaces the cells: the old kind is destroyed and the new one made, with no data carried across. Not a secret."
+  description = "Who runs each cell's Postgres: \"self_hosted\" (three machines running the node image, the default) or \"managed\" (RDS Multi-AZ cluster, Azure zone-redundant flexible server, Cloud SQL regional instance) or \"lakebase\" (Databricks Lakebase, read from the lakebase-aws or lakebase-azure layer's state; not for gcp). Changing a cloud's kind replaces that cloud's cell only: the old kind is destroyed and the new one made, with no data carried across, and the other clouds' cells are not touched. Not a secret."
   type        = string
   default     = "self_hosted"
 
