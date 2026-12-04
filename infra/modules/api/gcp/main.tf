@@ -140,3 +140,21 @@ resource "google_project_iam_member" "database" {
     expression = "resource.type == \"sqladmin.googleapis.com/Instance\" && resource.name == \"projects/${data.google_project.this[0].project_id}/instances/${var.database_resource_id}\""
   }
 }
+
+# The rotation identity reads this one instance's server CA (K-24gb). Cloud SQL has no right on a single
+# instance, so the right is a project binding with a condition on the instance, and it is made here, because
+# the identities layer's applier may not set project IAM. The identity is made after this layer, so the
+# binding waits for its email (a second apply, docs/credentialed-workflows.md). The roles are the ones
+# infra/rotation-identity.json lists.
+resource "google_project_iam_member" "rotation_database" {
+  for_each = var.database_resource_id == null || var.rotation_identity_email == "" ? toset([]) : toset(jsondecode(file("${path.module}/../../../rotation-identity.json")).gcp.database_roles)
+
+  project = data.google_project.this[0].project_id
+  role    = each.value
+  member  = "serviceAccount:${var.rotation_identity_email}"
+
+  condition {
+    title      = "${var.name}-rotation-reads-the-instance"
+    expression = "resource.type == \"sqladmin.googleapis.com/Instance\" && resource.name == \"projects/${data.google_project.this[0].project_id}/instances/${var.database_resource_id}\""
+  }
+}

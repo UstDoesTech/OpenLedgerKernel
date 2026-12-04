@@ -72,6 +72,9 @@
     ],
     "member_secret_roles": [
       "roles/secretmanager.secretVersionAdder"
+    ],
+    "database_roles": [
+      "roles/cloudsql.viewer"
     ]
   }
 }

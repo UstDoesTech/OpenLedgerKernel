@@ -261,16 +261,17 @@ module "api_azure" {
 module "api_gcp" {
   source = "../../../modules/api/gcp"
 
-  name                   = "${local.names.gcp}-api"
-  cell                   = local.names.gcp
-  image                  = terraform_data.image.output.gcp
-  operating_system_image = data.google_compute_image.flatcar.self_link
-  region                 = module.regions.gcp[0]
-  subnet_id              = local.network.gcp.subnet_ids["api"][0]
-  kms_key_id             = local.cell_first.gcp.kms_key_id
-  registry_repository_id = local.cell_first.api.gcp.registry_repository_id
-  etcd_endpoints         = local.etcd_endpoints
-  database_resource_id   = try(local.cells["gcp"].kind == "managed" ? local.cells["gcp"].database_resource_id : null, null)
-  labels                 = { managed_by = "opentofu", component = "api", tenant = replace(local.tenant, "_", "-") }
-  migrate_database       = var.migrate_database
+  name                    = "${local.names.gcp}-api"
+  cell                    = local.names.gcp
+  image                   = terraform_data.image.output.gcp
+  operating_system_image  = data.google_compute_image.flatcar.self_link
+  region                  = module.regions.gcp[0]
+  subnet_id               = local.network.gcp.subnet_ids["api"][0]
+  kms_key_id              = local.cell_first.gcp.kms_key_id
+  registry_repository_id  = local.cell_first.api.gcp.registry_repository_id
+  etcd_endpoints          = local.etcd_endpoints
+  database_resource_id    = try(local.cells["gcp"].kind == "managed" ? local.cells["gcp"].database_resource_id : null, null)
+  rotation_identity_email = var.rotation_identity_email
+  labels                  = { managed_by = "opentofu", component = "api", tenant = replace(local.tenant, "_", "-") }
+  migrate_database        = var.migrate_database
 }

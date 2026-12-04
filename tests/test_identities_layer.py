@@ -192,6 +192,21 @@ def test_gcp_roles_are_the_listed_ones_and_only_on_secrets():
     assert not re.search(r"serviceAccountKey|google_service_account_key", src)
 
 
+def test_the_cloud_sql_right_is_one_conditioned_binding_in_the_api_layer_and_not_in_the_identities_layer():
+    """K-24gb. The identities layer's applier may not set project IAM, so the right is made in the api layer, for the
+    identity's email, on the one instance, with the roles the permissions file lists."""
+    assert PERMISSIONS["gcp"]["database_roles"] == ["roles/cloudsql.viewer"]
+    assert "resourcemanager.projects.setIamPolicy" in APPLIER["gcp"]["denied_permissions"]
+    api = hcl(ROOT / "infra" / "modules" / "api" / "gcp")
+    binding = re.search(r'resource "google_project_iam_member" "rotation_database" \{(.*?)\n\}', api, re.S).group(1)
+    assert "gcp.database_roles" in binding and 'var.rotation_identity_email == "" ? toset([])' in binding
+    assert 'resource.name == \\"projects/${data.google_project.this[0].project_id}/instances/${var.database_resource_id}\\"' in binding
+    assert 'member  = "serviceAccount:${var.rotation_identity_email}"' in binding
+    assert re.search(r"admin|owner|editor", " ".join(PERMISSIONS["gcp"]["database_roles"]), re.I) is None
+    assert 'rotation_identity_email = var.rotation_identity_email' in (ROOT / "infra" / "envs" / "uk" / "api" / "main.tf").read_text()
+    assert 'default     = ""' in (ROOT / "infra" / "envs" / "uk" / "api" / "variables.tf").read_text().split('variable "rotation_identity_email"')[1]
+
+
 def test_gcp_makes_no_key_so_no_secret_exists_to_leak():
     assert "google_service_account_key" not in hcl(MODULES / "gcp")
     assert "azuread_application_password" not in hcl(MODULES / "azure")
@@ -216,7 +231,7 @@ def test_the_document_lists_every_permission_in_the_file():
         assert f"`{a}`" in DOC, f"{a} is not in docs/credentialed-workflows.md"
     for r in PERMISSIONS["azure"]["vault_roles"] + PERMISSIONS["azure"]["administrator_vault_roles"]:
         assert r in DOC, r
-    for r in PERMISSIONS["gcp"]["secret_roles"] + PERMISSIONS["gcp"]["administrator_secret_roles"]:
+    for r in PERMISSIONS["gcp"]["secret_roles"] + PERMISSIONS["gcp"]["administrator_secret_roles"] + PERMISSIONS["gcp"]["database_roles"]:
         assert f"`{r}`" in DOC, r
 
 

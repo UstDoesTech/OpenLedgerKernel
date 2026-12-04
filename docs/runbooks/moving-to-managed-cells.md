@@ -15,10 +15,10 @@ Two settings choose the kind. `cell_kind` sets it for all three cells. `cell_kin
 | The managed database | Yes | Yes | Yes |
 | The API machine's right to sign in (K-24ba, K-24bb, K-24bc) | Yes | Not yet | Yes |
 | `rotate-credentials` writes a passwordless `db.conn` and the sign-in word (K-24d) | Yes | Yes | Yes |
-| `rotate-credentials` fetches the database's public CA bundle (K-24f, K-24g, K-24gb) | Yes | Yes | Not yet |
+| `rotate-credentials` fetches the database's public CA bundle (K-24f, K-24g, K-24gb) | Yes | Yes | Yes |
 | The one-off unit that makes the application role (K-24cc) | Yes | Not yet | Not yet |
 
-Because of the CA row, `rotate-credentials` stops, before it writes anything, with `a managed database in gcp has no public CA bundle this run can fetch yet` while the Google Cloud cell is managed. So **move AWS alone**: set `cell_kinds` to `{"aws":"managed"}` and leave `cell_kind` at its default. **Do not set `cell_kind` to `managed` yet.** It makes three managed databases that cost money, two of which cannot be used, and it stops every credentials run. K-24gb, K-24bb and K-24bc bring in the other two clouds, and I-01ve then brings this page up to date for them.
+For a managed Google Cloud cell the CA row needs one more step: set the `api` layer's `rotation_identity_email` to the identities layer's `service_account` output and apply `api` again, so the credentials run may read the instance's CA. Without it, `rotate-credentials` stops, before it writes anything, with a refusal from the Cloud SQL API, or with `a managed database in gcp has no public CA bundle this run can fetch yet` when the environment has no Google Cloud sign-in. So **move AWS alone**: set `cell_kinds` to `{"aws":"managed"}` and leave `cell_kind` at its default. **Do not set `cell_kind` to `managed` yet.** It makes three managed databases that cost money, two of which cannot be used, and it stops every credentials run. K-24bb and K-24bc bring in the other two clouds, and I-01ve then brings this page up to date for them.
 
 ## What you give up
 
