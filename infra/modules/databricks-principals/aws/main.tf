@@ -91,9 +91,9 @@ resource "aws_secretsmanager_secret_version" "client" {
 data "aws_iam_policy_document" "client" {
   count = local.secret ? 1 : 0
 
+  # The machine reads it by name, so the policy takes any suffix after the name, as Secrets Manager requires.
   statement {
     actions   = ["secretsmanager:GetSecretValue"]
-    # The machine reads it by name, so the policy takes any suffix after the name, as Secrets Manager requires.
     resources = [replace(aws_secretsmanager_secret.client[0].arn, "/-[A-Za-z0-9]{6}$/", "-??????")]
   }
 }
