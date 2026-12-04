@@ -86,7 +86,9 @@ def test_the_status_table_matches_what_the_code_does():
     gcp = (ROOT / "infra" / "modules" / "api" / "gcp" / "main.tf").read_text()
     assert "CLOUD_IAM_SERVICE_ACCOUNT" in gcp and "roles/cloudsql.instanceUser" in gcp
     assert "database_resource_id" in (ROOT / "infra" / "modules" / "api" / "gcp" / "variables.tf").read_text()
-    assert "database_resource_id" not in (ROOT / "infra" / "modules" / "api" / "azure" / "variables.tf").read_text()
+    # Azure names the machine's database principal (K-24bb), but its row stays "Not yet" until the
+    # role is made for that identity (K-24cb).
+    assert "database_principal" in (ROOT / "infra" / "modules" / "api" / "azure" / "outputs.tf").read_text()
     assert "| Yes | Not yet | Yes |" in TEXT.split("The API machine's right to sign in")[1].split("\n")[0] + " |"
     # The cell kind is one setting: each cell module reads it.
     cells = (ROOT / "infra" / "envs" / "uk" / "cells" / "cells.tf").read_text()

@@ -37,3 +37,12 @@ output "databricks_secret_name" {
   description = "The name of the Key Vault secret that holds the machine's Databricks sign-in for a Lakebase cell. lakebase-access-azure makes the secret under exactly this name in the platform vault. A name, never a value."
   value       = local.databricks_secret_name
 }
+
+output "database_principal" {
+  description = "On a managed cell, the one identity that may sign in to the database and the role it signs in as: the machine's managed identity (by object id and tenant) and the role. K-24cb makes the role for this object id and no other. Null for a self-hosted cell. Names and ids, never a credential."
+  value = var.database_resource_id == null ? null : {
+    role      = var.database_role
+    object_id = azurerm_linux_virtual_machine.api.identity[0].principal_id
+    tenant_id = azurerm_linux_virtual_machine.api.identity[0].tenant_id
+  }
+}

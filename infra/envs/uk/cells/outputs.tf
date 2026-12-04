@@ -31,7 +31,7 @@ locals {
       port                 = one(module.cell_azure[*].port)
       secret_ref           = one(module.cell_azure[*].secret_ref)
       nodes                = one(module.cell_azure[*].nodes)
-      database_resource_id = null
+      database_resource_id = one(module.cell_azure[*].database_resource_id)
     }
     gcp = {
       kind                 = one(module.cell_gcp[*].kind)
@@ -67,6 +67,8 @@ output "cells" {
       port       = local.cell.azure.port
       secret_ref = local.cell.azure.secret_ref
       nodes      = local.cell.azure.nodes
+      # Only a managed cell has one. The API layer uses it to name the machine's database principal.
+      database_resource_id = local.cell.azure.database_resource_id
     }
     "gcp" = {
       kind       = local.cell.gcp.kind
