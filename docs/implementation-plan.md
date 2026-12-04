@@ -496,7 +496,7 @@ flowchart LR
 | **K-24ba** Let the AWS managed cell's API machine sign in to its database by identity | Infrastructure | I-01vb, K-24a | None | S | Agent | Done |
 | **K-24bb** Let the Azure managed cell's API machine sign in to its database by identity | Infrastructure | I-01vb, K-24a | None | S | Agent | To do |
 | **K-24bc** Let the Google Cloud managed cell's API machine sign in to its database by identity | Infrastructure | I-01vb, K-24a | None | S | Agent | To do |
-| **K-24bd** Let the Lakebase cell's API sign in to its database with a service principal | Infrastructure | I-01vb, K-24a, I-01we | None | S | Agent | To do |
+| **K-24bd** Let the Lakebase cell's API sign in to its database with a service principal | Infrastructure | I-01vb, K-24a, I-01we | None | S | Agent | In progress |
 | **K-24ca** Make the AWS managed cell's application role and give it only the ledger's schema | Ledger kernel | K-24ba | None | M | Agent | Done |
 | **K-24cc** Let an API machine make its managed cell's application role, once | Ledger kernel | K-24ca, K-24d, K-24e | None | M | Agent | Done |
 | **K-24cb** Make the other managed cells' application roles and give them only the ledger's schema | Ledger kernel | K-24ca, K-24bb, K-24bc, K-24bd | None | S | Agent | To do |

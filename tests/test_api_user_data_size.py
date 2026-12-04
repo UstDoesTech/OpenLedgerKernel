@@ -24,9 +24,9 @@ OUR_LIMIT = 14_000
 # As long as the real values, and no real name in them.
 ARN = "arn:aws:secretsmanager:eu-west-2:000000000000:secret:" + "a" * 20 + "-api/api-" + "b" * 6
 IMAGE = "000000000000.dkr.ecr.eu-west-2.amazonaws.com/ten_example/api@sha256:" + "c" * 64
-FILES = "db.conn tokens.json internal-auth.json cells.json server.crt server.key ca.crt etcd-ca.crt etcd-client.crt etcd-client.key optional:db-ca.crt optional:users.json optional:db-sign-in"
+FILES = "db.conn tokens.json internal-auth.json cells.json server.crt server.key ca.crt etcd-ca.crt etcd-client.crt etcd-client.key optional:db-ca.crt optional:users.json optional:db-sign-in optional:db-oauth.json"
 ENV = " ".join(f"--env LEDGER_{name}=/run/secrets/api/{name.lower()}.file" for name in [
-    "CELLS_FILE", "DB_CA_FILE", "DB_FILE", "DB_SIGN_IN_FILE", "ETCD_CA_FILE", "ETCD_CERT_FILE", "ETCD_KEY_FILE",
+    "CELLS_FILE", "DB_CA_FILE", "DB_FILE", "DB_OAUTH_FILE", "DB_SIGN_IN_FILE", "ETCD_CA_FILE", "ETCD_CERT_FILE", "ETCD_KEY_FILE",
     "INTERNAL_AUTH_FILE", "TLS_CA_FILE", "TLS_CERT_FILE", "TLS_KEY_FILE", "TOKENS_FILE", "USERS_FILE"]) + \
     " --env LEDGER_ETCD_ENDPOINTS=" + ",".join(f"https://10.{i}.64.10:2379" for i in range(11, 16)) + \
     " --env LEDGER_TRUSTED_PROXIES=10.11.192.0/20,10.11.208.0/20,10.11.224.0/20 --env LEDGER_NODE=example-aws-001"

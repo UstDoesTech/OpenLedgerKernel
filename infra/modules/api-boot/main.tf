@@ -33,6 +33,9 @@ locals {
     "db-ca.crt",
     "users.json",
     "db-sign-in",
+    # A Lakebase cell only: the Databricks workspace, the service principal and the project's endpoint (K-24bd).
+    # It holds a client secret only when the account did not allow federation (decision D-28).
+    "db-oauth.json",
   ]
 
   secret_arguments = "${var.secret} ${join(" ", concat(local.secret_files, [for f in local.optional_secret_files : "optional:${f}"]))}"
@@ -54,6 +57,7 @@ locals {
     LEDGER_DB_FILE            = "${local.secrets_dir}/db.conn"
     LEDGER_DB_CA_FILE         = "${local.secrets_dir}/db-ca.crt"
     LEDGER_DB_SIGN_IN_FILE    = "${local.secrets_dir}/db-sign-in"
+    LEDGER_DB_OAUTH_FILE      = "${local.secrets_dir}/db-oauth.json"
     LEDGER_TOKENS_FILE        = "${local.secrets_dir}/tokens.json"
     LEDGER_USERS_FILE         = "${local.secrets_dir}/users.json"
     LEDGER_LISTEN             = "0.0.0.0:${var.public_port}"
@@ -83,6 +87,7 @@ locals {
 
     # The migration signs in to the database the same way the service does.
     LEDGER_DB_SIGN_IN_FILE = local.environment.LEDGER_DB_SIGN_IN_FILE
+    LEDGER_DB_OAUTH_FILE   = local.environment.LEDGER_DB_OAUTH_FILE
   }
 
   # With the step on, the API waits for it and does not start if it fails. With it off the unit
