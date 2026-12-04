@@ -12,7 +12,7 @@ GEOS = json.loads((INFRA / "geos.json").read_text())
 
 
 # The only secrets a layer may take, each as a sensitive variable with no default.
-SECRET_VARIABLES = {("interconnect", "preshared_keys"), ("control-plane", "administrator_ssh_public_key"), ("cells", "administrator_ssh_public_key"), ("api", "administrator_ssh_public_key")}
+SECRET_VARIABLES = {("interconnect", "preshared_keys"), ("control-plane", "administrator_ssh_public_key"), ("cells", "administrator_ssh_public_key"), ("api", "administrator_ssh_public_key"), ("workspace-aws", "owner_email")}
 
 
 def layers():
@@ -59,8 +59,9 @@ def test_uk_has_its_first_layers():
 
 
 # The registries layer makes repositories only, before anything that needs a network. The authority
-# layer makes a key and a secret in AWS and needs no network. The identities layer reads other layers' outputs only.
-NO_NETWORK = {"network", "registries", "authority", "identities"}
+# layer makes a key and a secret in AWS and needs no network. The identities layer reads other layers' outputs only. The workspace-aws layer makes a Databricks workspace in the
+# account and reads the private-access layer's endpoint ids, so it needs no network of its own.
+NO_NETWORK = {"network", "registries", "authority", "identities", "workspace-aws"}
 
 
 @pytest.mark.parametrize("layer", [l for l in layers() if l.name not in NO_NETWORK], ids=lambda p: f"{p.parent.name}/{p.name}")
