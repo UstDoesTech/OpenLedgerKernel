@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use ledger_api::dbauth::{
-    AwsIam, AzureEntra, GcpIam, LakebaseOauth, TokenError, TokenSource, region_of_host,
+    AwsIam, AzureEntra, Federation, GcpIam, LakebaseOauth, TokenError, TokenSource, region_of_host,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -361,4 +361,224 @@ fn the_region_comes_from_the_address_or_from_a_setting() {
         Some("us-east-1")
     );
     assert_eq!(region_of_host("localhost"), None);
+}
+
+// K-24bl: with no client secret in the file, the service trades its own cloud identity.
+
+fn federated_file(tag: &str, base: &str, extra: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("ledger-fed-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("oauth.json");
+    std::fs::write(
+        &file,
+        format!(
+            r#"{{"workspace":"{base}","client_id":"sp-app-id","endpoint":"projects/p/branches/b/endpoints/e",{extra}}}"#
+        ),
+    )
+    .unwrap();
+    file
+}
+
+fn databricks_routes(workspace_token: &str, credential: &str) -> Vec<(&'static str, u16, String)> {
+    vec![
+        (
+            "POST /oidc/v1/token",
+            200,
+            format!(r#"{{"access_token":"{workspace_token}","expires_in":3600}}"#),
+        ),
+        (
+            "POST /api/2.0/postgres/credentials",
+            200,
+            format!(r#"{{"token":"{credential}"}}"#),
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn on_azure_the_machines_identity_is_traded_and_no_secret_is_sent() {
+    let (jwt, workspace_token, credential) =
+        (made("azure-jwt"), made("ws"), made("database-credential"));
+    let (azure, azure_log) = serve(vec![(
+        "GET /metadata/identity/oauth2/token",
+        200,
+        format!(r#"{{"access_token":"{jwt}","expires_in":"3599"}}"#),
+    )])
+    .await;
+    let (base, log) = serve(databricks_routes(&workspace_token, &credential)).await;
+    let file = federated_file(
+        "azure",
+        &base,
+        r#""identity":"azure","audience":"api://audience-1""#,
+    );
+    let source = LakebaseOauth::with_federation(
+        file,
+        Federation {
+            azure_metadata: Some(azure),
+            client_id: Some("uami-1".into()),
+            ..Federation::default()
+        },
+    );
+    assert_eq!(source.token().await.unwrap().secret(), credential);
+
+    let asked = azure_log.lock().unwrap().clone();
+    assert!(
+        asked[0].line.contains("resource=api%3A%2F%2Faudience-1"),
+        "{:?}",
+        asked[0].line
+    );
+    assert!(asked[0].line.contains("client_id=uami-1"));
+    assert_eq!(asked[0].header("metadata"), Some("true"));
+    let seen = log.lock().unwrap().clone();
+    assert_eq!(
+        seen[0].header("authorization"),
+        None,
+        "no client secret, no Basic header"
+    );
+    assert!(
+        seen[0]
+            .body
+            .contains("grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange")
+    );
+    assert!(seen[0].body.contains(&format!("subject_token={jwt}")));
+    assert!(
+        seen[0]
+            .body
+            .contains("subject_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Ajwt")
+    );
+    assert!(seen[0].body.contains("client_id=sp-app-id"));
+    assert!(!seen[0].body.contains("client_secret"));
+    assert_eq!(
+        seen[1].header("authorization"),
+        Some(format!("Bearer {workspace_token}").as_str())
+    );
+}
+
+#[tokio::test]
+async fn on_aws_the_roles_identity_token_is_asked_of_the_regional_service_and_traded() {
+    let (jwt, workspace_token, credential) =
+        (made("aws-jwt"), made("ws"), made("database-credential"));
+    let (akid, secret, security) = (
+        format!("AKIA{}", made("a")[..16].to_uppercase()),
+        made("b")[..40].to_owned(),
+        made("c"),
+    );
+    let creds = format!(
+        r#"{{"Code":"Success","AccessKeyId":"{akid}","SecretAccessKey":"{secret}","Token":"{security}","Expiration":"2027-01-15T14:00:00Z"}}"#
+    );
+    let (imds, _) = serve(vec![
+        ("PUT /latest/api/token", 200, made("session")),
+        (
+            "GET /latest/meta-data/iam/security-credentials/ ",
+            200,
+            "role\n".to_owned(),
+        ),
+        (
+            "GET /latest/meta-data/iam/security-credentials/role",
+            200,
+            creds,
+        ),
+    ])
+    .await;
+    let (sts, sts_log) = serve(vec![(
+        "GET /?Action=GetWebIdentityToken",
+        200,
+        format!(
+            "<GetWebIdentityTokenResponse><GetWebIdentityTokenResult><WebIdentityToken>{jwt}</WebIdentityToken></GetWebIdentityTokenResult></GetWebIdentityTokenResponse>"
+        ),
+    )])
+    .await;
+    let (base, log) = serve(databricks_routes(&workspace_token, &credential)).await;
+    let file = federated_file("aws", &base, r#""identity":"aws","audience":"audience-2""#);
+    let source = LakebaseOauth::with_federation(
+        file,
+        Federation {
+            region: Some("eu-west-2".into()),
+            aws_metadata: Some(imds),
+            aws_sts: Some(sts),
+            ..Federation::default()
+        },
+    );
+    assert_eq!(source.token().await.unwrap().secret(), credential);
+
+    let line = sts_log.lock().unwrap()[0].line.clone();
+    assert!(line.contains("Audience.member.1=audience-2"), "{line}");
+    assert!(line.contains("SigningAlgorithm=ES384"));
+    assert!(line.contains("%2Feu-west-2%2Fsts%2Faws4_request"));
+    assert!(line.contains(&format!("X-Amz-Security-Token={security}")));
+    assert!(line.contains("&X-Amz-Signature="));
+    assert!(!line.contains(&secret), "the secret key must not be sent");
+    let seen = log.lock().unwrap().clone();
+    assert!(seen[0].body.contains(&format!("subject_token={jwt}")));
+}
+
+#[tokio::test]
+async fn a_file_with_a_client_secret_never_asks_the_cloud_for_an_identity() {
+    let (azure, azure_log) = serve(vec![("GET /", 200, "{}".to_owned())]).await;
+    let (base, log) = serve(databricks_routes(&made("ws"), &made("cred"))).await;
+    let file = federated_file(
+        "secret",
+        &base,
+        r#""client_secret":"b","identity":"azure","audience":"x""#,
+    );
+    let source = LakebaseOauth::with_federation(
+        file,
+        Federation {
+            azure_metadata: Some(azure),
+            ..Federation::default()
+        },
+    );
+    source.token().await.unwrap();
+    assert!(azure_log.lock().unwrap().is_empty());
+    assert!(
+        log.lock().unwrap()[0]
+            .header("authorization")
+            .unwrap()
+            .starts_with("Basic ")
+    );
+}
+
+#[tokio::test]
+async fn federation_failures_are_named_and_quote_nothing() {
+    let quoted = made("must-not-appear");
+    let (base, _) = serve(databricks_routes(&made("ws"), &made("cred"))).await;
+    // Missing audience, missing or unknown identity, and an AWS identity with no region.
+    for extra in [
+        r#""identity":"azure""#.to_owned(),
+        format!(r#""audience":"{quoted}""#),
+        format!(r#""identity":"other","audience":"{quoted}""#),
+        format!(r#""identity":"aws","audience":"{quoted}""#),
+    ] {
+        let err = LakebaseOauth::new(federated_file("bad", &base, &extra))
+            .token()
+            .await
+            .unwrap_err();
+        assert_eq!(err, TokenError::Malformed, "{extra}");
+        assert!(!format!("{err:?} {}", err.text()).contains(&quoted));
+    }
+    // The workspace refuses the exchange, and says something that must not be shown.
+    let (azure, _) = serve(vec![(
+        "GET /metadata",
+        200,
+        format!(r#"{{"access_token":"{quoted}"}}"#),
+    )])
+    .await;
+    let (refusing, _) = serve(vec![(
+        "POST /oidc/v1/token",
+        403,
+        format!(r#"{{"error":"{quoted}"}}"#),
+    )])
+    .await;
+    let file = federated_file("refused", &refusing, r#""identity":"azure","audience":"a""#);
+    let err = LakebaseOauth::with_federation(
+        file,
+        Federation {
+            azure_metadata: Some(azure),
+            ..Federation::default()
+        },
+    )
+    .token()
+    .await
+    .unwrap_err();
+    assert_eq!(err, TokenError::Refused);
+    assert!(!format!("{err:?} {}", err.text()).contains(&quoted));
 }

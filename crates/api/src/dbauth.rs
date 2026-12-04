@@ -675,17 +675,153 @@ impl TokenSource for AwsIam {
 // ---------------------------------------------------------------------------------------------
 // Lakebase: a Databricks service principal, in two steps.
 
+/// Where a machine's own identity comes from, for a Lakebase sign-in with no client secret (K-24bl).
+/// Every field is for a test or a setting; none is a credential.
+#[derive(Clone, Default)]
+pub struct Federation {
+    /// The AWS region of the machine, for the regional token service.
+    pub region: Option<String>,
+    /// Picks a user-assigned managed identity on Azure.
+    pub client_id: Option<String>,
+    /// For tests: the AWS metadata service, and the token service, at other addresses.
+    pub aws_metadata: Option<String>,
+    pub aws_sts: Option<String>,
+    /// For tests: the Azure metadata service at another address.
+    pub azure_metadata: Option<String>,
+}
+
 /// A Databricks service principal. The file holds JSON with `workspace` (an https address),
-/// `client_id`, `client_secret` and `endpoint` (the Lakebase endpoint's resource name). It is read
-/// each time, so a new secret is used as soon as it is written.
+/// `client_id`, `endpoint` (the Lakebase endpoint's resource name) and, usually, `client_secret`.
+/// It is read each time, so a new secret is used as soon as it is written.
+///
+/// With no `client_secret` the service signs in by federation: it asks its own cloud for an
+/// identity token (`identity` is `aws` or `azure`, for the account's federation `audience`), and
+/// exchanges that for a Databricks token. No secret is kept anywhere.
 pub struct LakebaseOauth {
     file: PathBuf,
+    federation: Federation,
 }
 
 impl LakebaseOauth {
     pub fn new(file: PathBuf) -> Self {
-        LakebaseOauth { file }
+        Self::with_federation(file, Federation::default())
     }
+
+    pub fn with_federation(file: PathBuf, federation: Federation) -> Self {
+        LakebaseOauth { file, federation }
+    }
+
+    /// The machine's identity token, for the audience the account's federation policy names.
+    async fn identity_token(&self, v: &Value, audience: &str) -> Result<String, TokenError> {
+        let f = &self.federation;
+        match text_of(v, "identity")? {
+            "azure" => {
+                let base = f.azure_metadata.as_deref().unwrap_or(AZURE_METADATA);
+                let mut url = format!(
+                    "{}/metadata/identity/oauth2/token?api-version=2018-02-01&resource={}",
+                    base.trim_end_matches('/'),
+                    encode(audience)
+                );
+                if let Some(id) = &f.client_id {
+                    url.push_str(&format!("&client_id={}", encode(id)));
+                }
+                let reply = call("GET", &url, &[("metadata", "true".to_owned())], None).await?;
+                Ok(text_of(&json(&ok(reply)?)?, "access_token")?.to_owned())
+            }
+            "aws" => {
+                let region = f
+                    .region
+                    .as_deref()
+                    .or_else(|| v.get("region").and_then(Value::as_str))
+                    .filter(|r| r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+                    .ok_or(TokenError::Malformed)?;
+                let metadata = f.aws_metadata.as_deref().unwrap_or(AWS_METADATA);
+                let creds = AwsIam::at(metadata, "", 0, "", region)
+                    .credentials()
+                    .await?;
+                let base = f
+                    .aws_sts
+                    .clone()
+                    .unwrap_or_else(|| format!("https://sts.{region}.amazonaws.com"));
+                let base = base.trim_end_matches('/');
+                let host = split(base).ok_or(TokenError::Malformed)?.authority;
+                let query = sts_identity_query(&host, region, audience, &creds, now_secs());
+                let reply = call("GET", &format!("{base}/?{query}"), &[], None).await?;
+                let body = String::from_utf8(ok(reply)?).map_err(|_| TokenError::Malformed)?;
+                let token = between(&body, "WebIdentityToken").ok_or(TokenError::Malformed)?;
+                Ok(token.to_owned())
+            }
+            _ => Err(TokenError::Malformed),
+        }
+    }
+}
+
+/// The text between `<tag>` and `</tag>`, when there is some.
+fn between<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let start = text.find(&format!("<{tag}>"))? + tag.len() + 2;
+    let end = start + text[start..].find(&format!("</{tag}>"))?;
+    Some(text[start..end].trim()).filter(|t| !t.is_empty())
+}
+
+/// The signed query of a regional STS request for an identity token that names one audience. It
+/// is signed with the machine role's short-lived credentials and valid for five minutes.
+fn sts_identity_query(
+    host: &str,
+    region: &str,
+    audience: &str,
+    creds: &AwsCredentials,
+    unix_secs: u64,
+) -> String {
+    let (date, stamp) = civil(unix_secs);
+    let scope = format!("{date}/{region}/sts/aws4_request");
+    let mut params = vec![
+        ("Action", "GetWebIdentityToken".to_owned()),
+        ("Audience.member.1", audience.to_owned()),
+        ("DurationSeconds", "300".to_owned()),
+        ("SigningAlgorithm", "ES384".to_owned()),
+        ("Version", "2011-06-15".to_owned()),
+        ("X-Amz-Algorithm", "AWS4-HMAC-SHA256".to_owned()),
+        (
+            "X-Amz-Credential",
+            format!("{}/{scope}", creds.access_key_id),
+        ),
+        ("X-Amz-Date", stamp.clone()),
+        ("X-Amz-Expires", "300".to_owned()),
+        ("X-Amz-SignedHeaders", "host".to_owned()),
+    ];
+    if !creds.session_token.is_empty() {
+        params.push(("X-Amz-Security-Token", creds.session_token.clone()));
+    }
+    params.sort();
+    let query = params
+        .iter()
+        .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let empty = hex(digest::digest(&digest::SHA256, b"").as_ref());
+    let canonical = format!("GET\n/\n{query}\nhost:{host}\n\nhost\n{empty}");
+    let to_sign = format!(
+        "AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{}",
+        hex(digest::digest(&digest::SHA256, canonical.as_bytes()).as_ref())
+    );
+    let mut key = hmac::sign(
+        &hmac::Key::new(
+            hmac::HMAC_SHA256,
+            format!("AWS4{}", creds.secret_access_key).as_bytes(),
+        ),
+        date.as_bytes(),
+    );
+    for part in [region, "sts", "aws4_request"] {
+        key = hmac::sign(
+            &hmac::Key::new(hmac::HMAC_SHA256, key.as_ref()),
+            part.as_bytes(),
+        );
+    }
+    let signature = hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA256, key.as_ref()),
+        to_sign.as_bytes(),
+    );
+    format!("{query}&X-Amz-Signature={}", hex(signature.as_ref()))
 }
 
 impl TokenSource for LakebaseOauth {
@@ -695,19 +831,43 @@ impl TokenSource for LakebaseOauth {
             let v = json(text.as_bytes())?;
             let workspace = text_of(&v, "workspace")?.trim_end_matches('/');
             let id = text_of(&v, "client_id")?;
-            let secret = text_of(&v, "client_secret")?;
             let endpoint = text_of(&v, "endpoint")?;
-            let basic = base64(format!("{id}:{secret}").as_bytes());
-            let first = call(
-                "POST",
-                &format!("{workspace}/oidc/v1/token"),
-                &[("authorization", format!("Basic {basic}"))],
-                Some((
-                    "application/x-www-form-urlencoded",
-                    b"grant_type=client_credentials&scope=all-apis".to_vec(),
-                )),
-            )
-            .await?;
+            let secret = v
+                .get("client_secret")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let first = match secret {
+                Some(secret) => {
+                    let basic = base64(format!("{id}:{secret}").as_bytes());
+                    call(
+                        "POST",
+                        &format!("{workspace}/oidc/v1/token"),
+                        &[("authorization", format!("Basic {basic}"))],
+                        Some((
+                            "application/x-www-form-urlencoded",
+                            b"grant_type=client_credentials&scope=all-apis".to_vec(),
+                        )),
+                    )
+                    .await?
+                }
+                None => {
+                    let subject = self.identity_token(&v, text_of(&v, "audience")?).await?;
+                    let form = format!(
+                        "grant_type={}&subject_token={}&subject_token_type={}&client_id={}&scope=all-apis",
+                        encode("urn:ietf:params:oauth:grant-type:token-exchange"),
+                        encode(&subject),
+                        encode("urn:ietf:params:oauth:token-type:jwt"),
+                        encode(id),
+                    );
+                    call(
+                        "POST",
+                        &format!("{workspace}/oidc/v1/token"),
+                        &[],
+                        Some(("application/x-www-form-urlencoded", form.into_bytes())),
+                    )
+                    .await?
+                }
+            };
             let workspace_token = text_of(&json(&ok(first)?)?, "access_token")?.to_owned();
             let body = serde_json::json!({ "endpoint": endpoint }).to_string();
             let second = call(
@@ -775,7 +935,14 @@ pub fn source_for(
                 .oauth_file
                 .clone()
                 .ok_or("lakebase_oauth: set LEDGER_DB_OAUTH_FILE")?;
-            Arc::new(LakebaseOauth::new(file))
+            Arc::new(LakebaseOauth::with_federation(
+                file,
+                Federation {
+                    region: settings.region.clone(),
+                    client_id: settings.identity_client_id.clone(),
+                    ..Federation::default()
+                },
+            ))
         }
     })
 }
