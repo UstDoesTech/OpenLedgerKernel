@@ -19,6 +19,14 @@ module "boot" {
 
   create_database_role = var.create_database_role
   administrator_secret = var.administrator_secret_arn == null ? "" : var.administrator_secret_arn
+
+  # A Lakebase cell's second secret, made by lakebase-access-aws. Its name is known here, so the reference is a
+  # name-only ARN and needs no state from a layer that comes later. The read policy takes any suffix.
+  databricks_secret = var.lakebase ? "arn:aws:secretsmanager:${split(":", aws_secretsmanager_secret.api.arn)[3]}:${split(":", aws_secretsmanager_secret.api.arn)[4]}:secret:${local.databricks_secret_name}" : ""
+}
+
+locals {
+  databricks_secret_name = "${var.name}/databricks-client"
 }
 
 # The secret is made empty. Whoever issues the certificates and tokens puts the values in, so

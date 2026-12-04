@@ -116,3 +116,9 @@ variable "administrator_secret" {
     error_message = "create_database_role needs administrator_secret."
   }
 }
+
+variable "databricks_secret" {
+  description = "A Lakebase cell only: the cloud secret that holds the one entry db-oauth.json, which the service signs in to the project with (K-24bd). It is a reference: the machine reads the contents with its own identity, and they never pass through OpenTofu on this side. Empty for any other cell, which then has no such fetch."
+  type        = string
+  default     = ""
+}

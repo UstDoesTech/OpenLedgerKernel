@@ -12,6 +12,13 @@ module "boot" {
   etcd_endpoints   = var.etcd_endpoints
   azure_tenant_id  = var.tenant_id
   migrate_database = var.migrate_database
+
+  # A Lakebase cell's second secret, made by lakebase-access-azure under this name in the same vault.
+  databricks_secret = var.lakebase ? replace(azurerm_key_vault_secret.api.versionless_id, "/${azurerm_key_vault_secret.api.name}$/", local.databricks_secret_name) : ""
+}
+
+locals {
+  databricks_secret_name = "${var.name}-databricks-client"
 }
 
 # The secret is made with an empty placeholder and OpenTofu never sets its contents: whoever

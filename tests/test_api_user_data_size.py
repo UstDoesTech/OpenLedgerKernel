@@ -24,7 +24,7 @@ OUR_LIMIT = 14_000
 # As long as the real values, and no real name in them.
 ARN = "arn:aws:secretsmanager:eu-west-2:000000000000:secret:" + "a" * 20 + "-api/api-" + "b" * 6
 IMAGE = "000000000000.dkr.ecr.eu-west-2.amazonaws.com/ten_example/api@sha256:" + "c" * 64
-FILES = "db.conn tokens.json internal-auth.json cells.json server.crt server.key ca.crt etcd-ca.crt etcd-client.crt etcd-client.key optional:db-ca.crt optional:users.json optional:db-sign-in optional:db-oauth.json"
+FILES = "db.conn tokens.json internal-auth.json cells.json server.crt server.key ca.crt etcd-ca.crt etcd-client.crt etcd-client.key optional:db-ca.crt optional:users.json optional:db-sign-in"
 ENV = " ".join(f"--env LEDGER_{name}=/run/secrets/api/{name.lower()}.file" for name in [
     "CELLS_FILE", "DB_CA_FILE", "DB_FILE", "DB_OAUTH_FILE", "DB_SIGN_IN_FILE", "ETCD_CA_FILE", "ETCD_CERT_FILE", "ETCD_KEY_FILE",
     "INTERNAL_AUTH_FILE", "TLS_CA_FILE", "TLS_CERT_FILE", "TLS_KEY_FILE", "TOKENS_FILE", "USERS_FILE"]) + \
@@ -41,6 +41,9 @@ VALUES = {
     "internal_port": 8444,
     "every_minutes": 5,
     "migration_lines": "Requires=ledger-api-migrate.service\nAfter=ledger-api-migrate.service\nRequires=ledger-api-managed-role.service\nAfter=ledger-api-managed-role.service\n",
+    # A Lakebase cell's second secret, as long as a real reference (a name-only ARN or a vault address).
+    "databricks_pre": "ExecStartPre=/opt/ledger-api/report.sh fetch-databricks /opt/ledger-api/fetch-secrets.sh " + ARN.replace("-api/api-", "-api/databricks-client").split("-bbbbbb")[0] + " db-oauth.json\n",
+    "databricks_refresh": "\nExecStart=/opt/ledger-api/fetch-secrets.sh " + ARN.replace("-api/api-", "-api/databricks-client").split("-bbbbbb")[0] + " db-oauth.json",
     "role_lines": "Requires=ledger-api-managed-role.service\nAfter=ledger-api-managed-role.service\n",
 }
 UNITS = ["ledger-api-managed-role.service", "ledger-api-migrate.service", "ledger-api.service", "ledger-api-refresh.service", "ledger-api-refresh.timer"]

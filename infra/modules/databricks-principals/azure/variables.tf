@@ -51,3 +51,20 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "secret_name" {
+  description = "The name the client secret is kept under in the cloud's secret manager. The api layer decides it, because the machine reads the secret by name before this module exists. Not a secret."
+  type        = string
+}
+
+variable "workspace_url" {
+  description = "The https address of the cell's Databricks workspace, which goes in the sign-in file the machine reads. Needed when a client secret is made. Not a secret."
+  type        = string
+  default     = ""
+}
+
+variable "endpoint" {
+  description = "The Lakebase endpoint's resource name, projects/<project>/branches/<branch>/endpoints/<endpoint>, which goes in the sign-in file the machine reads. Needed when a client secret is made. Not a secret."
+  type        = string
+  default     = ""
+}

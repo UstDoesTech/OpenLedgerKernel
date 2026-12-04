@@ -61,7 +61,7 @@ resource "databricks_service_principal_secret" "fallback" {
 
 resource "aws_secretsmanager_secret" "client" {
   count                   = local.secret ? 1 : 0
-  name                    = "${var.name}/databricks-client"
+  name                    = var.secret_name
   kms_key_id              = var.kms_key_arn
   recovery_window_in_days = var.disposable ? 0 : 7
   tags                    = var.tags
@@ -70,18 +70,31 @@ resource "aws_secretsmanager_secret" "client" {
 resource "aws_secretsmanager_secret_version" "client" {
   count     = local.secret ? 1 : 0
   secret_id = aws_secretsmanager_secret.client[0].id
+  # One entry, the file the service reads: the machine writes it as db-oauth.json (K-24bd).
   secret_string = jsonencode({
-    client_id     = databricks_service_principal.cell[0].application_id
-    client_secret = databricks_service_principal_secret.fallback[0].secret
+    "db-oauth.json" = jsonencode({
+      workspace     = var.workspace_url
+      client_id     = databricks_service_principal.cell[0].application_id
+      client_secret = databricks_service_principal_secret.fallback[0].secret
+      endpoint      = var.endpoint
+    })
   })
+
+  lifecycle {
+    precondition {
+      condition     = startswith(var.workspace_url, "https://") && var.endpoint != ""
+      error_message = "A client secret needs workspace_url (an https address) and endpoint."
+    }
+  }
 }
 
 data "aws_iam_policy_document" "client" {
   count = local.secret ? 1 : 0
 
+  # The machine reads it by name, so the policy takes any suffix after the name, as Secrets Manager requires.
   statement {
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [aws_secretsmanager_secret.client[0].arn]
+    resources = [replace(aws_secretsmanager_secret.client[0].arn, "/-[A-Za-z0-9]{6}$/", "-??????")]
   }
 }
 
