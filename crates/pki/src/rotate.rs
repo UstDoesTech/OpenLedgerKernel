@@ -433,6 +433,14 @@ impl<'a> Rotation<'a> {
         if kind.credentials() {
             for (cell, entries) in cells.iter().zip(now.iter_mut()) {
                 let Some(db) = cell.database.as_ref().filter(|d| d.is_managed()) else {
+                    // A cell that is not managed (any more) keeps nothing of a managed cell's
+                    // sign-in. `db-sign-in` beside a database that wants a password stops the
+                    // service, and the passwordless `db.conn` that went with it is no use. Both go,
+                    // so a proving run or a person fills a new `db.conn`. A cell that never had
+                    // `db-sign-in` is left exactly as it was (K-24h).
+                    if entries.remove("db-sign-in").is_some() {
+                        entries.remove("db.conn");
+                    }
                     continue;
                 };
                 let Some(sign_in) = db.sign_in else { continue };
