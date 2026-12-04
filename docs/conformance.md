@@ -116,9 +116,9 @@ night before stopped. If any seed fails it opens an issue with the failing seeds
 runs the first 20 seeds as part of the `integration` job.
 
 **What it does not do.** It uses the in-memory control plane (etcd under faults is
-`network_faults.rs`), and it does not run against Neon, because it needs Toxiproxy. It does not
-fail over an account while a transfer to it is still in flight: the transfer would be finished
-at the cell that was its home when it was sent (task K-09). Faults are injected by the proxy, so
+`network_faults.rs`), and it does not run against Neon, because it needs Toxiproxy. It fails an
+account over while a transfer to it is in flight: recovery finishes the transfer at the account's
+current home (task K-09, `recovery_homes.rs` for the two fixed cases). Faults are injected by the proxy, so
 a run is repeatable in what it does but not to the millisecond: timing can change which unknown
 outcomes happen, and the checks hold for all of them.
 

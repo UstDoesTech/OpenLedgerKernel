@@ -486,71 +486,23 @@ impl Lab {
     }
 }
 
-/// Finishes every unfinished journal at cell `payer`, each one at the payee cell it names.
-/// `cross_cell::recover` takes one payee cell for the whole pass, which cannot serve a payer
-/// cell with journals owed to two different cells (and credits the wrong cell if given the
-/// wrong one, where every cell holds every in-transit pair as the lab's do). That is K-09 in
-/// the plan, and until it lands the random runs recover through this. Returns how many it settled.
-pub async fn recover_each(cells: &[Client], schema: &str, payer: usize) -> usize {
+/// Finishes every unfinished journal sent from cell `payer`, each at its payee's current home as
+/// `home_of` gives it (K-09). Returns how many it settled.
+pub async fn recover_each(
+    cells: &[Client],
+    schema: &str,
+    payer: usize,
+    home_of: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> usize {
     let tenant: TenantId = TENANT.parse().unwrap();
-    let mut settled = 0;
-    for u in cross_cell::unfinished(&cells[payer], schema, &tenant)
+    let refs: Vec<cross_cell::CellRef<'_>> = NAMES
+        .iter()
+        .zip(cells)
+        .map(|(name, client)| cross_cell::CellRef { name, client })
+        .collect();
+    cross_cell::recover_at_homes(refs[payer], &refs, schema, &tenant, home_of)
         .await
         .unwrap()
-    {
-        let payee = NAMES
-            .iter()
-            .position(|n| *n == u.payee_cell)
-            .expect("a known cell");
-        let epoch = |account: String| async move {
-            cells[payee]
-                .query_one(
-                    &format!(
-                        "select coalesce(max(epoch), 0)::bigint from {schema}.epoch_fence
-                          where tenant_id = $1 and account_id = $2"
-                    ),
-                    &[&TENANT, &account],
-                )
-                .await
-                .map(|r| r.get::<_, i64>(0))
-                .unwrap()
-        };
-        let receiving: String = cells[payee]
-            .query_one(
-                &format!(
-                    "select account_id from {schema}.in_transit_receipt
-                      where tenant_id = $1 and from_cell = $2 and to_cell = $3"
-                ),
-                &[&TENANT, &u.payer_cell, &u.payee_cell],
-            )
-            .await
-            .unwrap()
-            .get(0);
-        let t = Transfer {
-            tenant: tenant.clone(),
-            journal: u.journal.parse().unwrap(),
-            actor: String::new(),
-            payer: u.payer.parse().unwrap(),
-            payee: u.payee.parse().unwrap(),
-            sending: u.sending.parse().unwrap(),
-            receiving: receiving.parse().unwrap(),
-            amount: gbp(u.amount),
-            payer_cell: u.payer_cell.clone(),
-            payee_cell: u.payee_cell.clone(),
-            payer_epoch: 0,
-            sending_epoch: 0,
-            receiving_epoch: epoch(receiving.clone()).await,
-            payee_epoch: epoch(u.payee.clone()).await,
-        };
-        cross_cell::receive(&cells[payee], schema, &t)
-            .await
-            .unwrap();
-        if cross_cell::settle(&cells[payer], schema, &tenant, &t.journal)
-            .await
-            .unwrap()
-        {
-            settled += 1;
-        }
-    }
-    settled
+        .settled
+        .len()
 }
