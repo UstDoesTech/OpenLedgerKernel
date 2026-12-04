@@ -12,3 +12,8 @@ output "secret_ref" {
   description = "The service account that administers the instance. There is no password: it signs in with an IAM token."
   value       = "gcp-iam:${var.administrator_email}"
 }
+
+output "instance_name" {
+  description = "The instance's name, as Cloud SQL names it in an IAM user and a role condition. It is an identifier, not a credential."
+  value       = google_sql_database_instance.this.name
+}

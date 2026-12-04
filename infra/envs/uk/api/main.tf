@@ -269,6 +269,7 @@ module "api_gcp" {
   kms_key_id             = local.cell_first.gcp.kms_key_id
   registry_repository_id = local.cell_first.api.gcp.registry_repository_id
   etcd_endpoints         = local.etcd_endpoints
+  database_resource_id   = try(local.cells["gcp"].kind == "managed" ? local.cells["gcp"].database_resource_id : null, null)
   labels                 = { managed_by = "opentofu", component = "api", tenant = replace(local.tenant, "_", "-") }
   migrate_database       = var.migrate_database
 }

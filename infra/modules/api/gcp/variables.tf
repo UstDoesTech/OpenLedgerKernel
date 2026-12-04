@@ -65,3 +65,9 @@ variable "migrate_database" {
   type        = bool
   default     = false
 }
+
+variable "database_resource_id" {
+  description = "The name of the cell's managed Cloud SQL instance, when the cell is managed. The machine's service account is then an IAM database user of that one instance, and of no other. Null for a self-hosted cell, which gets no such user."
+  type        = string
+  default     = null
+}

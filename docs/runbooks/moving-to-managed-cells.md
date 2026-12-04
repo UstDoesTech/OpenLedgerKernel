@@ -8,12 +8,12 @@ Every step below changes a real cloud account, so a person runs it, through its 
 
 ## What is ready, and what is not
 
-Two settings choose the kind. `cell_kind` sets it for all three cells. `cell_kinds` sets it for one cloud on its own, and wins over `cell_kind` for the cloud it names (K-24i). Today a managed cell can be made in every cloud, but only AWS can sign its API in and be given its role:
+Two settings choose the kind. `cell_kind` sets it for all three cells. `cell_kinds` sets it for one cloud on its own, and wins over `cell_kind` for the cloud it names (K-24i). Today a managed cell can be made in every cloud, but only AWS can sign its API in and be given its role, and Google Cloud's machine has the right to sign in (K-24bc):
 
 | Piece | AWS | Azure | Google Cloud |
 | --- | --- | --- | --- |
 | The managed database | Yes | Yes | Yes |
-| The API machine's right to sign in (K-24ba, K-24bb, K-24bc) | Yes | Not yet | Not yet |
+| The API machine's right to sign in (K-24ba, K-24bb, K-24bc) | Yes | Not yet | Yes |
 | `rotate-credentials` writes a passwordless `db.conn` and the sign-in word (K-24d) | Yes | Yes | Yes |
 | `rotate-credentials` fetches the database's public CA bundle (K-24f, K-24g) | Yes | Not yet | Not yet |
 | The one-off unit that makes the application role (K-24cc) | Yes | Not yet | Not yet |

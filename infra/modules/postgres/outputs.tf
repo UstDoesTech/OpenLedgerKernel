@@ -52,6 +52,6 @@ output "nodes" {
 }
 
 output "database_resource_id" {
-  description = "On AWS, a managed cell's cluster resource id, which an IAM policy names to let one machine sign in as one database role. Null for every other cell."
-  value       = one(module.aws_managed[*].resource_id)
+  description = "A managed cell's database as its cloud names it for a sign-in grant: on AWS the cluster resource id, on Google Cloud the instance name. Null for every other cell."
+  value       = one(concat(module.aws_managed[*].resource_id, module.gcp_managed[*].instance_name))
 }

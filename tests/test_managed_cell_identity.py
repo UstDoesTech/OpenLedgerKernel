@@ -54,7 +54,7 @@ def test_the_database_role_has_a_default_and_is_never_the_administrator():
 
 def test_the_cluster_id_is_an_identifier_and_reaches_the_api_layer_through_the_cells_outputs():
     assert "aws_rds_cluster.this.cluster_resource_id" in code(MANAGED / "outputs.tf")
-    assert "one(module.aws_managed[*].resource_id)" in code(MODULES / "postgres" / "outputs.tf")
+    assert "one(concat(module.aws_managed[*].resource_id, module.gcp_managed[*].instance_name))" in code(MODULES / "postgres" / "outputs.tf")
     cells_out = code(CELLS_LAYER / "outputs.tf")
     assert "database_resource_id = one(module.cell_aws[*].database_resource_id)" in cells_out
     assert "database_resource_id = local.cell.aws.database_resource_id" in cells_out
@@ -62,9 +62,8 @@ def test_the_cluster_id_is_an_identifier_and_reaches_the_api_layer_through_the_c
     assert 'key    = "${local.geo}/cells"' in layer
     aws = re.search(r'module "api_aws" \{(.*?)\n\}', layer, re.S).group(1)
     assert 'local.cells["aws"].kind == "managed"' in aws
-    # Azure and Google Cloud are not touched by this task.
-    for cloud in ("azure", "gcp"):
-        assert "database_resource_id" not in re.search(rf'module "api_{cloud}" \{{(.*?)\n\}}', layer, re.S).group(1)
+    # Azure is not touched by this task. Google Cloud's is tested below (K-24bc).
+    assert "database_resource_id" not in re.search(r'module "api_azure" \{(.*?)\n\}', layer, re.S).group(1)
 
 
 def test_no_secret_is_a_value_or_an_output_of_the_new_parts():
@@ -251,3 +250,42 @@ def test_connection_recovery_is_proved_on_the_three_node_harness_and_the_identit
     assert ".execute(" not in conn and ".query(" not in conn.split("#[cfg(test)]")[0]
     workflow = (ROOT / ".github" / "workflows" / "rust.yml").read_text()
     assert "cargo test -p api -- --ignored --test-threads=1" in workflow
+
+
+API_GCP = MODULES / "api" / "gcp"
+GCP_MANAGED = MODULES / "postgres" / "gcp-managed"
+
+
+def test_the_google_cloud_machine_is_an_iam_database_user_of_one_instance_only_when_the_cell_is_managed():
+    text = code(API_GCP / "main.tf")
+    user = re.search(r'resource "google_sql_user" "database" \{(.*?)\n\}', text, re.S).group(1)
+    assert "count = var.database_resource_id == null ? 0 : 1" in user
+    assert 'type     = "CLOUD_IAM_SERVICE_ACCOUNT"' in user
+    assert "instance = var.database_resource_id" in user
+    assert 'trimsuffix(google_service_account.api.email, ".gserviceaccount.com")' in user
+    # One user, for the machine's own service account, and no password anywhere.
+    assert text.count('resource "google_sql_user"') == 1 and "password" not in text.lower()
+    assert 'default     = null' in code(API_GCP / "variables.tf").split('variable "database_resource_id"')[1]
+
+
+def test_the_sign_in_role_is_limited_to_the_one_instance_and_the_one_service_account():
+    text = code(API_GCP / "main.tf")
+    grant = re.search(r'resource "google_project_iam_member" "database" \{(.*?)\n\}', text, re.S).group(1)
+    assert "count = var.database_resource_id == null ? 0 : 1" in grant
+    assert 'role    = "roles/cloudsql.instanceUser"' in grant
+    assert 'member  = "serviceAccount:${google_service_account.api.email}"' in grant
+    assert "resource.name ==" in grant and "var.database_resource_id" in grant and "sqladmin.googleapis.com/Instance" in grant
+    # No wider Cloud SQL role is given by this module.
+    assert "cloudsql.admin" not in text and "cloudsql.editor" not in text and "roles/owner" not in text
+
+
+def test_the_instance_name_reaches_the_api_layer_for_a_managed_google_cloud_cell_only():
+    assert "google_sql_database_instance.this.name" in code(GCP_MANAGED / "outputs.tf")
+    assert "module.gcp_managed[*].instance_name" in code(MODULES / "postgres" / "outputs.tf")
+    cells_out = code(CELLS_LAYER / "outputs.tf")
+    assert "database_resource_id = one(module.cell_gcp[*].database_resource_id)" in cells_out
+    assert "database_resource_id = local.cell.gcp.database_resource_id" in cells_out
+    layer = code(API_LAYER / "main.tf")
+    gcp = re.search(r'module "api_gcp" \{(.*?)\n\}', layer, re.S).group(1)
+    assert 'local.cells["gcp"].kind == "managed"' in gcp
+    assert "database_user" in code(API_GCP / "outputs.tf") and "password" not in code(API_GCP / "outputs.tf").lower()

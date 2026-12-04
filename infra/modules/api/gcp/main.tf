@@ -109,3 +109,34 @@ resource "google_compute_instance" "api" {
     ignore_changes = [boot_disk[0].initialize_params[0].image, metadata["user-data"]]
   }
 }
+
+# A managed cell's database: the machine's own service account signs in with a short-lived IAM
+# token (the service asks for one each time it connects, K-24a) as an IAM database user of one
+# instance. The user and the grant are made only when the cell is managed, so a self-hosted cell's
+# machine is unchanged. The user is the service account's name without the domain, which is how
+# Cloud SQL names it. K-24cb makes its application role and gives it the ledger's schema.
+data "google_project" "this" {
+  count = var.database_resource_id == null ? 0 : 1
+}
+
+resource "google_sql_user" "database" {
+  count = var.database_resource_id == null ? 0 : 1
+
+  name     = trimsuffix(google_service_account.api.email, ".gserviceaccount.com")
+  instance = var.database_resource_id
+  type     = "CLOUD_IAM_SERVICE_ACCOUNT"
+}
+
+# Signing in with IAM needs this role, and it is limited to the one instance by a condition.
+resource "google_project_iam_member" "database" {
+  count = var.database_resource_id == null ? 0 : 1
+
+  project = data.google_project.this[0].project_id
+  role    = "roles/cloudsql.instanceUser"
+  member  = "serviceAccount:${google_service_account.api.email}"
+
+  condition {
+    title      = "${var.name}-database"
+    expression = "resource.type == \"sqladmin.googleapis.com/Instance\" && resource.name == \"projects/${data.google_project.this[0].project_id}/instances/${var.database_resource_id}\""
+  }
+}
