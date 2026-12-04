@@ -1373,7 +1373,7 @@ tasks:
   phase: P1
   workstream: I
   size: S
-  status: todo
+  status: done
   depends_on:
   - I-01vb
   - K-24a
@@ -1384,10 +1384,10 @@ tasks:
   - infra/envs/uk/cells
   - tests/test_managed_cell_identity.py
   acceptance:
-  - A managed Azure cell has an Entra administrator and lets the API machine's managed identity connect as one database role, and no other identity, shown by tests of the modules.
+  - A managed Azure cell has an Entra administrator and names the API machine's managed identity as the one database principal that may sign in, and the one role it signs in as, and no other identity, shown by tests of the modules. The principal itself is made by K-24cb.
   - A cell that is self-hosted is unchanged, and the identity grants are made only when the Azure cell is managed, shown by tests.
   - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
-  notes: Split from K-24b. Edits identities and grants, so it needs a person's review.
+  notes: Split from K-24b. Edits identities and grants, so it needs a person's review. On Azure the right to sign in is a database principal made by SQL, so this task names the identity and K-24cb makes the principal.
   refs:
   - docs/infrastructure.md
 - id: K-24bc
