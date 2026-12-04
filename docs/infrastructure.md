@@ -68,3 +68,7 @@ Applying changes real cloud accounts, so a person does it: from their own shell,
 
 A cloud's cell is `self_hosted`, `managed` or `lakebase`, set per cloud with `cell_kinds`, and any mixture works except Lakebase on Google Cloud. The cells layer makes self-hosted and managed cells. A Lakebase cell is made by the `workspace-<cloud>`, `lakebase-<cloud>` and `lakebase-access-<cloud>` layers, and the cells layer reads it from state. See `infra/envs/README.md` for how to choose and how to move a cloud between kinds.
 
+### How a Lakebase cell's API signs in (K-24bd, in part)
+
+The boot module gives the service `LEDGER_DB_OAUTH_FILE`, the secret's optional `db-oauth.json` entry: the Databricks workspace address, the service principal's client id and the project's endpoint. A cell that is not Lakebase has no such entry and is unchanged. The principal and its permission are made by the `lakebase-access-<cloud>` layers only for a Lakebase cell. When the account allows federation of the machine's own identity there is no client secret anywhere. When it does not, the client secret is kept in a secret of its own that only the machine may read (decision D-28), never as an output. Two parts are not done yet: the service cannot yet sign in by federation without a client secret, and nothing yet writes `db-oauth.json` into the cell's secret.
+

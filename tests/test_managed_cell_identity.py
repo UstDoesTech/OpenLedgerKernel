@@ -83,3 +83,44 @@ def test_the_api_aws_module_validates(tmp_path):
     (work / "main.tf").write_text(src)
     subprocess.run(["tofu", "init", "-backend=false", "-input=false"], cwd=work, check=True, capture_output=True)
     subprocess.run(["tofu", "validate"], cwd=work, check=True, capture_output=True)
+
+
+# ---- K-24bd: a Lakebase cell's API signs in as a service principal ---------------------------------------
+
+BOOT = MODULES / "api-boot" / "main.tf"
+ENVS = ROOT / "infra" / "envs" / "uk"
+
+
+def test_the_boot_module_gives_the_service_and_the_migration_the_lakebase_sign_in_file_as_an_optional_entry():
+    text = code(BOOT)
+    optional = re.search(r"optional_secret_files = \[(.*?)\]", text, re.S).group(1)
+    required = re.search(r"secret_files = \[(.*?)\]", text, re.S).group(1)
+    assert '"db-oauth.json"' in optional and "db-oauth" not in required, "a cell that is not Lakebase has no such entry"
+    env = re.search(r"  environment = \{(.*?)\n  \}", text, re.S).group(1)
+    assert 'LEDGER_DB_OAUTH_FILE      = "${local.secrets_dir}/db-oauth.json"' in env
+    migrate = re.search(r"migrate_environment = \{(.*?)\n  \}", text, re.S).group(1)
+    assert "LEDGER_DB_OAUTH_FILE   = local.environment.LEDGER_DB_OAUTH_FILE" in migrate
+
+
+def test_the_boot_module_writes_no_client_secret_and_the_file_is_read_from_the_cells_secret_only():
+    text = code(BOOT)
+    assert "client_secret" not in text and "databricks" not in text.lower()
+    # The file's path is under the same secrets directory as every other entry, which only the machine's identity can read.
+    assert "/db-oauth.json" in text and "${local.secrets_dir}/db-oauth.json" in text
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_the_principal_and_its_permission_are_made_only_when_the_cell_is_lakebase(cloud):
+    layer = code(ENVS / f"lakebase-access-{cloud}" / "main.tf")
+    assert f'enabled = module.kinds.lakebase["{cloud}"]' in layer
+    assert len(re.findall(r"enabled\s+= local\.enabled", layer)) == 2, "both the principal and the permission"
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_the_machine_gets_no_client_secret_when_federation_is_allowed_and_the_value_is_never_an_output(cloud):
+    module = code(MODULES / "databricks-principals" / cloud / "main.tf")
+    assert re.search(r"secret\s*=\s*var\.enabled && !var\.federation_allowed", module), "a client secret is made only without federation"
+    outputs = code(MODULES / "databricks-principals" / cloud / "outputs.tf")
+    assert "databricks_service_principal_secret" not in outputs and ".secret" not in outputs
+    layer_outputs = code(ENVS / f"lakebase-access-{cloud}" / "outputs.tf")
+    assert "client_secret" not in layer_outputs and "secret_string" not in layer_outputs
