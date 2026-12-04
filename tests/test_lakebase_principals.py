@@ -61,9 +61,12 @@ def test_a_cell_that_is_not_lakebase_makes_none_of_it(cloud):
     block = next(b for l, b in blocks(variables, "variable") if l == ["enabled"])
     assert "default" not in block, "enabled has no default: the caller must say"
     assert re.search(r"^\s*on\s*=\s*var\.enabled \? 1 : 0$", code, flags=re.M)
+    assert re.search(r"^\s*federated\s*=\s*var\.enabled && var\.federation_allowed$", code, flags=re.M)
+    assert re.search(r"^\s*secret\s*=\s*var\.enabled && !var\.federation_allowed$", code, flags=re.M)
     for (kind, name), body in resources(cloud).items():
-        assert re.search(r"^\s*count\s*=\s*local\.on\s*$", body, flags=re.M), f"{kind}.{name} would exist for a cell that is not Lakebase"
-    assert not list(blocks(code, "data")), "a data source would be read for a cell that is not Lakebase"
+        assert re.search(r"^\s*count\s*=\s*(local\.on|local\.federated \? 1 : 0|local\.secret \? 1 : 0)\s*$", body, flags=re.M), f"{kind}.{name} would exist for a cell that is not Lakebase"
+    for labels, body in blocks(code, "data"):
+        assert "count = local.secret ? 1 : 0" in body, labels
 
 
 def test_a_cell_that_is_not_lakebase_gets_no_project_permission():
@@ -112,7 +115,7 @@ def test_the_project_managers_are_kept_because_the_permission_replaces_the_list(
 
 def test_the_aws_federation_policy_trusts_the_machines_role_and_nothing_else():
     policy = one("aws", "databricks_service_principal_federation_policy", "machine")
-    assert re.search(r"count\s*=\s*local\.on", policy)
+    assert re.search(r"count\s*=\s*local\.federated \? 1 : 0", policy)
     assert "subject   = var.machine_role_arn" in policy
     assert "issuer    = var.federation_issuer" in policy and "audiences = [var.federation_audience]" in policy
     assert "*" not in re.sub(r"description.*", "", policy)
@@ -144,18 +147,20 @@ def test_the_azure_federation_policy_trusts_the_machines_identity_and_nothing_el
 def test_the_outputs_are_identifiers_only(cloud):
     outputs = hcl(PRINCIPALS / cloud)
     names = [l[0] for l, _ in blocks(outputs, "output")]
-    assert names == ["application_id", "service_principal_id"]
+    assert names == ["application_id", "service_principal_id", "federated", "client_store_ref"]
 
 
 def test_the_aws_api_module_gives_its_role_for_the_policy_to_trust():
     outputs = hcl(MODULES / "api" / "aws")
     assert re.search(r'output "machine_role_arn"[^}]*aws_iam_role\.api\.arn', outputs)
+    assert re.search(r'output "machine_role_name"[^}]*aws_iam_role\.api\.name', outputs)
 
 
-def test_the_azure_api_module_gives_its_identity():
+def test_the_azure_api_module_gives_its_identity_and_its_secret_role():
     outputs = hcl(MODULES / "api" / "azure")
     assert re.search(r'output "machine_principal_id"[^}]*identity\[0\]\.principal_id', outputs)
     assert re.search(r'output "machine_tenant_id"[^}]*identity\[0\]\.tenant_id', outputs)
+    assert re.search(r'output "secret_role_definition_id"[^}]*azurerm_role_definition\.secret', outputs)
 
 
 @pytest.mark.parametrize("cloud", CLOUDS)
@@ -168,13 +173,58 @@ def test_every_variable_is_described_and_a_default_never_holds_a_credential(clou
 
 
 @pytest.mark.parametrize("cloud", CLOUDS)
-def test_no_client_secret_is_made_or_stored_so_none_is_in_state(cloud):
-    """The machine signs in by federation of its own identity (D-24). A client secret would be a value in
-    OpenTofu's state, which the repository's rules forbid, so the module has no way to make one."""
+def test_no_client_secret_is_made_when_federation_is_allowed(cloud):
+    secret = one(cloud, "databricks_service_principal_secret", "fallback")
+    assert re.search(r"count\s*=\s*local\.secret \? 1 : 0", secret)
     code = hcl(PRINCIPALS / cloud)
-    for forbidden in ("databricks_service_principal_secret", "secretsmanager_secret", "key_vault_secret", "client_secret", "random_password", "databricks_token"):
+    assert len(re.findall(r'^resource "databricks_service_principal_secret" ', code, flags=re.M)) == 1
+    variable = next(b for l, b in blocks(code, "variable") if l == ["federation_allowed"])
+    assert "default" not in variable, "the caller must say whether federation is allowed"
+
+
+@pytest.mark.parametrize("cloud", CLOUDS)
+def test_the_fallback_secret_is_never_an_output_or_a_variable_and_has_one_use(cloud):
+    """Decision D-28: the one exception to 'no secret in state'. It goes to one place and nowhere else."""
+    code = hcl(PRINCIPALS / cloud)
+    outputs = "\n".join(re.findall(r"^\s*value\s*=.*$", code.split('output "application_id"')[1], flags=re.M))
+    assert "fallback" not in outputs and "client_secret" not in outputs and ".secret" not in outputs
+    assert len(re.findall(r"databricks_service_principal_secret\.fallback\[0\]\.secret", code)) == 1, "its one use is the store"
+    variables = {l[0] for l, _ in blocks(code, "variable")}
+    assert not any(re.search(r"secret|token|password", v) for v in variables - {"machine_secret_role_definition_id"})
+    assert not list((PRINCIPALS / cloud).glob("*.tfvars"))
+    for forbidden in ("random_password", "databricks_token", "local_file", "output_file", "null_resource", "local-exec"):
         assert forbidden not in code, forbidden
-    assert not re.search(r"\bsecret\b", re.sub(r"description\s*=.*", "", code)), "nothing here is a secret"
+
+
+def test_the_only_secret_in_state_is_the_one_client_secret_per_module():
+    """No other module may make a secret value. Only the principals modules name a Databricks client secret."""
+    for tf in (ROOT / "infra").rglob("*.tf"):
+        if ".terraform" in tf.parts or PRINCIPALS in tf.parents:
+            continue
+        assert "databricks_service_principal_secret" not in tf.read_text(), tf
+
+
+def test_the_aws_machine_may_read_the_fallback_secret_and_nothing_more():
+    policy = next(b for l, b in blocks(hcl(PRINCIPALS / "aws"), "data") if l == ["aws_iam_policy_document", "client"])
+    assert 'actions   = ["secretsmanager:GetSecretValue"]' in policy
+    assert "resources = [aws_secretsmanager_secret.client[0].arn]" in policy
+    assert "role   = var.machine_role_name" in one("aws", "aws_iam_role_policy", "client")
+    assert "kms_key_id              = var.kms_key_arn" in one("aws", "aws_secretsmanager_secret", "client")
+
+
+def test_the_azure_machine_may_read_the_fallback_secret_and_nothing_more():
+    assignment = one("azure", "azurerm_role_assignment", "client")
+    assert "scope              = azurerm_key_vault_secret.client[0].resource_versionless_id" in assignment
+    assert "role_definition_id = var.machine_secret_role_definition_id" in assignment
+    assert "principal_id       = var.machine_principal_id" in assignment
+
+
+def test_the_decision_that_allows_it_is_recorded_as_decided():
+    import yaml
+
+    doc = yaml.safe_load((ROOT / "plan" / "tasks.yaml").read_text())
+    d28 = next(d for d in doc["decisions"] if d["id"] == "D-28")
+    assert d28["status"] == "decided" and "state exception" in d28["outcome"]
 
 
 @pytest.mark.parametrize("cloud", CLOUDS)

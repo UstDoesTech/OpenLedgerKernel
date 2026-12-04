@@ -146,6 +146,11 @@ decisions:
   proposed: One workflow, infra-environment, with two actions. Up runs the layers in the order that a committed file gives, one after another, and stops at the first failure, at any plan that would destroy anything, and at an image that is not yet published. A person approves the infra-apply environment once at the start, having read the list of layers, and not once for each layer. Down runs the same list in reverse and works only on an environment that the committed file marks as disposable, and only when the person types the environment's name. Both use the existing guards, which are dispatch from main by the owner, output to the private plan store, counts only in the log. Images are published by the existing publish workflows, called from Up with their own approval. Because a digest in images.json is merged by a person, Up stops and says which pull request to merge when a digest is new. A check after Down lists what is left in each cloud by the environment's tag, as counts.
   outcome: Accepted as proposed. A person approves once, at the start of Up, after reading the list of layers, and not once for each layer. Down keeps its own approval and the typed environment name. (Ust Oldfield, 2026-12-03)
 
+- id: D-28
+  title: Whether a Lakebase cell may sign in with a client secret when federation of the machine's identity is not allowed
+  status: decided
+  proposed: Federation only. A Lakebase cell requires the Databricks account to allow federation of the API machine's own identity, and the fallback that makes a client secret is cut, because a client secret made by OpenTofu is a value in its state.
+  outcome: A state exception, for this case only. When federation is not allowed, the principals module makes a client secret and keeps it in a secret of its own that only the API machine may read. The secret is in OpenTofu's state, which is encrypted and readable only by the people and workflows that already hold the state. It is never an output, a variable or a log line, and federation stays the default and the preferred path. No other secret may be put in state. (Ust Oldfield, 2026-12-04)
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -1857,7 +1862,7 @@ tasks:
   phase: P1
   workstream: I
   size: M
-  status: in_progress
+  status: done
   depends_on:
   - I-01wc
   - I-01wd
@@ -1866,6 +1871,7 @@ tasks:
   decisions:
   - D-24
   - D-26
+  - D-28
   deliverables:
   - infra/modules/databricks-principals
   - infra/modules/api

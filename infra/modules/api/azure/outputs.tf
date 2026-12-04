@@ -27,3 +27,8 @@ output "machine_tenant_id" {
   description = "The tenant the machine's managed identity belongs to."
   value       = azurerm_linux_virtual_machine.api.identity[0].tenant_id
 }
+
+output "secret_role_definition_id" {
+  description = "The role that lets one identity read one secret and nothing else. The Lakebase principals module gives it to the machine on one more secret, when federation is not allowed (decision D-28)."
+  value       = azurerm_role_definition.secret.role_definition_resource_id
+}
