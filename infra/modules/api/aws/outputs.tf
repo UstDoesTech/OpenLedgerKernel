@@ -22,3 +22,8 @@ output "instance_id" {
   description = "The machine's id, so a load balancer can send it traffic."
   value       = aws_instance.api.id
 }
+
+output "machine_role_arn" {
+  description = "The machine's IAM role. It is the identity a Databricks federation policy trusts for a Lakebase cell (I-01we). A role's ARN names it and is not a credential."
+  value       = aws_iam_role.api.arn
+}

@@ -511,7 +511,7 @@ flowchart LR
 | **I-01wb** Network a Lakebase cell's Databricks workspace on AWS | Infrastructure | I-01wa | D-26 | M | Agent | Done |
 | **I-01wc** Create the serverless Databricks workspace on AWS with Private Link and a customer-managed key | Infrastructure | I-01wb, S-08 | D-26 | M | Agent | Done |
 | **I-01wd** Create the Databricks workspace on Azure with Private Link and a customer-managed key | Infrastructure | I-01wa, S-08 | D-26 | M | Agent | Done |
-| **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd, I-01wi, I-01wj | D-24, D-26 | M | Agent | To do |
+| **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd, I-01wi, I-01wj | D-24, D-26 | M | Agent | In progress |
 | **I-01wf** Run each cell as self-hosted, managed or Lakebase, in any mixture | Infrastructure | I-01we, I-01vf | D-25 | M | Agent | To do |
 | **I-01wh** Create a Databricks account on each cloud and hold its credentials | Infrastructure | I-01wa | D-26 | S | Human | To do |
 | **I-01wi** Make the workspace-aws layer | Infrastructure | I-01wc, I-01wa, S-08 | D-26 | M | Agent | Done |

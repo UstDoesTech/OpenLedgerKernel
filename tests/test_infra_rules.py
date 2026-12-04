@@ -78,7 +78,8 @@ def test_every_module_uses_the_pinned_provider_versions():
         for name, pin in pins.items():
             for block in re.finditer(rf"\b{name}\s*=\s*\{{([^}}]*)\}}", text):
                 body = block.group(1)
-                assert f'source  = "{pin["source"]}"' in body or f'source = "{pin["source"]}"' in body, f"{tf}: {name} source"
+                # tofu fmt pads the equals signs when a block also holds configuration_aliases.
+                assert re.search(rf'source\s*=\s*"{re.escape(pin["source"])}"', body), f"{tf}: {name} source"
                 assert pin["version"] in body, f"{tf}: {name} must use version {pin['version']}"
 
 
