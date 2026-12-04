@@ -266,10 +266,18 @@ impl Manifest {
                             "a managed cell's database gives its db_ca, the cloud's public CA bundle",
                         ));
                     }
-                    if !d.role.as_deref().is_none_or(plain) || !d.name.as_deref().is_none_or(plain)
-                    {
+                    // A Lakebase role is the service principal's application id: a lower case UUID,
+                    // which is the one place a hyphen is allowed. It has no default, because there
+                    // is no name to guess (K-24bm).
+                    let lakebase = d.sign_in == Some(SignIn::LakebaseOauth);
+                    let role_ok = if lakebase {
+                        d.role.as_deref().is_some_and(application_id)
+                    } else {
+                        d.role.as_deref().is_none_or(plain)
+                    };
+                    if !role_ok || !d.name.as_deref().is_none_or(plain) {
                         return Err(PkiError::Manifest(
-                            "a managed cell's role and database are lower case letters, digits and underscores",
+                            "a managed cell's role and database are lower case letters, digits and underscores, and a Lakebase cell's role is its service principal's application id",
                         ));
                     }
                 } else if d.sign_in.is_some() || d.role.is_some() || d.name.is_some() {
@@ -289,4 +297,13 @@ impl Manifest {
         }
         Ok(())
     }
+}
+
+/// A lower case UUID, the form of a Databricks service principal's application id.
+fn application_id(s: &str) -> bool {
+    s.len() == 36
+        && s.char_indices().all(|(i, ch)| match i {
+            8 | 13 | 18 | 23 => ch == '-',
+            _ => ch.is_ascii_digit() || ('a'..='f').contains(&ch),
+        })
 }

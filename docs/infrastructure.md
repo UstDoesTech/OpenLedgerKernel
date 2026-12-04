@@ -82,3 +82,7 @@ Order: apply `cells` and `api` (the machine starts and waits for the secret), th
 
 It signs in as the project's administrator with a short-lived token, from that administrator's own service principal file, `LEDGER_ADMIN_OAUTH_FILE`. The token stays in memory for the run. The step refuses to run if that file is the API's own `LEDGER_DB_OAUTH_FILE`, so the administrator's credential can never be what the API reads. `LEDGER_APPLICATION_ROLE` must be set to the application id. A person runs the step by hand: no boot unit runs it for Lakebase yet. Whether the administrator may call the function on a real project is checked by a person before this is relied on.
 
+### What a credentials run writes for a Lakebase cell (K-24bm)
+
+For a cell whose manifest says `sign_in: lakebase_oauth`, `ledger-pki rotate-credentials` writes two entries into the cell's API secret: `db.conn` (the project's host and port, the service principal's application id as the user, and no password) and `db-sign-in` set to `lakebase_oauth`. The manifest's `role` must be that application id, a lower case UUID, and has no default. A run never reads or writes the Databricks secret, and never puts the client secret or `db-oauth.json` in the API secret.
+
