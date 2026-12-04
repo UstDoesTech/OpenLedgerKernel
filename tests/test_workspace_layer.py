@@ -202,3 +202,9 @@ def test_the_azure_layer_outputs_what_the_lakebase_cell_checks():
     code = hcl(AZ_LAYER)
     for name in ("workspace_id", "workspace_url", "private_link", "customer_managed_key"):
         assert f'output "{name}"' in code
+
+
+def test_the_azure_layer_uses_the_flag_it_reads_from_the_lifecycle_file():
+    assert "lifecycle.json" in (AZ_LAYER / "disposable.tf").read_text()
+    assert "local.disposable" in (AZ_LAYER / "main.tf").read_text()
+    assert 'variable "disposable"' not in hcl(AZ_LAYER)

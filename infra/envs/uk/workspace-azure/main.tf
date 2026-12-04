@@ -86,5 +86,7 @@ module "workspace" {
 
   key_vault_id                     = data.terraform_remote_state.private_access.outputs.azure_key_vault_id
   databricks_application_object_id = var.databricks_application_object_id
-  tags                             = { ledger_environment = local.env_name }
+  # The Azure workspace has no deletion window to shorten: its key sits in the purge-protected platform
+  # vault. So the flag is only recorded, as a tag, where a person counting leftovers can see it.
+  tags = { ledger_environment = local.env_name, ledger_disposable = tostring(local.disposable) }
 }
