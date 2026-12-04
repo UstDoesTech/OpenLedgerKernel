@@ -1417,7 +1417,7 @@ tasks:
   phase: P1
   workstream: I
   size: S
-  status: in_progress
+  status: done
   depends_on:
   - I-01vb
   - K-24a
@@ -1718,6 +1718,49 @@ tasks:
   refs:
   - docs/lakebase-fit.md
   - docs/design.md
+- id: K-24bl
+  title: Let the API sign in to Lakebase by federation of its own identity, with no client secret
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-24bd
+  decisions:
+  - D-28
+  deliverables:
+  - crates/api/src/dbauth.rs
+  - crates/api/src/main.rs
+  - tests/test_managed_cell_identity.py
+  acceptance:
+  - When the sign-in file holds no client secret, the service signs in to Databricks by exchanging the machine's own cloud identity for a token, then asks for the Lakebase database credential as it does now, shown by a test with a simulated token endpoint.
+  - A file with a client secret works as before, and the service never writes a token, a secret or the file's contents to a log or an error, shown by tests.
+  - Nothing is applied to Databricks.
+  notes: Found finishing K-24bd. The service's Lakebase sign-in needs a client secret today, so the account's federation policy (made by I-01we when federation_allowed is true) is not yet used. How a machine gets an identity token differs between AWS and Azure, and a person checks it against a real account before this is relied on.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
+- id: K-24bm
+  title: Write a Lakebase cell's db.conn and db-sign-in when rotate-credentials runs
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-24bd
+  decisions: []
+  deliverables:
+  - crates/pki/src/rotate.rs
+  - crates/pki/tests/managed_cell_credentials.rs
+  - docs/runbooks/rotating-credentials.md
+  acceptance:
+  - For a Lakebase cell a credentials run writes `db.conn` (the project's host and port, the service principal's application id as the user, and no password) and `db-sign-in` set to `lakebase_oauth` into the cell's API secret, shown by a test over an in-memory store.
+  - It never writes the client secret or `db-oauth.json` into that secret, and it leaves the Databricks secret alone, shown by tests.
+  - A self-hosted or managed cell is written exactly as before.
+  notes: Found finishing K-24bd. The service reads the sign-in word and the passwordless connection from the API secret, and only the credentials run writes that secret. The host and port come from the cells layer and the application id from the lakebase-access layer.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
 - id: S-08
   title: Let the credentialed workflow apply Databricks account-level layers
   phase: P1
