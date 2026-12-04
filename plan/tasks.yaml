@@ -1744,7 +1744,7 @@ tasks:
   phase: P1
   workstream: S
   size: S
-  status: todo
+  status: done
   depends_on:
   - S-08
   decisions:

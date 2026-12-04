@@ -21,7 +21,10 @@ name: infra-environment
 # - Every tofu command's output goes to a log file (scripts/quiet.sh), never to the job's log.
 #   The files are kept in the private plan store under this run's id (scripts/keep_logs.sh). The
 #   job's log and summary hold layer names, counts and nothing else.
-# - No cloud secret is stored in GitHub. Each cloud trusts GitHub's identity token.
+# - No cloud secret is stored in GitHub. Each cloud trusts GitHub's identity token. The one exception is the
+#   Databricks account credential (S-08, S-09): the two steps that work through the layers name its six
+#   secrets, and each plan, apply and destroy goes through scripts/databricks_credential.py, which gives
+#   it to a layer named workspace-aws or workspace-azure and to no other.
 # - "down" destroys the layers in reverse order. It works only on an environment that lifecycle.json marks
 #   disposable, only when the person types the environment's name as the confirmation, and only after
 #   the approval of `infra-apply`. It stops at a layer whose state no longer matches its code, because
@@ -196,6 +199,13 @@ jobs:
                       out.write(f"{name}<<{end}\n{value}\n{end}\n")
           PY
       - name: Work through the environment
+        env:
+          DBX_AWS_HOST: ${{ secrets.DATABRICKS_AWS_HOST }}
+          DBX_AWS_CLIENT_ID: ${{ secrets.DATABRICKS_AWS_CLIENT_ID }}
+          DBX_AWS_OAUTH_SECRET: ${{ secrets.DATABRICKS_AWS_OAUTH_SECRET }}
+          DBX_AZURE_HOST: ${{ secrets.DATABRICKS_AZURE_HOST }}
+          DBX_AZURE_CLIENT_ID: ${{ secrets.DATABRICKS_AZURE_CLIENT_ID }}
+          DBX_AZURE_OAUTH_SECRET: ${{ secrets.DATABRICKS_AZURE_OAUTH_SECRET }}
         run: |
           set -euo pipefail
           python3 scripts/environment_sequence.py "$INPUT_ENV" > "$RUNNER_TEMP/sequence.txt"
@@ -210,7 +220,7 @@ jobs:
               cp "$RUNNER_TEMP/base.hcl" "$RUNNER_TEMP/backend.hcl"
               printf '%s = "%s/%s"\n' "$STATE_KEY_NAME" "$INPUT_ENV" "$name" >> "$RUNNER_TEMP/backend.hcl"
               scripts/quiet.sh "init-$name" tofu -chdir="$ROOT" init -no-color -input=false -reconfigure -backend-config="$RUNNER_TEMP/backend.hcl"
-              scripts/quiet.sh "plan-$name" tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan"
+              scripts/quiet.sh "plan-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan"
               scripts/quiet.sh "plan-text-$name" bash -c 'tofu -chdir="$ROOT" show -no-color "$RUNNER_TEMP/tfplan" > "$LOG_DIR/plan-'"$name"'.txt"'
               scripts/quiet.sh "plan-json-$name" bash -c 'tofu -chdir="$ROOT" show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"'
               set +e
@@ -220,7 +230,7 @@ jobs:
               rm -f "$RUNNER_TEMP/plan.json"
               case "$rc" in
                 0)
-                  scripts/quiet.sh "apply-$name" tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
+                  scripts/quiet.sh "apply-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
                   echo "- layer \`$name\`: applied. $counts" >> "$GITHUB_STEP_SUMMARY"
                   echo "Layer $name applied. $counts"
                   ;;
@@ -359,6 +369,13 @@ jobs:
                       out.write(f"{out_name}<<{end}\n{value}\n{end}\n")
           PY
       - name: Work through the environment in reverse
+        env:
+          DBX_AWS_HOST: ${{ secrets.DATABRICKS_AWS_HOST }}
+          DBX_AWS_CLIENT_ID: ${{ secrets.DATABRICKS_AWS_CLIENT_ID }}
+          DBX_AWS_OAUTH_SECRET: ${{ secrets.DATABRICKS_AWS_OAUTH_SECRET }}
+          DBX_AZURE_HOST: ${{ secrets.DATABRICKS_AZURE_HOST }}
+          DBX_AZURE_CLIENT_ID: ${{ secrets.DATABRICKS_AZURE_CLIENT_ID }}
+          DBX_AZURE_OAUTH_SECRET: ${{ secrets.DATABRICKS_AZURE_OAUTH_SECRET }}
         run: |
           set -euo pipefail
           python3 scripts/environment_sequence.py --down "$INPUT_ENV" > "$RUNNER_TEMP/sequence.txt"
@@ -374,7 +391,7 @@ jobs:
             scripts/quiet.sh "init-$name" tofu -chdir="$ROOT" init -no-color -input=false -reconfigure -backend-config="$RUNNER_TEMP/backend.hcl"
             # First check that the state matches the code. A protection that is still on (it was made
             # before the environment was marked disposable) would block the destroy half way.
-            scripts/quiet.sh "current-$name" tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan"
+            scripts/quiet.sh "current-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan"
             scripts/quiet.sh "current-json-$name" bash -c 'tofu -chdir="$ROOT" show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"'
             set +e
             counts=$(python3 scripts/plan_gate.py --current "$RUNNER_TEMP/plan.json")
@@ -386,7 +403,7 @@ jobs:
               echo "::error::Layer $name does not match its code, so Down stopped before destroying it. $counts Run this workflow with up to bring it into line, then run down again."
               exit 1
             fi
-            scripts/quiet.sh "destroy-plan-$name" tofu -chdir="$ROOT" plan -destroy -no-color -input=false -out="$RUNNER_TEMP/tfplan"
+            scripts/quiet.sh "destroy-plan-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" plan -destroy -no-color -input=false -out="$RUNNER_TEMP/tfplan"
             scripts/quiet.sh "destroy-text-$name" bash -c 'tofu -chdir="$ROOT" show -no-color "$RUNNER_TEMP/tfplan" > "$LOG_DIR/destroy-'"$name"'.txt"'
             scripts/quiet.sh "destroy-json-$name" bash -c 'tofu -chdir="$ROOT" show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"'
             set +e
@@ -396,7 +413,7 @@ jobs:
             rm -f "$RUNNER_TEMP/plan.json"
             case "$rc" in
               0)
-                scripts/quiet.sh "destroy-$name" tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
+                scripts/quiet.sh "destroy-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
                 echo "- layer \`$name\`: destroyed. $counts" >> "$GITHUB_STEP_SUMMARY"
                 echo "Layer $name destroyed. $counts"
                 ;;
