@@ -162,3 +162,21 @@ def test_a_region_in_the_file_must_be_a_real_name_for_its_cloud(tmp_path):
 def test_the_real_infra_tree_passes_and_no_environment_sets_lakebase_in_a_region_without_it():
     r = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_a_lakebase_call_that_names_its_one_cloud_is_checked_for_that_cloud_only(tmp_path, cloud):
+    body = f'module "cell" {{\n  cloud         = "{cloud}"\n  provider_kind = "lakebase"\n}}\n'
+    assert run(tree(tmp_path, "uk", {"main.tf": body})).returncode == 0
+
+
+def test_a_lakebase_call_that_names_gcp_is_still_refused_in_the_uk(tmp_path):
+    body = 'module "cell" {\n  cloud         = "gcp"\n  provider_kind = "lakebase"\n}\n'
+    r = run(tree(tmp_path, "uk", {"main.tf": body}))
+    assert r.returncode == 1 and "Lakebase is not offered in gcp europe-west2" in r.stderr
+
+
+def test_a_lakebase_call_that_names_two_clouds_is_checked_for_every_cloud(tmp_path):
+    body = 'a = { cloud = "aws" }\nb = { cloud = "azure" }\nprovider_kind = "lakebase"\n'
+    r = run(tree(tmp_path, "uk", {"main.tf": body}))
+    assert r.returncode == 1 and "gcp europe-west2" in r.stderr

@@ -121,7 +121,8 @@ def test_the_azure_layer_has_the_files_every_layer_has():
 
 def test_the_azure_name_is_the_one_the_credential_script_serves():
     assert credential.environment(AZ_LAYER.name, {"DBX_AZURE_HOST": "https://x", "DBX_AZURE_CLIENT_ID": "c"}) != {}
-    assert credential.environment(AZ_LAYER.name, {"DBX_AWS_HOST": "https://x", "DBX_AWS_CLIENT_ID": "c"}) is None, "it must not take the AWS credential"
+    got = credential.environment(AZ_LAYER.name, {"DBX_AWS_HOST": "https://x", "DBX_AWS_CLIENT_ID": "c"})
+    assert not got, "it must not take the AWS credential"
 
 
 def test_there_is_one_account_provider_and_one_call_to_the_azure_workspace_module():
