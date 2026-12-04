@@ -109,7 +109,8 @@ pub const SECRET_FILES: [&str; 10] = [
 ];
 
 /// Entries the service reads when they are there and does without when they are not. A rotation
-/// writes one only when the manifest gives it, and never removes one.
+/// writes one only when the manifest gives it, and removes only `db-sign-in`, from a cell that is
+/// no longer managed (K-24h).
 pub const OPTIONAL_FILES: [&str; 3] = ["db-ca.crt", "users.json", "db-sign-in"];
 
 pub struct Rotation<'a> {
