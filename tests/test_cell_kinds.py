@@ -1,0 +1,162 @@
+"""I-01wfa: one rule for each cloud's cell kind, Lakebase refused where it is not offered, and the workspace
+layers gated by kind. The module's own behaviour is tested by infra/modules/cell-kinds/tests/kinds.tftest.hcl,
+which CI runs with `tofu test`. These tests check that file covers every mixture, mirror the rule in Python
+over the real region data, and check the layers use the module."""
+import itertools
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+INFRA = ROOT / "infra"
+MODULE = INFRA / "modules" / "cell-kinds"
+TFTEST = (MODULE / "tests" / "kinds.tftest.hcl").read_text()
+ENV = INFRA / "envs" / "uk"
+GEOS = json.loads((INFRA / "geos.json").read_text())
+OFFERED = json.loads((INFRA / "lakebase_regions.json").read_text())["regions"]
+KINDS = ["self_hosted", "managed", "lakebase"]
+CLOUDS = ["aws", "azure", "gcp"]
+
+
+def norm(region: str) -> str:
+    return region.lower().replace("-", "")
+
+
+def hcl(path: Path) -> str:
+    return "\n".join(
+        "\n".join(l for l in f.read_text().splitlines() if not l.lstrip().startswith("#"))
+        for f in sorted(path.glob("*.tf"))
+    )
+
+
+def rule(geo: str, cell_kind: str, cell_kinds: dict):
+    """The module's rule, in Python: (kinds, refused)."""
+    kinds = {c: cell_kinds.get(c, cell_kind) for c in CLOUDS}
+    regions = {c: GEOS["geos"][geo][c][0] for c in CLOUDS}
+    refused = [f"{c} {regions[c]}" for c in CLOUDS if kinds[c] == "lakebase" and norm(regions[c]) not in {norm(r) for r in OFFERED[c]}]
+    return kinds, refused
+
+
+# ---- the module ---------------------------------------------------------------------------------
+
+
+def test_the_module_reads_the_same_region_file_the_guard_reads_and_the_same_region_list():
+    code = hcl(MODULE)
+    assert "../../lakebase_regions.json" in code and 'source = "../regions"' in code
+    assert "lookup(var.cell_kinds, cloud, var.cell_kind)" in code
+    assert 'lower(replace(name, "-", ""))' in code and 'lower(replace(local.region[cloud], "-", ""))' in code
+
+
+def test_the_module_allows_exactly_the_three_kinds_in_both_variables():
+    code = hcl(MODULE)
+    assert code.count('contains(["self_hosted", "managed", "lakebase"]') == 2
+    assert 'default     = "self_hosted"' in code and "default     = {}" in code
+
+
+def test_lakebase_is_refused_by_an_output_precondition_so_every_user_of_the_kinds_is_stopped():
+    outputs = (MODULE / "outputs.tf").read_text()
+    block = outputs[outputs.index('output "kinds"') : outputs.index('output "lakebase"')]
+    assert "precondition" in block and "length(local.refused) == 0" in block
+
+
+@pytest.mark.parametrize("mix", list(itertools.product(KINDS, repeat=3)), ids=lambda m: "-".join(m))
+def test_the_tftest_file_has_a_run_for_every_mixture_and_expects_the_right_outcome(mix):
+    a, b, c = mix
+    run = re.search(rf'run "uk_{a}_{b}_{c}" \{{(.*?)\n\}}\n', TFTEST, re.S)
+    assert run, f"no run for {mix}"
+    body = run.group(1)
+    assert f'cell_kinds = {{ aws = "{a}", azure = "{b}", gcp = "{c}" }}' in body
+    kinds, refused = rule("uk", "self_hosted", {"aws": a, "azure": b, "gcp": c})
+    if refused:
+        assert "expect_failures = [output.kinds]" in body
+    else:
+        assert f'output.kinds == {{ aws = "{a}", azure = "{b}", gcp = "{c}" }}' in body
+
+
+def test_the_real_region_data_gives_the_refusals_the_task_names():
+    assert rule("uk", "self_hosted", {"gcp": "lakebase"})[1] == ["gcp europe-west2"], "Google Cloud London"
+    assert rule("europe", "self_hosted", {"aws": "lakebase"})[1] == ["aws eu-north-1"], "AWS Stockholm"
+    assert rule("europe", "self_hosted", {"gcp": "lakebase"})[1] == ["gcp europe-north1"], "Google Cloud Finland"
+    for geo, cloud in (("uk", "aws"), ("uk", "azure"), ("europe", "azure")):
+        assert rule(geo, "self_hosted", {cloud: "lakebase"})[1] == [], (geo, cloud)
+
+
+def test_the_default_applies_to_clouds_not_named_and_a_named_cloud_wins():
+    kinds, refused = rule("uk", "lakebase", {"gcp": "managed"})
+    assert kinds == {"aws": "lakebase", "azure": "lakebase", "gcp": "managed"} and refused == []
+    assert rule("uk", "lakebase", {})[1] == ["gcp europe-west2"]
+
+
+def test_the_tftest_file_also_covers_the_default_the_europe_geo_and_bad_input():
+    for name in (
+        "default_kind_applies_to_a_cloud_cell_kinds_does_not_name",
+        "an_empty_map_changes_nothing",
+        "europe_refuses_lakebase_in_aws_stockholm",
+        "europe_accepts_lakebase_in_azure_north_europe",
+        "europe_refuses_lakebase_in_google_finland",
+        "an_unknown_kind_is_refused",
+        "an_unknown_cloud_is_refused",
+    ):
+        assert f'run "{name}"' in TFTEST, name
+
+
+def test_every_tftest_run_is_in_a_file_ci_will_find():
+    assert (MODULE / "tests" / "kinds.tftest.hcl").is_file()
+    workflow = (ROOT / ".github" / "workflows" / "infra.yml").read_text()
+    assert "*.tftest.hcl" in workflow and "tofu -chdir=\"$dir\" test" in workflow
+
+
+# ---- the layers ---------------------------------------------------------------------------------
+
+
+def test_no_layer_works_out_a_kind_for_itself():
+    for layer in ENV.iterdir():
+        if layer.is_dir():
+            assert "lookup(var.cell_kinds" not in hcl(layer), layer.name
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_each_workspace_layer_makes_something_only_for_a_lakebase_cloud(cloud):
+    layer = ENV / f"workspace-{cloud}"
+    code = hcl(layer)
+    assert 'source = "../../../modules/cell-kinds"' in code
+    assert f'enabled = module.kinds.lakebase["{cloud}"]' in code
+    call = code[code.index('module "workspace"') :]
+    assert "count  = local.enabled ? 1 : 0" in call.split("\n}\n")[0]
+    outputs = hcl(layer).split('output "workspace_id"')[1]
+    for name in ("workspace_id", "workspace_url", "private_link", "customer_managed_key"):
+        assert f"module.workspace[*].{name}" in outputs, name
+    for name in ("private_link", "customer_managed_key"):
+        assert re.search(rf"one\(module\.workspace\[\*\]\.{name}\) == true", outputs), f"{name} must be false, not null, when there is no workspace"
+
+
+def test_the_aws_workspace_layer_gates_its_endpoint_check_too():
+    code = hcl(ENV / "workspace-aws")
+    block = code[code.index('resource "terraform_data" "endpoints"') :].split("\n}\n")[0]
+    assert "count = local.enabled ? 1 : 0" in block
+
+
+@pytest.mark.parametrize("mix", [m for m in itertools.product(KINDS, repeat=3) if "lakebase" not in m[2]], ids=lambda m: "-".join(m))
+def test_every_mixture_the_layers_accept_gives_a_workspace_only_to_its_lakebase_clouds(mix):
+    kinds, refused = rule("uk", "self_hosted", dict(zip(CLOUDS, mix)))
+    assert refused == []
+    enabled = {c: kinds[c] == "lakebase" for c in CLOUDS}
+    assert enabled == {"aws": mix[0] == "lakebase", "azure": mix[1] == "lakebase", "gcp": False}, "no workspace for Google Cloud or for a cloud that is not Lakebase"
+
+
+def test_the_cells_layer_refuses_lakebase_until_it_can_run_one():
+    code = hcl(ENV / "cells")
+    assert 'source = "../../../modules/cell-kinds"' in code
+    block = code[code.index('resource "terraform_data" "kinds"') :].split("\n}\n")[0]
+    assert 'contains(values(module.kinds.kinds), "lakebase")' in block and "I-01wfc" in block
+    assert "kinds = terraform_data.kinds.output" in code, "every use reads the checked value"
+
+
+def test_the_workspace_layers_still_need_the_account_secrets_even_for_a_cloud_that_is_not_lakebase():
+    # Recorded, not wished away: see the pull request. The variables have no default, as I-01wi requires.
+    for cloud in ("aws", "azure"):
+        variables = (ENV / f"workspace-{cloud}" / "variables.tf").read_text()
+        block = variables[variables.index('variable "owner_email"') :].split("\n}\n")[0]
+        assert not re.search(r"^\s*default\s*=", block, flags=re.M)

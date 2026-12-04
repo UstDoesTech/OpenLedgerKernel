@@ -27,6 +27,21 @@ provider "databricks" {
   account_id = var.databricks_account_id
 }
 
+# Whether this environment runs a Lakebase cell in this cloud. The kind comes from the one rule in
+# modules/cell-kinds, which the cells layer uses too, so they cannot disagree. A cloud that is not
+# Lakebase gets no workspace.
+module "kinds" {
+  source = "../../../modules/cell-kinds"
+
+  geo        = local.geo
+  cell_kind  = var.cell_kind
+  cell_kinds = var.cell_kinds
+}
+
+locals {
+  enabled = module.kinds.lakebase["aws"]
+}
+
 data "terraform_remote_state" "private_access" {
   backend = "s3"
   config = {
@@ -43,6 +58,7 @@ locals {
 # Stops with a plain message, before the workspace module's own checks, if the private-access layer
 # made no endpoints. A module call cannot hold a precondition, so a resource does.
 resource "terraform_data" "endpoints" {
+  count = local.enabled ? 1 : 0
   input = local.endpoint_ids
 
   lifecycle {
@@ -55,12 +71,13 @@ resource "terraform_data" "endpoints" {
 
 module "workspace" {
   source = "../../../modules/databricks-workspace-aws"
+  count  = local.enabled ? 1 : 0
 
   name             = "${var.workspace_name}-${local.env_name}"
   region           = module.regions.aws[0]
   account_id       = var.databricks_account_id
   owner_email      = var.owner_email
-  vpc_endpoint_ids = terraform_data.endpoints.output
+  vpc_endpoint_ids = terraform_data.endpoints[0].output
   disposable       = local.disposable
   tags             = { ledger_environment = local.env_name }
 }

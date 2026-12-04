@@ -3,9 +3,32 @@
 # while the architecture is tested: shared-CPU machines. They run on CPU credits. Do not copy
 # them into a production environment, where the module's size table applies (delete the
 # machine_sizes lines).
+# The one rule for each cloud's kind, shared with the workspace layers (modules/cell-kinds). It refuses
+# Lakebase where it is not offered. This layer cannot yet run a Lakebase cell: that comes with I-01wfc, which
+# reads the project from the Lakebase layer's state. Until then Lakebase is refused here, and every use of
+# a kind below reads the checked value, so nothing is made before the check passes.
+module "kinds" {
+  source = "../../../modules/cell-kinds"
+
+  geo        = local.geo
+  cell_kind  = var.cell_kind
+  cell_kinds = var.cell_kinds
+}
+
+resource "terraform_data" "kinds" {
+  input = module.kinds.kinds
+
+  lifecycle {
+    precondition {
+      condition     = !contains(values(module.kinds.kinds), "lakebase")
+      error_message = "This layer cannot yet run a Lakebase cell (I-01wfc). Use self_hosted or managed for every cloud, or wait for that task."
+    }
+  }
+}
+
 locals {
-  # Each cloud's kind: its own entry in cell_kinds, else cell_kind. Every use below reads this.
-  kinds = { for cloud in ["aws", "azure", "gcp"] : cloud => lookup(var.cell_kinds, cloud, var.cell_kind) }
+  # Each cloud's kind: its own entry in cell_kinds, else cell_kind, checked. Every use below reads this.
+  kinds = terraform_data.kinds.output
 
   aws_input = {
     subnet_ids                = local.network.aws.subnet_ids["cell"]
