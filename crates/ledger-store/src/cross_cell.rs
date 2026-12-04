@@ -185,6 +185,26 @@ pub async fn unfinished(
     schema: &str,
     tenant: &TenantId,
 ) -> Result<Vec<Unfinished>, LegError> {
+    unfinished_where(payer_cell, schema, tenant, None).await
+}
+
+/// The same, for the journals sent from the cell named `cell` only. A cell's log can hold
+/// journals sent from other cells, and only the payer's own cell may settle a journal.
+pub async fn unfinished_from(
+    payer_cell: &Client,
+    schema: &str,
+    tenant: &TenantId,
+    cell: &str,
+) -> Result<Vec<Unfinished>, LegError> {
+    unfinished_where(payer_cell, schema, tenant, Some(cell)).await
+}
+
+async fn unfinished_where(
+    payer_cell: &Client,
+    schema: &str,
+    tenant: &TenantId,
+    from_cell: Option<&str>,
+) -> Result<Vec<Unfinished>, LegError> {
     validate_schema_name(schema)?;
     let rows = payer_cell
         .query(
@@ -198,11 +218,12 @@ pub async fn unfinished(
                    join {schema}.account a on a.tenant_id = d.tenant_id and a.id = d.account_id
                    join {schema}.in_transit_account t on t.tenant_id = c.tenant_id and t.account_id = c.account_id
                   where j.tenant_id = $1 and j.state = 'pending'
+                    and ($2::text is null or t.from_cell::text = $2)
                     and not exists (select 1 from {schema}.settlement s
                                      where s.tenant_id = j.tenant_id and s.journal_id = j.id)
                   order by j.created_at, j.id"
             ),
-            &[&tenant.as_str()],
+            &[&tenant.as_str(), &from_cell],
         )
         .await?;
     Ok(rows
@@ -221,9 +242,67 @@ pub async fn unfinished(
         .collect())
 }
 
+/// The highest epoch the cell `at` knows for an account.
+async fn epoch_at(at: &Client, schema: &str, tenant: &str, account: &str) -> Result<i64, LegError> {
+    Ok(at
+        .query_one(
+            &format!(
+                "select coalesce(max(epoch), 0)::bigint from {schema}.epoch_fence
+                  where tenant_id = $1 and account_id = $2"
+            ),
+            &[&tenant, &account],
+        )
+        .await?
+        .get(0))
+}
+
+fn id<T: std::str::FromStr<Err = ledger_core::IdError>>(s: &str) -> Result<T, LegError> {
+    s.parse()
+        .map_err(|e: ledger_core::IdError| LegError::BadId(e.to_string()))
+}
+
+/// Step 2 and then step 3 for one journal. The receive is done at `at`, a cell named `at_name`,
+/// with `receiving` as the account it debits. Its epochs are read from `at` itself.
+async fn finish(
+    payer_cell: &Client,
+    at: &Client,
+    at_name: &str,
+    receiving: &str,
+    schema: &str,
+    tenant: &TenantId,
+    u: &Unfinished,
+) -> Result<bool, LegError> {
+    let t = Transfer {
+        tenant: tenant.clone(),
+        journal: id(&u.journal)?,
+        actor: String::new(),
+        payer: id(&u.payer)?,
+        payee: id(&u.payee)?,
+        sending: id(&u.sending)?,
+        receiving: id(receiving)?,
+        amount: Money::new(
+            u.amount,
+            u.currency
+                .parse()
+                .map_err(|_| LegError::BadId(u.currency.clone()))?,
+        ),
+        payer_cell: u.payer_cell.clone(),
+        payee_cell: at_name.to_owned(),
+        payer_epoch: 0,
+        sending_epoch: 0,
+        receiving_epoch: epoch_at(at, schema, &u.tenant, receiving).await?,
+        payee_epoch: epoch_at(at, schema, &u.tenant, &u.payee).await?,
+    };
+    receive(at, schema, &t).await?;
+    settle(payer_cell, schema, tenant, &t.journal).await
+}
+
 /// Finishes every unfinished journal: step 2 at the payee's cell, then step 3 at the payer's.
 /// Everything it needs is read from the two cells, and every step is safe to repeat, so any
 /// number of recoveries may run at once and each journal is settled exactly once.
+///
+/// The payee's cell is the one the caller gives, for every journal. When a payee may have failed
+/// over since the send, use [`recover_at_homes`].
 pub async fn recover(
     payer_cell: &Client,
     payee_cell: &Client,
@@ -246,58 +325,90 @@ pub async fn recover(
             )
             .await?
             .get(0);
-        let epoch = |account: String| {
-            let tenant = u.tenant.clone();
-            async move {
-                payee_cell
-                    .query_one(
-                        &format!(
-                            "select coalesce(max(epoch), 0)::bigint from {schema}.epoch_fence
-                              where tenant_id = $1 and account_id = $2"
-                        ),
-                        &[&tenant, &account],
-                    )
-                    .await
-                    .map(|r| r.get::<_, i64>(0))
-            }
+        if finish(
+            payer_cell,
+            payee_cell,
+            &u.payee_cell,
+            &receiving,
+            schema,
+            tenant,
+            &u,
+        )
+        .await?
+        {
+            out.settled.push(u.journal);
+        }
+    }
+    Ok(out)
+}
+
+/// A cell by name, with a connection to it.
+#[derive(Clone, Copy)]
+pub struct CellRef<'a> {
+    pub name: &'a str,
+    pub client: &'a Client,
+}
+
+/// Finishes the unfinished journals sent from the cell `payer`, and only those. Each is received
+/// at its payee's **current** home, which `home_of` gives as the name of a cell in `cells`, so a
+/// payee that failed over after the send is still paid, at the cell that now writes its account.
+///
+/// The cell that does the receive supplies the receiving in-transit account (that cell's account
+/// for the pair of the payer's cell and itself) and the epochs, so the receive is fenced by what
+/// that cell knows. When the payee's home is now the payer's own cell, the journal is no longer
+/// between cells, and the receive debits the sending account it was credited to, which nets that
+/// pair to zero. Every step is safe to repeat. A journal whose payee has no home, or whose pair of
+/// cells is not prepared, stops the pass with an error and leaves it unfinished.
+pub async fn recover_at_homes(
+    payer: CellRef<'_>,
+    cells: &[CellRef<'_>],
+    schema: &str,
+    tenant: &TenantId,
+    home_of: &(dyn Fn(&str) -> Option<String> + Sync),
+) -> Result<Recovered, LegError> {
+    let todo = unfinished_from(payer.client, schema, tenant, payer.name).await?;
+    let mut out = Recovered {
+        found: todo.len(),
+        ..Recovered::default()
+    };
+    for u in todo {
+        let home = home_of(&u.payee)
+            .ok_or_else(|| LegError::UnknownAccount(format!("{} has no home", u.payee)))?;
+        let at = cells
+            .iter()
+            .find(|c| c.name == home)
+            .ok_or_else(|| LegError::UnknownAccount(format!("no connection to {home}")))?;
+        let receiving: String = if at.name == payer.name {
+            u.sending.clone()
+        } else {
+            at.client
+                .query_opt(
+                    &format!(
+                        "select account_id from {schema}.in_transit_receipt
+                          where tenant_id = $1 and from_cell = $2 and to_cell = $3"
+                    ),
+                    &[&u.tenant, &payer.name, &at.name],
+                )
+                .await?
+                .map(|r| r.get(0))
+                .ok_or_else(|| {
+                    LegError::UnknownAccount(format!(
+                        "no in-transit pair from {} to {}",
+                        payer.name, at.name
+                    ))
+                })?
         };
-        let t = Transfer {
-            tenant: tenant.clone(),
-            journal: u
-                .journal
-                .parse()
-                .map_err(|e: ledger_core::IdError| LegError::BadId(e.to_string()))?,
-            actor: String::new(),
-            payer: u
-                .payer
-                .parse()
-                .map_err(|e: ledger_core::IdError| LegError::BadId(e.to_string()))?,
-            payee: u
-                .payee
-                .parse()
-                .map_err(|e: ledger_core::IdError| LegError::BadId(e.to_string()))?,
-            sending: u
-                .sending
-                .parse()
-                .map_err(|e: ledger_core::IdError| LegError::BadId(e.to_string()))?,
-            receiving: receiving
-                .parse()
-                .map_err(|e: ledger_core::IdError| LegError::BadId(e.to_string()))?,
-            amount: Money::new(
-                u.amount,
-                u.currency
-                    .parse()
-                    .map_err(|_| LegError::BadId(u.currency.clone()))?,
-            ),
-            payer_cell: u.payer_cell.clone(),
-            payee_cell: u.payee_cell.clone(),
-            payer_epoch: 0,
-            sending_epoch: 0,
-            receiving_epoch: epoch(receiving.clone()).await?,
-            payee_epoch: epoch(u.payee.clone()).await?,
-        };
-        receive(payee_cell, schema, &t).await?;
-        if settle(payer_cell, schema, tenant, &t.journal).await? {
+        if finish(
+            payer.client,
+            at.client,
+            at.name,
+            &receiving,
+            schema,
+            tenant,
+            &u,
+        )
+        .await?
+        {
             out.settled.push(u.journal);
         }
     }

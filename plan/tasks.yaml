@@ -520,7 +520,7 @@ tasks:
   phase: P1
   workstream: K
   size: S
-  status: todo
+  status: done
   depends_on:
   - T-03
   deliverables:

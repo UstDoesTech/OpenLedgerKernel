@@ -273,7 +273,7 @@ async fn run(seed: u64, trace: Trace) {
             }
         } else if roll < 84 {
             let i = rng.below(3);
-            let n = recover_each(&direct, schema, i).await;
+            let n = recover_each(&direct, schema, i, &home_of(&names, &homes)).await;
             say(
                 &trace,
                 format!("{step}: recover at {}: {n} settled", NAMES[i]),
@@ -281,23 +281,6 @@ async fn run(seed: u64, trace: Trace) {
         } else if roll < 95 {
             // Fail an account over. Sometimes the old home is cut off from the fence.
             let a = rng.below(ACCOUNTS);
-            // Known gap (K-09): a transfer still in flight to this account would be finished at
-            // the cell that was its home when it was sent, so finish them before the move.
-            let mut in_flight = false;
-            for c in &direct {
-                let todo = cross_cell::unfinished(c, schema, &tenant).await.unwrap();
-                in_flight |= todo.iter().any(|u| u.payee == names[a]);
-            }
-            if in_flight {
-                say(
-                    &trace,
-                    format!(
-                        "{step}: failover of {} skipped: a transfer to it is in flight",
-                        names[a]
-                    ),
-                );
-                continue;
-            }
             let old = homes[a];
             let to = (old + 1 + rng.below(2)) % 3;
             let cut_off = rng.chance(50);
@@ -385,7 +368,7 @@ async fn run(seed: u64, trace: Trace) {
         }
     }
     for i in 0..3 {
-        recover_each(&direct, schema, i).await;
+        recover_each(&direct, schema, i, &home_of(&names, &homes)).await;
     }
     lab.settle().await;
     // Every cell now holds the same log. Re-post each quarantined entry under its account's
@@ -399,7 +382,7 @@ async fn run(seed: u64, trace: Trace) {
     // the payer's cell, so ship, then finish those too.
     lab.settle().await;
     for i in 0..3 {
-        recover_each(&direct, schema, i).await;
+        recover_each(&direct, schema, i, &home_of(&names, &homes)).await;
     }
     lab.settle().await;
     lab.settle().await;
@@ -607,4 +590,17 @@ async fn randomised_commands_and_faults_keep_every_invariant() {
         "{} of {runs} randomised runs failed\n{report}",
         failures.len()
     );
+}
+
+/// The cell that is now home to each account, by name.
+fn home_of<'a>(
+    names: &'a [String],
+    homes: &'a [usize],
+) -> impl Fn(&str) -> Option<String> + Sync + 'a {
+    move |account: &str| {
+        names
+            .iter()
+            .position(|n| n == account)
+            .map(|i| NAMES[homes[i]].to_owned())
+    }
 }
