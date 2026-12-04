@@ -205,3 +205,29 @@ def test_the_real_database_tests_for_the_lakebase_role_run_in_the_integration_jo
         assert name in tests, name
     workflow = (ROOT / ".github" / "workflows" / "rust.yml").read_text()
     assert "cargo test -p api -- --ignored --test-threads=1" in workflow, "every ignored test of the api crate runs there"
+
+
+def test_a_lakebase_file_with_no_client_secret_signs_in_by_federation_and_logs_nothing():
+    src = rust(API_SRC / "dbauth.rs")
+    block = src[src.index("impl TokenSource for LakebaseOauth") : src.index("pub struct Target")]
+    assert "urn:ietf:params:oauth:grant-type:token-exchange" in block
+    assert "urn:ietf:params:oauth:token-type:jwt" in block
+    assert 'text_of(&v, "audience")' in block, "the audience comes from the file, never a default"
+    assert "client_credentials" in block, "a file with a client secret works as before"
+    for noisy in ("println", "eprintln", "tracing::", "info!", "debug!", "warn!", "error!", "dbg!"):
+        assert noisy not in block, noisy
+    # Only the regional token service, never the global one, and no secret key is put in the query.
+    assert "https://sts.{region}.amazonaws.com" in src
+    assert "secret_access_key" in src[src.index("fn sts_identity_query") :]
+    assert "X-Amz-Signature" in src[src.index("fn sts_identity_query") :]
+
+
+def test_the_federation_tests_use_a_simulated_token_endpoint_only():
+    tests = (ROOT / "crates" / "api" / "tests" / "token_sources.rs").read_text()
+    for name in (
+        "on_azure_the_machines_identity_is_traded_and_no_secret_is_sent",
+        "on_aws_the_roles_identity_token_is_asked_of_the_regional_service_and_traded",
+        "a_file_with_a_client_secret_never_asks_the_cloud_for_an_identity",
+        "federation_failures_are_named_and_quote_nothing",
+    ):
+        assert name in tests, name

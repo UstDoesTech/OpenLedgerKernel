@@ -86,3 +86,7 @@ It signs in as the project's administrator with a short-lived token, from that a
 
 For a cell whose manifest says `sign_in: lakebase_oauth`, `ledger-pki rotate-credentials` writes two entries into the cell's API secret: `db.conn` (the project's host and port, the service principal's application id as the user, and no password) and `db-sign-in` set to `lakebase_oauth`. The manifest's `role` must be that application id, a lower case UUID, and has no default. A run never reads or writes the Databricks secret, and never puts the client secret or `db-oauth.json` in the API secret.
 
+### Signing in to Lakebase with no client secret (K-24bl)
+
+When the API's sign-in file holds no `client_secret`, the service signs in by federation. The file names `identity` (`aws` or `azure`) and `audience`, which is the audience of the account's federation policy. The service asks its own cloud for an identity token for that audience (on Azure from the metadata service; on AWS from the regional token service, signed with the machine role's short-lived credentials, with the region from `LEDGER_DB_REGION`). It exchanges that token at the workspace for a Databricks token, then asks for the database credential as before. A file with a client secret works as before. No token or secret is logged or named in an error. Not yet applied: a person checks the exchange against a real account, and on AWS the account must have outbound identity federation turned on and the machine role must be allowed `sts:GetWebIdentityToken`.
+
