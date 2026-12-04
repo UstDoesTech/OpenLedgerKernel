@@ -12,7 +12,7 @@ GEOS = json.loads((INFRA / "geos.json").read_text())
 
 
 # The only secrets a layer may take, each as a sensitive variable with no default.
-SECRET_VARIABLES = {("interconnect", "preshared_keys"), ("control-plane", "administrator_ssh_public_key"), ("cells", "administrator_ssh_public_key"), ("api", "administrator_ssh_public_key"), ("workspace-aws", "owner_email"), ("workspace-azure", "owner_email")}
+SECRET_VARIABLES = {("interconnect", "preshared_keys"), ("control-plane", "administrator_ssh_public_key"), ("cells", "administrator_ssh_public_key"), ("api", "administrator_ssh_public_key"), ("workspace-aws", "owner_email"), ("workspace-azure", "owner_email"), ("lakebase-access-aws", "project_managers"), ("lakebase-access-azure", "project_managers")}
 
 
 def layers():
@@ -61,7 +61,7 @@ def test_uk_has_its_first_layers():
 # The registries layer makes repositories only, before anything that needs a network. The authority
 # layer makes a key and a secret in AWS and needs no network. The identities layer reads other layers' outputs only. The workspace-aws layer makes a Databricks workspace in the
 # account and reads the private-access layer's endpoint ids, so it needs no network of its own.
-NO_NETWORK = {"network", "registries", "authority", "identities", "workspace-aws", "lakebase-aws", "lakebase-azure"}
+NO_NETWORK = {"network", "registries", "authority", "identities", "workspace-aws", "lakebase-aws", "lakebase-azure", "lakebase-access-aws", "lakebase-access-azure"}
 
 
 @pytest.mark.parametrize("layer", [l for l in layers() if l.name not in NO_NETWORK], ids=lambda p: f"{p.parent.name}/{p.name}")
@@ -94,8 +94,8 @@ def test_every_module_input_without_a_default_is_set(layer):
         assert module.is_dir(), f"{name}: {source}"
         missing = required_inputs(module) - set_inputs(body)
         assert not missing, f"{name} does not set {sorted(missing)}"
-        # count and for_each are meta-arguments, not inputs.
-        unknown = set_inputs(body) - {"source", "count", "for_each"} - {
+        # count, for_each and providers are meta-arguments, not inputs. (depends_on is refused elsewhere.)
+        unknown = set_inputs(body) - {"source", "count", "for_each", "providers"} - {
             n for n, _ in blocks("\n".join(tf.read_text() for tf in module.glob("variables.tf")), "variable")
         }
         assert not unknown, f"{name} sets inputs the module does not take: {sorted(unknown)}"

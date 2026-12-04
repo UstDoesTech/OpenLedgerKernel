@@ -44,3 +44,18 @@ output "front" {
     web_acl_attached               = module.front_aws[0].web_acl_attached
   }
 }
+
+output "machines" {
+  description = "The identity of each API machine, which the lakebase-access layers give a Databricks federation policy to trust and a Lakebase project permission to (I-01wfd). Names of identities and roles, never a credential. Google Cloud has none: it runs no Lakebase cell."
+  value = {
+    "aws" = {
+      role_arn  = module.api_aws.machine_role_arn
+      role_name = module.api_aws.machine_role_name
+    }
+    "azure" = {
+      principal_id              = module.api_azure.machine_principal_id
+      tenant_id                 = module.api_azure.machine_tenant_id
+      secret_role_definition_id = module.api_azure.secret_role_definition_id
+    }
+  }
+}

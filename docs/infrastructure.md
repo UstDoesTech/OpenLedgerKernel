@@ -20,8 +20,10 @@ Each layer is its own OpenTofu root under `infra/envs/<env>/<layer>`, with state
 10. `lakebase-azure`
 11. `cells`
 12. `api`
-13. `authority`
-14. `identities`
+13. `lakebase-access-aws`
+14. `lakebase-access-azure`
+15. `authority`
+16. `identities`
 
 Destroy in the reverse order. For a disposable environment the `infra-environment` workflow does it for you (`down`, see `credentialed-workflows.md`). The VPN gateways in `interconnect` and the private endpoints in `private-access` cost money whether or not anything runs, so only destroying those layers stops that cost.
 
