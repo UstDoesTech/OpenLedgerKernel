@@ -512,7 +512,7 @@ flowchart LR
 | **K-24i** Let the cells layer set the kind of each cloud's cell on its own | Infrastructure | K-24cc | None | S | Agent | Done |
 | **I-01vd** Runbook for moving the proving environment to managed cells, and back | Infrastructure | K-24d, K-24e, K-24f, K-24cc | None | S | Agent | Done |
 | **I-01vf** Refuse a Lakebase cell in a region where Lakebase is not offered | Infrastructure | I-01vb | D-25 | S | Agent | Done |
-| **K-24bj** Make a Lakebase cell's application role and give it only the ledger's schema | Ledger kernel | K-24bd, K-24ca | D-24 | M | Agent | To do |
+| **K-24bj** Make a Lakebase cell's application role and give it only the ledger's schema | Ledger kernel | K-24bd, K-24ca | D-24 | M | Agent | In progress |
 | **K-24bk** Prove the API recovers when a Lakebase connection ends | Ledger kernel | K-24a | None | S | Agent | To do |
 | **K-24bl** Let the API sign in to Lakebase by federation of its own identity, with no client secret | Ledger kernel | K-24bd | D-28 | M | Agent | To do |
 | **K-24bm** Write a Lakebase cell's db.conn and db-sign-in when rotate-credentials runs | Ledger kernel | K-24bd | None | S | Agent | To do |

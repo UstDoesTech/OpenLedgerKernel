@@ -75,3 +75,10 @@ When a cell is Lakebase and its workspace and project exist, the `lakebase-acces
 The client secret is in OpenTofu's state, which is the one exception to the rule that no secret is (decision D-28). It is never an output. If the account allows federation of the machine's own identity (`federation_allowed`), no client secret is made.
 
 Order: apply `cells` and `api` (the machine starts and waits for the secret), then `lakebase-access-<cloud>`, then replace the machine or restart its service so it reads the secret. Not done yet: the service cannot sign in by federation without a client secret, and nothing writes the API secret's `db.conn` and `db-sign-in` entries for a Lakebase cell.
+
+### The application role of a Lakebase cell (K-24bj)
+
+`ledger-api managed-role` now also makes a Lakebase cell's application role, when the cell signs in as `lakebase_oauth`. The role is the service principal's application id, made by Databricks' own `databricks_create_role` function, which creates a role with LOGIN only. The step gives it the ledger's schema and nothing else: no superuser, no membership of `databricks_superuser` (a run takes it away if it finds it), no other schema. Run again, it changes nothing.
+
+It signs in as the project's administrator with a short-lived token, from that administrator's own service principal file, `LEDGER_ADMIN_OAUTH_FILE`. The token stays in memory for the run. The step refuses to run if that file is the API's own `LEDGER_DB_OAUTH_FILE`, so the administrator's credential can never be what the API reads. `LEDGER_APPLICATION_ROLE` must be set to the application id. A person runs the step by hand: no boot unit runs it for Lakebase yet. Whether the administrator may call the function on a real project is checked by a person before this is relied on.
+
