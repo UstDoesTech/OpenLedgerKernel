@@ -1885,8 +1885,8 @@ tasks:
   refs:
   - docs/lakebase-fit.md
   - docs/api-design.md
-- id: I-01wf
-  title: Run each cell as self-hosted, managed or Lakebase, in any mixture
+- id: I-01wfa
+  title: Accept lakebase as a cell kind, refuse it where it is not offered, and gate the workspace layers
   phase: P1
   workstream: I
   size: M
@@ -1897,16 +1897,111 @@ tasks:
   decisions:
   - D-25
   deliverables:
+  - infra/modules/cell-kinds
   - infra/envs/uk/cells
-  - infra/envs/uk/databricks
-  - infra/envs/README.md
+  - infra/envs/uk/workspace-aws
+  - infra/envs/uk/workspace-azure
   - tests/test_cell_kinds.py
   acceptance:
-  - cell_kinds takes self_hosted, managed or lakebase for each cloud, and cell_kind sets the default for those it does not name. A databricks layer makes a workspace and a principal for each cloud whose cell is Lakebase, and none for the others.
-  - A test checks every mixture of the three kinds across aws, azure and gcp. The plan inputs are right for each. Lakebase is refused for Google Cloud London and for any region where it is not offered.
-  - Changing one cloud's kind replaces that cell only, shown by a test, and the plan's text says so.
+  - A module cell-kinds takes cell_kind and cell_kinds, where each may now also be lakebase, and gives each cloud's kind. A cloud that cell_kinds does not name takes cell_kind. The cells layer and both workspace layers take their kinds from it, so there is one rule.
+  - A module test (a tftest.hcl file that CI runs) goes through every mixture of self_hosted, managed and lakebase across aws, azure and gcp and checks each cloud's kind. Another shows that lakebase is refused for any cloud whose region in the environment's geo is not in infra/lakebase_regions.json, such as Google Cloud London and AWS Stockholm.
+  - The workspace layers make nothing for a cloud whose kind is not lakebase, and a workspace for one whose kind is, shown by tests. Until I-01wfc the cells layer refuses lakebase and says so.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Part 1 of I-01wf, split on 2026-12-04. The layer design is decided (Ust Oldfield, 2026-12-04). Two layers per Lakebase cloud, because the Databricks credential is given by layer name and the project must exist before the API machine while the principals need the machine. lakebase-aws and lakebase-azure make the project before cells (I-01wfb, I-01wfc). lakebase-access-aws and lakebase-access-azure make the principals and the permission after api (I-01wfd).
+  refs:
+  - infra/envs/README.md
+  - docs/lakebase-fit.md
+- id: I-01wfb
+  title: Make the lakebase-aws and lakebase-azure layers that make each Lakebase cell's project
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01wfa
+  decisions:
+  - D-26
+  deliverables:
+  - infra/envs/uk/lakebase-aws
+  - infra/envs/uk/lakebase-azure
+  - infra/envs/uk/lifecycle.json
+  - scripts/databricks_credential.py
+  - tests/test_lakebase_layer.py
+  acceptance:
+  - Each layer is a root configuration with its own state that reads the workspace layer of its cloud from state, points the Databricks provider at that workspace, and makes the cell's project, branch and endpoint through modules/postgres as a lakebase cell. It makes nothing for a cloud whose kind is not lakebase.
+  - It refuses a workspace whose outputs do not say Private Link and a customer-managed key, shown by a test. It outputs the host, the port and the project id, and never a credential.
+  - scripts/databricks_credential.py gives the credential to the layers workspace, lakebase and lakebase-access, each with -aws or -azure, of the matching cloud and to no other, and tests show every other layer name gets nothing. The layers are listed after the workspace layers and before cells in lifecycle.json.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Part 2 of I-01wf, split on 2026-12-04. Widens what the credential script serves, so a person must review it.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
+- id: I-01wfc
+  title: Let the cells layer run a cell as Lakebase by reading the project from state
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01wfb
+  decisions:
+  - D-25
+  deliverables:
+  - infra/envs/uk/cells
+  - tests/test_cell_kinds.py
+  acceptance:
+  - cell_kinds takes lakebase for a cloud and the cells layer then reads that cloud's lakebase layer from state, not variables, and outputs the cell with its host, port and kind like any other, so the layers after it need no change.
+  - Lakebase is refused unless the lakebase layer's outputs say Private Link and the customer-managed key are both set, and no Databricks credential is a variable or a value in the layer, shown by tests.
+  - Changing one cloud's kind replaces that cell only, shown by a test, and the variable's description and the plan text say so.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Part 3 of I-01wf, split on 2026-12-04. Replaces I-01vc, which assumed a person made the workspace.
+  refs:
+  - docs/lakebase-fit.md
+  - infra/envs/README.md
+- id: I-01wfd
+  title: Make the lakebase-access-aws and lakebase-access-azure layers that make each cell's principal and permission
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01wfc
+  decisions:
+  - D-24
+  - D-28
+  deliverables:
+  - infra/envs/uk/lakebase-access-aws
+  - infra/envs/uk/lakebase-access-azure
+  - infra/envs/uk/api
+  - infra/envs/uk/lifecycle.json
+  - tests/test_lakebase_access_layer.py
+  acceptance:
+  - Each layer reads the workspace, lakebase and api layers of its cloud from state, calls modules/databricks-principals with the account provider and modules/databricks-project-access with the workspace provider, and makes nothing for a cloud whose kind is not lakebase.
+  - The api layer outputs the machine identity of each cell, and the layers are listed after api, shown by tests. The project managers and whether federation is allowed are variables with no default, not secrets, except any value that names a person, which comes from a TF_VAR secret.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Part 4 of I-01wf, split on 2026-12-04. The principal's Postgres role is K-24bj.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/lakebase-fit.md
+- id: I-01wfe
+  title: Prove every mixture of cell kinds and document how to choose them
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  depends_on:
+  - I-01wfd
+  decisions:
+  - D-25
+  deliverables:
+  - infra/envs/README.md
+  - docs/infrastructure.md
+  - tests/test_cell_kinds.py
+  acceptance:
+  - A test checks every mixture of the three kinds across aws, azure and gcp against every layer that reads a kind (cells, the workspace layers, the lakebase layers and the access layers), so each makes what its kind needs and nothing else.
+  - The README says how to choose the kinds, which layers each needs, and how to move one cloud from one kind to another.
   - tofu validate, tflint, the region guard and a test that every module input is set pass for every mixture. Nothing is applied.
-  notes: The point of the whole change. Replaces the Lakebase layer that I-01vc described.
+  notes: Part 5 of I-01wf, split on 2026-12-04. The point of the whole change.
   refs:
   - infra/envs/README.md
   - docs/lakebase-fit.md
@@ -1988,7 +2083,7 @@ tasks:
   owner: human
   depends_on:
   - I-01wa
-  - I-01wf
+  - I-01wfe
   - I-01wh
   - I-01wi
   - I-01wj
@@ -3131,27 +3226,6 @@ tasks:
   - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is
     applied.
   notes: Part 2 of I-01v (split).
-  refs:
-  - docs/credentialed-workflows.md
-  - docs/infrastructure.md
-- id: I-01vc
-  title: Cells layer, Lakebase cell
-  phase: P1
-  workstream: I
-  size: M
-  status: todo
-  depends_on:
-  - I-01vb
-  - I-01vf
-  - I-01we
-  deliverables:
-  - infra/envs/uk/cells
-  - infra/envs/README.md
-  acceptance:
-  - The cells layer can run a cell as Databricks Lakebase, reading the workspace layer's outputs (the workspace, its principal, and that it uses Private Link and a customer-managed key) from its state, not as variables.
-  - A test checks that Lakebase is refused unless the workspace layer's outputs say Private Link and the key are both set, and that no Databricks credential is a variable or a value.
-  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
-  notes: Part 3 of I-01v (split), changed by D-26 (2026-12-03). The workspace is now made by this repository, so the layer no longer takes the workspace's details from a person. I-01wf adds the mixture of kinds.
   refs:
   - docs/credentialed-workflows.md
   - docs/infrastructure.md
