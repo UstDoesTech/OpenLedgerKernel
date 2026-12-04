@@ -291,7 +291,9 @@ def read_deployment(env_dir: Path, policy: Policy) -> tuple[str | None, list[str
 
 
 LAKEBASE_FILE = "lakebase_regions.json"
-KIND_ALL = re.compile(r'\b(?:cell_kind|provider_kind)\s*=\s*"lakebase"')
+KIND_ALL = re.compile(r'\bcell_kind\s*=\s*"lakebase"')
+KIND_PROVIDER = re.compile(r'\bprovider_kind\s*=\s*"lakebase"')
+CLOUD_LITERAL = re.compile(r'\bcloud\s*=\s*"(aws|azure|gcp)"')
 KIND_MAP = re.compile(r"\bcell_kinds\s*=\s*\{([^}]*)\}")
 KIND_ENTRY = re.compile(r'\b(aws|azure|gcp)\s*=\s*"lakebase"')
 
@@ -330,6 +332,13 @@ def lakebase_clouds(text: str) -> set[str]:
     if KIND_ALL.search(code):
         return set(CLOUDS)
     clouds: set[str] = set()
+    if KIND_PROVIDER.search(code):
+        # A call that names its one cloud is a Lakebase cell in that cloud only. Anything else is every cloud.
+        named = set(CLOUD_LITERAL.findall(code))
+        if len(named) == 1:
+            clouds |= named
+        else:
+            return set(CLOUDS)
     for body in KIND_MAP.findall(code):
         clouds |= set(KIND_ENTRY.findall(body))
     return clouds

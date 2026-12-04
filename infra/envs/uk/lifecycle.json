@@ -9,6 +9,8 @@
     "cell-first",
     "workspace-aws",
     "workspace-azure",
+    "lakebase-aws",
+    "lakebase-azure",
     "cells",
     "api",
     "authority",

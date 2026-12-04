@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Run a command with the Databricks account-level credential in its environment, if its layer needs one (S-08).
 
-Only a layer named workspace-aws or workspace-azure gets a credential. Every other layer runs the
-command with nothing added, so a credential is never in the environment of a process that does not
-need it. The values arrive as environment variables from the step's secrets (DBX_<CLOUD>_HOST,
+Only a layer named workspace-, lakebase- or lakebase-access- followed by aws or azure gets a credential, and
+only the credential of that cloud. Every other layer runs the command with nothing added, so a credential
+is never in the environment of a process that does not need it. If none of a cloud's three secrets is set,
+the layer gets nothing: it is for a cloud whose cell is not Lakebase, where the layer makes nothing. If some
+are set and the host or client id is missing, the script stops. The values arrive as environment variables from the step's secrets (DBX_<CLOUD>_HOST,
 DBX_<CLOUD>_CLIENT_ID and DBX_<CLOUD>_OAUTH_SECRET) and reach the command as DATABRICKS_* variables.
 The command replaces this process, so nothing is written to a file or printed. GitHub masks the
 values in the log because they are secrets.
@@ -17,7 +19,7 @@ import os
 import re
 import sys
 
-LAYER = re.compile(r"^workspace-(aws|azure)$")
+LAYER = re.compile(r"^(?:workspace|lakebase|lakebase-access)-(aws|azure)$")
 
 
 def fail(message):
@@ -32,6 +34,8 @@ def environment(layer, env):
         return {}
     cloud = match.group(1).upper()
     host, client, secret = (env.get(f"DBX_{cloud}_{n}", "") for n in ("HOST", "CLIENT_ID", "OAUTH_SECRET"))
+    if not host and not client and not secret:
+        return {}
     if not host or not client:
         return None
     values = {"DATABRICKS_HOST": host, "DATABRICKS_CLIENT_ID": client}

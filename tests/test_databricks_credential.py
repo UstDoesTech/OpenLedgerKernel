@@ -48,10 +48,35 @@ def test_without_a_secret_the_run_signs_in_by_federation():
     assert seen == {"DATABRICKS_HOST": "https://a", "DATABRICKS_CLIENT_ID": "c", "DATABRICKS_AUTH_TYPE": "github-oidc"}
 
 
-@pytest.mark.parametrize("layer", ["network", "cells", "api", "identities", "workspace", "workspace-gcp", "workspace-aws2"])
+@pytest.mark.parametrize(
+    "layer",
+    ["network", "cells", "api", "identities", "workspace", "workspace-gcp", "workspace-aws2", "lakebase", "lakebase-gcp", "lakebase-access", "lakebase-access-gcp", "lakebase-aws2", "access-aws", "my-lakebase-aws", "lakebase-access-aws-2", "databricks-aws"],
+)
 def test_every_other_layer_gets_nothing_even_when_the_secrets_exist(layer):
     r, seen = run(layer, **aws(DBX_AWS_OAUTH_SECRET=SENTINELS[2]))
     assert r.returncode == 0 and seen == {}
+
+
+@pytest.mark.parametrize("layer", ["workspace", "lakebase", "lakebase-access"])
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_the_workspace_lakebase_and_access_layers_of_a_cloud_get_that_clouds_credential_and_no_other(layer, cloud):
+    mine = {f"DBX_{cloud.upper()}_HOST": "https://mine", f"DBX_{cloud.upper()}_CLIENT_ID": "mine-id", f"DBX_{cloud.upper()}_OAUTH_SECRET": "mine-secret"}
+    other_cloud = "AZURE" if cloud == "aws" else "AWS"
+    other = {f"DBX_{other_cloud}_HOST": "https://other", f"DBX_{other_cloud}_CLIENT_ID": "other-id"}
+    r, seen = run(f"{layer}-{cloud}", **mine, **other)
+    assert seen == {"DATABRICKS_HOST": "https://mine", "DATABRICKS_CLIENT_ID": "mine-id", "DATABRICKS_CLIENT_SECRET": "mine-secret"}
+
+
+@pytest.mark.parametrize("layer", ["workspace-aws", "lakebase-aws", "lakebase-access-aws"])
+def test_a_layer_gets_nothing_and_does_not_fail_when_none_of_its_clouds_secrets_are_set(layer):
+    """An environment with no Lakebase cell in a cloud has no Databricks account there. The layer makes nothing."""
+    r, seen = run(layer, DBX_AZURE_HOST="https://other", DBX_AZURE_CLIENT_ID="other-id")
+    assert r.returncode == 0 and seen == {}
+
+
+def test_a_client_secret_alone_is_still_an_error():
+    r, seen = run("workspace-aws", DBX_AWS_OAUTH_SECRET="s")
+    assert r.returncode == 1 and seen is None
 
 
 def test_the_script_itself_prints_nothing_and_replaces_itself_with_the_command():
