@@ -122,7 +122,7 @@ def test_it_says_what_the_user_gives_up():
         "Azure cannot stop a server that has it",
         "seven days",
         "db-sign-in",
-        "by hand",
+        "nothing to delete by hand",
     ]:
         assert part in TEXT, part
     # And the claim about the control plane is true: the cells layer has nothing to do with etcd.
@@ -131,10 +131,13 @@ def test_it_says_what_the_user_gives_up():
         assert "etcd" not in body and "control_plane" not in body, source.name
 
 
-def test_going_back_leaves_the_sign_in_files_which_is_why_it_says_to_delete_them():
+def test_going_back_is_cleared_by_the_credentials_run_so_the_runbook_says_to_leave_it():
     rotate = (ROOT / "crates" / "pki" / "src" / "rotate.rs").read_text()
-    assert "never removes one" in rotate
+    # K-24h: a cell that is not managed loses the sign-in word, and the connection that went with it.
+    assert 'if entries.remove("db-sign-in").is_some() {' in rotate
+    assert 'entries.remove("db.conn");' in rotate
     assert 'let Some(sign_in) = db.sign_in else { continue };' in rotate
+    assert "Leave the old connection to the credentials run" in TEXT
 
 
 def test_every_file_and_link_it_names_exists():

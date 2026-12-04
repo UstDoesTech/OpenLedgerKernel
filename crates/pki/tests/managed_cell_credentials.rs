@@ -243,3 +243,70 @@ fn the_manifest_refuses_a_managed_cell_with_no_ca_or_no_sign_in_and_other_mistak
     let own = r#"{"host":"h.internal","port":5432,"kind":"self_hosted","credential_secret":"x","sign_in":"aws_iam"}"#;
     assert!(Manifest::parse(&json(own, &ca)).is_err());
 }
+
+// K-24h: a cell that goes back to self-hosted keeps nothing of a managed cell's sign-in.
+
+const LEFTOVERS: &str = r#"{"db.conn":"host=db port=5432 user=ledger_app dbname=postgres sslmode=require","db-sign-in":"aws_iam","tokens.json":"[]"}"#;
+
+#[test]
+fn a_self_hosted_cell_loses_the_sign_in_word_and_the_passwordless_connection() {
+    for kind in [Kind::All, Kind::Credentials] {
+        let m = manifest(vec![cell("alpha", Cloud::Aws, None)], false);
+        let store = store_for(&m, LEFTOVERS);
+        run(&m, &store, kind);
+        let e = entries(&store, &m.cells[0]);
+        assert!(!e.contains_key("db-sign-in"));
+        assert!(
+            !e.contains_key("db.conn"),
+            "the connection that went with it is gone"
+        );
+        assert_eq!(
+            e["tokens.json"].as_str().unwrap(),
+            "[]",
+            "nothing else is touched"
+        );
+    }
+}
+
+#[test]
+fn a_proving_run_then_fills_a_new_connection_from_the_source() {
+    let m = manifest(vec![cell("alpha", Cloud::Aws, None)], true);
+    let store = store_for(&m, LEFTOVERS);
+    run(&m, &store, Kind::All);
+    let e = entries(&store, &m.cells[0]);
+    assert!(!e.contains_key("db-sign-in"));
+    let conn = e["db.conn"].as_str().unwrap();
+    assert!(
+        !conn.contains("ledger_app"),
+        "the old passwordless connection is not kept: {conn}"
+    );
+}
+
+#[test]
+fn a_self_hosted_cell_with_neither_entry_and_a_managed_cell_are_as_before() {
+    // Self-hosted with a person's own connection and no sign-in word: written exactly as before.
+    let m = manifest(vec![cell("alpha", Cloud::Aws, None)], false);
+    let held = r#"{"db.conn":"host=db password=kept","tokens.json":"[]"}"#;
+    let store = store_for(&m, held);
+    run(&m, &store, Kind::All);
+    let e = entries(&store, &m.cells[0]);
+    assert_eq!(e["db.conn"].as_str().unwrap(), "host=db password=kept");
+    // A managed cell still gets both, even when the leftovers are there already.
+    let m = manifest(three(), false);
+    let store = store_for(&m, LEFTOVERS);
+    run(&m, &store, Kind::All);
+    for (c, word) in m.cells.iter().zip(["aws_iam", "azure_entra", "gcp_iam"]) {
+        let e = entries(&store, c);
+        assert_eq!(e["db-sign-in"].as_str().unwrap(), word);
+        assert!(e["db.conn"].as_str().unwrap().contains("db-of-"));
+    }
+}
+
+#[test]
+fn a_certificates_only_run_leaves_a_self_hosted_cells_entries_alone() {
+    let m = manifest(vec![cell("alpha", Cloud::Aws, None)], false);
+    let store = store_for(&m, LEFTOVERS);
+    run(&m, &store, Kind::Certificates);
+    let e = entries(&store, &m.cells[0]);
+    assert!(e.contains_key("db-sign-in") && e.contains_key("db.conn"));
+}

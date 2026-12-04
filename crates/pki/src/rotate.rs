@@ -109,7 +109,8 @@ pub const SECRET_FILES: [&str; 10] = [
 ];
 
 /// Entries the service reads when they are there and does without when they are not. A rotation
-/// writes one only when the manifest gives it, and never removes one.
+/// writes one only when the manifest gives it, and removes only `db-sign-in`, from a cell that is
+/// no longer managed (K-24h).
 pub const OPTIONAL_FILES: [&str; 3] = ["db-ca.crt", "users.json", "db-sign-in"];
 
 pub struct Rotation<'a> {
@@ -433,6 +434,14 @@ impl<'a> Rotation<'a> {
         if kind.credentials() {
             for (cell, entries) in cells.iter().zip(now.iter_mut()) {
                 let Some(db) = cell.database.as_ref().filter(|d| d.is_managed()) else {
+                    // A cell that is not managed (any more) keeps nothing of a managed cell's
+                    // sign-in. `db-sign-in` beside a database that wants a password stops the
+                    // service, and the passwordless `db.conn` that went with it is no use. Both go,
+                    // so a proving run or a person fills a new `db.conn`. A cell that never had
+                    // `db-sign-in` is left exactly as it was (K-24h).
+                    if entries.remove("db-sign-in").is_some() {
+                        entries.remove("db.conn");
+                    }
                     continue;
                 };
                 let Some(sign_in) = db.sign_in else { continue };
