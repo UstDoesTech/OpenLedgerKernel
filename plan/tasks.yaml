@@ -1591,7 +1591,7 @@ tasks:
   phase: P1
   workstream: K
   size: S
-  status: todo
+  status: done
   depends_on:
   - K-24g
   decisions: []
@@ -1605,7 +1605,7 @@ tasks:
   - For a managed Google Cloud cell the bundle is the instance's own server certificate authority, read through the cloud's API by the run's identity, with the identity's right to do so added to the list in `infra/rotation-identity.json` and its test.
   - The right is on that instance only, and no role is given on the project.
   - A self-hosted cell's run is unchanged, and no bundle is a secret or is printed, shown by tests.
-  notes: Split from K-24g. Reading an instance's certificate authority widens an identity, so it needs a person's review. The cells output gives the instance name only, so the project has to come from the run too.
+  notes: Split from K-24g. Reading an instance's certificate authority widens an identity, so it needs a person's review. Cloud SQL has no right on a single instance, so the right is a project binding with a condition on the instance. The identities layer's applier is denied project IAM on purpose, so the `api` layer makes it, for the identity's email, which is set after the identities layer is applied (option a, chosen by a person). The project comes from the Google Cloud sign-in step.
   refs:
   - docs/credentialed-workflows.md
 - id: K-24h

@@ -76,3 +76,9 @@ variable "create_database_role" {
   type        = bool
   default     = false
 }
+
+variable "rotation_identity_email" {
+  description = "The rotate-credentials service account's email in Google Cloud (the identities layer's `service_account` output, also the GCP_SERVICE_ACCOUNT secret). Leave it empty until the identities layer is applied, then set it and apply this layer again, so that account may read a managed Google Cloud cell's server CA (K-24gb). Not a secret."
+  type        = string
+  default     = ""
+}

@@ -71,3 +71,9 @@ variable "database_resource_id" {
   type        = string
   default     = null
 }
+
+variable "rotation_identity_email" {
+  description = "The email of the rotate-credentials service account (the identities layer's `service_account` output). When it is given and the cell's database is managed, that account may read this one instance's server CA. Empty until the identities layer exists. Not a secret."
+  type        = string
+  default     = ""
+}
