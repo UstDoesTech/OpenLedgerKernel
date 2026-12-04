@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fetches the public CA bundle for each managed database, for the rotation's manifest (K-24f).
 
-Usage: fetch_database_ca.py <cells outputs.json> <output directory>
+Usage: fetch_database_ca.py <cells outputs.json> <output directory> [<Google Cloud project> <access token file>]
 
 For each cloud whose cell is managed, it downloads that cloud's published bundle (Azure's roots one by one, each
 checked against its published thumbprint), checks that it holds certificates and nothing else, and writes `<cloud>.pem` in the output directory. A self-hosted cell
@@ -46,10 +46,11 @@ LIMIT = 1_000_000
 BLOCK = re.compile(r"-----BEGIN CERTIFICATE-----\s+([A-Za-z0-9+/=\s]+?)\s*-----END CERTIFICATE-----")
 
 
-def fetch_bytes(url: str) -> bytes:
+def fetch_bytes(url: str, token: str | None = None) -> bytes:
     if not url.startswith("https://"):
         raise SystemExit("a CA bundle comes over https only")
-    with urllib.request.urlopen(url, timeout=30) as reply:  # noqa: S310 (https only, fixed addresses)
+    request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"} if token else {})
+    with urllib.request.urlopen(request, timeout=30) as reply:  # noqa: S310 (https only, fixed addresses)
         data = reply.read(LIMIT + 1)
     if len(data) > LIMIT:
         raise SystemExit("a CA bundle is larger than a CA bundle should be")
@@ -92,6 +93,31 @@ def azure_bundle() -> str:
     return "".join(out)
 
 
+GCP_PROJECT = re.compile(r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")
+GCP_INSTANCE = re.compile(r"^[a-z][a-z0-9-]{0,97}$")
+GCP_TOKEN = re.compile(r"^[A-Za-z0-9._~+/=-]{20,4096}$")
+SQLADMIN = "https://sqladmin.googleapis.com/v1/projects/{project}/instances/{instance}"
+
+
+def gcp_bundle(project: str, token_file: str, instance: object) -> str:
+    """The instance's own server CA, read through the Cloud SQL Admin API with the run's access token.
+    The token is read from a file, goes only in the request's header, and is quoted nowhere."""
+    if not GCP_PROJECT.match(project) or not isinstance(instance, str) or not GCP_INSTANCE.match(instance):
+        raise SystemExit("a managed database in gcp has no project or instance name this run can read a CA from")
+    with open(token_file) as f:
+        token = f.read().strip()
+    if not GCP_TOKEN.match(token):
+        raise SystemExit("the access token file does not hold an access token")
+    reply = fetch_bytes(SQLADMIN.format(project=project, instance=instance), token)
+    try:
+        cert = json.loads(reply.decode("utf-8"))["serverCaCert"]["cert"]
+    except (ValueError, KeyError, TypeError):
+        raise SystemExit("the instance's reply holds no server CA certificate") from None
+    if not isinstance(cert, str):
+        raise SystemExit("the instance's reply holds no server CA certificate")
+    return cert
+
+
 def check(pem: str) -> str:
     """The bundle if it is certificates and whitespace only, else a refusal that quotes nothing."""
     rest = BLOCK.sub("", pem)
@@ -123,7 +149,7 @@ def url_for(cloud: str, cell: dict) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3:
+    if len(argv) not in (3, 5):
         print(__doc__.strip().splitlines()[2], file=sys.stderr)
         return 2
     with open(argv[1]) as f:
@@ -131,6 +157,7 @@ def main(argv: list[str]) -> int:
     if not isinstance(cells, dict):
         raise SystemExit("the cells layer's outputs have no cells")
     out = argv[2]
+    gcp = argv[3:5]
     written = 0
     for cloud in sorted(cells):
         if cells[cloud].get("kind") != "managed":
@@ -139,6 +166,8 @@ def main(argv: list[str]) -> int:
             pem = check(azure_bundle())
         elif cloud in REGIONAL:
             pem = check(fetch(url_for(cloud, cells[cloud])))
+        elif cloud == "gcp" and gcp:
+            pem = check(gcp_bundle(gcp[0], gcp[1], cells[cloud].get("database_resource_id")))
         else:
             raise SystemExit(f"a managed database in {cloud} has no public CA bundle this run can fetch yet")
         os.makedirs(out, mode=0o700, exist_ok=True)

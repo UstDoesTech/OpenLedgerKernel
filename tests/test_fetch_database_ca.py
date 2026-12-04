@@ -166,3 +166,95 @@ def test_the_published_roots_are_https_addresses_of_microsoft_and_digicert_with_
         assert len(thumbprint) == 40 and thumbprint == thumbprint.lower() and int(thumbprint, 16) >= 0
     assert {n for n, _, _ in ca.AZURE_ROOTS} == {"DigiCert Global Root CA", "DigiCert Global Root G2", "Microsoft RSA Root Certificate Authority 2017"}
     assert len({t for _, _, t in ca.AZURE_ROOTS}) == 3
+
+
+# K-24gb: Google Cloud's instance CA, read through the Cloud SQL Admin API with the run's access token.
+
+TOKEN = "ya29." + "a" * 40
+INSTANCE = "ledger-gcp-cell"
+
+
+def gcp_cells(tmp_path, instance=INSTANCE):
+    path = tmp_path / "cells.json"
+    path.write_text(json.dumps({"cells": {"value": {"gcp": {"kind": "managed", "host": "x.sql.goog", "database_resource_id": instance}}}}))
+    return str(path)
+
+
+def token_file(tmp_path, text=TOKEN + "\n"):
+    path = tmp_path / "gcp-token"
+    path.write_text(text)
+    return str(path)
+
+
+def test_a_managed_google_cloud_cell_gets_its_instances_own_server_ca(tmp_path, monkeypatch, capsys):
+    seen = []
+
+    def reply(url, token=None):
+        seen.append((url, token))
+        return json.dumps({"serverCaCert": {"cert": GOOD}, "other": "ignored"}).encode()
+
+    monkeypatch.setattr(ca, "fetch_bytes", reply)
+    out = tmp_path / "out"
+    assert ca.main(["x", gcp_cells(tmp_path), str(out), "my-project-1", token_file(tmp_path)]) == 0
+    assert (out / "gcp.pem").read_text() == GOOD
+    assert seen == [(f"https://sqladmin.googleapis.com/v1/projects/my-project-1/instances/{INSTANCE}", TOKEN)]
+    printed = capsys.readouterr()
+    assert printed.out.strip() == "database CA bundles: 1" and TOKEN not in printed.out + printed.err
+
+
+def test_without_a_project_and_token_google_cloud_is_refused_as_before(tmp_path, monkeypatch):
+    monkeypatch.setattr(ca, "fetch_bytes", lambda *a, **k: pytest.fail("fetched"))
+    with pytest.raises(SystemExit) as stop:
+        ca.main(["x", gcp_cells(tmp_path), str(tmp_path / "out")])
+    assert "a managed database in gcp has no public CA bundle this run can fetch yet" in str(stop.value)
+
+
+@pytest.mark.parametrize("project,instance", [("BAD", INSTANCE), ("my-project-1", "../x"), ("my-project-1", ""), ("my-project-1", None), ("my-project-1/..", INSTANCE)])
+def test_a_project_or_instance_that_is_not_a_name_is_refused_and_nothing_is_fetched(tmp_path, monkeypatch, project, instance):
+    monkeypatch.setattr(ca, "fetch_bytes", lambda *a, **k: pytest.fail("fetched"))
+    path = tmp_path / "cells.json"
+    path.write_text(json.dumps({"cells": {"value": {"gcp": {"kind": "managed", "database_resource_id": instance}}}}))
+    with pytest.raises(SystemExit):
+        ca.main(["x", str(path), str(tmp_path / "out"), project, token_file(tmp_path)])
+
+
+@pytest.mark.parametrize("text", ["", "short", "has a space in it 1234567890123456", "ya29.x\nsecond line 1234567890123456"])
+def test_a_file_that_is_not_an_access_token_is_refused_and_quoted_nowhere(tmp_path, monkeypatch, text):
+    monkeypatch.setattr(ca, "fetch_bytes", lambda *a, **k: pytest.fail("fetched"))
+    with pytest.raises(SystemExit) as stop:
+        ca.main(["x", gcp_cells(tmp_path), str(tmp_path / "out"), "my-project-1", token_file(tmp_path, text)])
+    assert text.strip() == "" or text.strip() not in str(stop.value)
+
+
+@pytest.mark.parametrize("body", [b"", b"[]", b"{}", b'{"serverCaCert": {}}', b'{"serverCaCert": {"cert": 5}}', b'{"serverCaCert": "x"}'])
+def test_a_reply_with_no_certificate_is_refused(tmp_path, monkeypatch, body):
+    monkeypatch.setattr(ca, "fetch_bytes", lambda url, token=None: body)
+    with pytest.raises(SystemExit) as stop:
+        ca.main(["x", gcp_cells(tmp_path), str(tmp_path / "out"), "my-project-1", token_file(tmp_path)])
+    assert "no server CA certificate" in str(stop.value)
+
+
+def test_a_reply_that_holds_something_but_certificates_is_refused_and_writes_nothing(tmp_path, monkeypatch):
+    bad = json.dumps({"serverCaCert": {"cert": GOOD + "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"}}).encode()
+    monkeypatch.setattr(ca, "fetch_bytes", lambda url, token=None: bad)
+    out = tmp_path / "out"
+    with pytest.raises(SystemExit) as stop:
+        ca.main(["x", gcp_cells(tmp_path), str(out), "my-project-1", token_file(tmp_path)])
+    assert "PRIVATE" not in str(stop.value)
+    assert not out.exists()
+
+
+def test_the_token_goes_in_the_header_only_and_only_over_https():
+    src = (ROOT / "scripts" / "fetch_database_ca.py").read_text()
+    assert 'headers={"Authorization": f"Bearer {token}"}' in src
+    assert ca.SQLADMIN.startswith("https://sqladmin.googleapis.com/")
+    with pytest.raises(SystemExit):
+        ca.fetch_bytes("http://sqladmin.googleapis.com/x", TOKEN)
+
+
+def test_the_workflow_keeps_the_token_in_a_private_file_and_removes_it_at_the_end():
+    wf = (ROOT / ".github" / "workflows" / "rotate-credentials.yml").read_text()
+    assert '(umask 077; gcloud auth print-access-token > "$RUNNER_TEMP/gcp-token")' in wf
+    assert 'rm -rf "$RUNNER_TEMP/manifest.json" "$RUNNER_TEMP/pki" "$RUNNER_TEMP/db-ca" "$RUNNER_TEMP/gcp-token"' in wf
+    assert "GCP_PROJECT: ${{ steps.gcp.outputs.project_id }}" in wf
+    assert "echo \"$GCP_PROJECT\"" not in wf and "cat \"$RUNNER_TEMP/gcp-token\"" not in wf
