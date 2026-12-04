@@ -54,7 +54,7 @@ def test_the_database_role_has_a_default_and_is_never_the_administrator():
 
 def test_the_cluster_id_is_an_identifier_and_reaches_the_api_layer_through_the_cells_outputs():
     assert "aws_rds_cluster.this.cluster_resource_id" in code(MANAGED / "outputs.tf")
-    assert "one(concat(module.aws_managed[*].resource_id, module.gcp_managed[*].instance_name))" in code(MODULES / "postgres" / "outputs.tf")
+    assert "one(concat(module.aws_managed[*].resource_id, module.azure_managed[*].server_id, module.gcp_managed[*].instance_name))" in code(MODULES / "postgres" / "outputs.tf")
     cells_out = code(CELLS_LAYER / "outputs.tf")
     assert "database_resource_id = one(module.cell_aws[*].database_resource_id)" in cells_out
     assert "database_resource_id = local.cell.aws.database_resource_id" in cells_out
@@ -62,8 +62,8 @@ def test_the_cluster_id_is_an_identifier_and_reaches_the_api_layer_through_the_c
     assert 'key    = "${local.geo}/cells"' in layer
     aws = re.search(r'module "api_aws" \{(.*?)\n\}', layer, re.S).group(1)
     assert 'local.cells["aws"].kind == "managed"' in aws
-    # Azure is not touched by this task. Google Cloud's is tested below (K-24bc).
-    assert "database_resource_id" not in re.search(r'module "api_azure" \{(.*?)\n\}', layer, re.S).group(1)
+    # Azure's and Google Cloud's are tested below (K-24bb, K-24bc).
+    assert 'local.cells["azure"].kind == "managed"' in re.search(r'module "api_azure" \{(.*?)\n\}', layer, re.S).group(1)
 
 
 def test_no_secret_is_a_value_or_an_output_of_the_new_parts():
@@ -289,3 +289,36 @@ def test_the_instance_name_reaches_the_api_layer_for_a_managed_google_cloud_cell
     gcp = re.search(r'module "api_gcp" \{(.*?)\n\}', layer, re.S).group(1)
     assert 'local.cells["gcp"].kind == "managed"' in gcp
     assert "database_user" in code(API_GCP / "outputs.tf") and "password" not in code(API_GCP / "outputs.tf").lower()
+
+
+API_AZURE = MODULES / "api" / "azure"
+AZURE_MANAGED = MODULES / "postgres" / "azure-managed"
+
+
+def test_a_managed_azure_server_has_an_entra_administrator_and_no_password_sign_in():
+    text = code(AZURE_MANAGED / "main.tf")
+    assert "active_directory_auth_enabled = true" in text and "password_auth_enabled         = false" in text
+    assert text.count('resource "azurerm_postgresql_flexible_server_active_directory_administrator"') == 1
+    assert "administrator_login_password" not in text.lower()
+
+
+def test_the_azure_machine_is_named_as_the_one_database_principal_only_when_the_cell_is_managed():
+    out = code(API_AZURE / "outputs.tf")
+    block = re.search(r'output "database_principal" \{(.*?)\n\}', out, re.S).group(1)
+    assert "var.database_resource_id == null ? null" in block
+    assert "azurerm_linux_virtual_machine.api.identity[0].principal_id" in block
+    assert "role      = var.database_role" in block
+    assert 'default     = null' in code(API_AZURE / "variables.tf").split('variable "database_resource_id"')[1]
+    # The module gives the identity no database right of its own: the right to sign in is a database
+    # principal, which K-24cb makes for this object id only. Nothing here widens the machine.
+    text = code(API_AZURE / "main.tf")
+    assert text.count("azurerm_role_assignment") == text.count('resource "azurerm_role_assignment"') == 2
+    assert "azurerm_postgresql" not in text and "Microsoft.DBforPostgreSQL" not in text
+    assert "password" not in text.lower().replace("disable_password_authentication", "")
+
+
+def test_the_server_id_reaches_the_api_layer_for_a_managed_azure_cell_only():
+    assert "azurerm_postgresql_flexible_server.this.id" in code(AZURE_MANAGED / "outputs.tf")
+    cells_out = code(CELLS_LAYER / "outputs.tf")
+    assert "database_resource_id = one(module.cell_azure[*].database_resource_id)" in cells_out
+    assert "database_resource_id = local.cell.azure.database_resource_id" in cells_out

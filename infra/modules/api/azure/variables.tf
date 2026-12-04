@@ -102,3 +102,15 @@ variable "lakebase" {
   type        = bool
   default     = false
 }
+
+variable "database_resource_id" {
+  description = "The resource id of the cell's managed Azure database server, when the cell is managed. The machine's managed identity is then named as the one database principal that may sign in. Null for a self-hosted cell, which names none."
+  type        = string
+  default     = null
+}
+
+variable "database_role" {
+  description = "The one database role the machine's identity signs in as. K-24cb makes it, for this identity's object id only."
+  type        = string
+  default     = "ledger_app"
+}
