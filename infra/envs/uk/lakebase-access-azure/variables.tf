@@ -40,12 +40,6 @@ variable "federation_allowed" {
   type        = bool
 }
 
-variable "federation_issuer" {
-  description = "The token issuer of the outbound identity federation the machine signs in with, an https address. Needed when federation_allowed is true. It names an issuer and is not a credential."
-  type        = string
-  default     = ""
-}
-
 variable "federation_audience" {
   description = "The audience the machine asks its token for, which the federation policy requires. Needed when federation_allowed is true. Not a secret."
   type        = string

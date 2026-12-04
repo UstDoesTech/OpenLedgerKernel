@@ -77,8 +77,11 @@ def test_the_variables_with_no_default_are_the_ones_a_person_must_say(cloud):
         assert not re.search(r"^\s*default\s*=", v, flags=re.M), name
     assert "sensitive = true" in block(code, 'variable "project_managers"'), "it names people, so it is a secret"
     assert "TF_VAR_project_managers" in block(code, 'variable "project_managers"')
-    for name in ("federation_allowed", "federation_issuer", "federation_audience"):
+    # Azure's module makes its issuer from the tenant, so only the AWS layer takes one.
+    names = ["federation_allowed", "federation_audience"] + (["federation_issuer"] if cloud == "aws" else [])
+    for name in names:
         assert "sensitive" not in block(code, f'variable "{name}"'), name
+    assert ('variable "federation_issuer"' in code) == (cloud == "aws")
     assert "type        = bool" in block(code, 'variable "federation_allowed"')
     assert "var.project_managers" in block(code, 'module "access"')
     assert "var.federation_allowed" in block(code, 'module "principal"')
