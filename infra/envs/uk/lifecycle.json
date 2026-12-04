@@ -8,6 +8,7 @@
     "control-plane",
     "cell-first",
     "workspace-aws",
+    "workspace-azure",
     "cells",
     "api",
     "authority",
