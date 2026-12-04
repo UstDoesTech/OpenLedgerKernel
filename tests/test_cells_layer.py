@@ -30,8 +30,8 @@ def test_it_makes_no_key_repository_or_identity_and_writes_no_tenant_id():
     s = src()
     made = set(re.findall(r'^resource "(\w+)" "(\w+)"', s, re.M))
     # The one grant is for Cloud SQL's service agent on the tenant's own key, made only for managed cells.
-    # And a suffix for Cloud SQL names in a disposable environment (I-04b).
-    assert made == {("terraform_data", "image"), ("terraform_data", "generation"), ("google_kms_crypto_key_iam_member", "cloud_sql")}, made
+    # And a suffix for Cloud SQL names in a disposable environment (I-04b). And the checked kinds (I-01wfa).
+    assert made == {("terraform_data", "image"), ("terraform_data", "generation"), ("terraform_data", "kinds"), ("google_kms_crypto_key_iam_member", "cloud_sql")}, made
     assert not re.search(r"ten_[0-9a-z]+", s.replace("trimprefix(local.tenant, \"ten_\")", ""))
     assert "local.cell_first.tenant" in s
     # The tenant's own key, repository and administrator, from the cell-first layer and no other.
@@ -91,7 +91,7 @@ def test_the_kind_is_a_checked_variable_that_defaults_to_self_hosted():
     v = dict(blocks(src(), "variable"))
     kind = v["cell_kind"]
     assert 'default     = "self_hosted"' in kind
-    assert 'contains(["self_hosted", "managed"], var.cell_kind)' in kind
+    assert 'contains(["self_hosted", "managed", "lakebase"], var.cell_kind)' in kind
     assert "default     = true" in v["deletion_protection"]
 
 
@@ -130,9 +130,13 @@ def test_each_clouds_kind_can_be_set_on_its_own_and_defaults_to_the_one_setting(
     kinds = v["cell_kinds"]
     assert "type        = map(string)" in kinds and "default     = {}" in kinds
     assert 'contains(["aws", "azure", "gcp"], cloud)' in kinds
-    assert 'contains(["self_hosted", "managed"], kind)' in kinds
+    assert 'contains(["self_hosted", "managed", "lakebase"], kind)' in kinds
     # A cloud that is not named takes cell_kind, so an environment that sets nothing new is planned as before.
-    assert 'for cloud in ["aws", "azure", "gcp"] : cloud => lookup(var.cell_kinds, cloud, var.cell_kind)' in s
+    # The rule is in modules/cell-kinds (I-01wfa), shared with the workspace layers, and read here once, checked.
+    module_call = dict(blocks(s, "module"))["kinds"]
+    assert 'source = "../../../modules/cell-kinds"' in module_call and "cell_kind  = var.cell_kind" in module_call and "cell_kinds = var.cell_kinds" in module_call
+    assert "kinds = terraform_data.kinds.output" in s
+    assert 'lookup(var.cell_kinds, cloud, var.cell_kind)' in (ROOT / "infra" / "modules" / "cell-kinds" / "main.tf").read_text()
     # Nothing reads cell_kind except that one line and the variable's own check, so no cloud ignores cell_kinds.
     assert len(re.findall(r"var\.cell_kind\b", s)) == 2 and len(re.findall(r"var\.cell_kinds\b", s)) == 3
     # Each cell module and each managed-only helper reads its own cloud's entry and no other.

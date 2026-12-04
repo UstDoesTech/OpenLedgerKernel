@@ -44,6 +44,21 @@ provider "databricks" {
   account_id = var.databricks_account_id
 }
 
+# Whether this environment runs a Lakebase cell in this cloud. The kind comes from the one rule in
+# modules/cell-kinds, which the cells layer uses too, so they cannot disagree. A cloud that is not
+# Lakebase gets no workspace.
+module "kinds" {
+  source = "../../../modules/cell-kinds"
+
+  geo        = local.geo
+  cell_kind  = var.cell_kind
+  cell_kinds = var.cell_kinds
+}
+
+locals {
+  enabled = module.kinds.lakebase["azure"]
+}
+
 data "terraform_remote_state" "network" {
   backend = "s3"
   config = {
@@ -68,6 +83,7 @@ locals {
 
 module "workspace" {
   source = "../../../modules/databricks-workspace-azure"
+  count  = local.enabled ? 1 : 0
 
   name                = "${var.workspace_name}-${local.env_name}"
   location            = module.regions.azure[0]

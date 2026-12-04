@@ -1890,7 +1890,7 @@ tasks:
   phase: P1
   workstream: I
   size: M
-  status: todo
+  status: done
   depends_on:
   - I-01we
   - I-01vf
@@ -1932,7 +1932,7 @@ tasks:
   - It refuses a workspace whose outputs do not say Private Link and a customer-managed key, shown by a test. It outputs the host, the port and the project id, and never a credential.
   - scripts/databricks_credential.py gives the credential to the layers workspace, lakebase and lakebase-access, each with -aws or -azure, of the matching cloud and to no other, and tests show every other layer name gets nothing. The layers are listed after the workspace layers and before cells in lifecycle.json.
   - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
-  notes: Part 2 of I-01wf, split on 2026-12-04. Widens what the credential script serves, so a person must review it.
+  notes: Part 2 of I-01wf, split on 2026-12-04. Widens what the credential script serves, so a person must review it. It must also settle that an environment with no Lakebase cell has no Databricks secrets, so the script should add nothing when both the host and client id are absent, and the workspace layers should not need the account id or owner email then.
   refs:
   - docs/credentialed-workflows.md
   - docs/infrastructure.md

@@ -56,7 +56,7 @@ def test_no_credential_is_a_variable_or_a_value():
     for forbidden in ("client_secret", "client_id", "token", "password", "host ="):
         assert forbidden not in code, forbidden
     names = set(re.findall(r'^variable "([a-z_]+)"', code, flags=re.M))
-    assert names == {"state_bucket", "databricks_account_id", "owner_email", "workspace_name"}
+    assert names == {"state_bucket", "databricks_account_id", "owner_email", "workspace_name", "cell_kind", "cell_kinds"}
 
 
 def test_the_owner_email_has_no_default_and_is_sensitive_and_no_address_is_in_the_layer():
@@ -71,7 +71,7 @@ def test_the_owner_email_has_no_default_and_is_sensitive_and_no_address_is_in_th
 def test_the_layer_stops_plainly_when_the_endpoints_were_not_made():
     code = hcl(LAYER)
     assert 'resource "terraform_data" "endpoints"' in code and "precondition" in code
-    assert "vpc_endpoint_ids = terraform_data.endpoints.output" in code
+    assert "vpc_endpoint_ids = terraform_data.endpoints[0].output" in code
     assert "lifecycle" not in code[code.index('module "workspace"') :], "a module call cannot hold a lifecycle block"
 
 
@@ -99,7 +99,7 @@ def test_the_module_inputs_it_passes_exist_in_the_module():
     call = code[code.index('module "workspace"') :]
     call = call[: call.index("\n}\n")]
     passed = set(re.findall(r"^\s{2}([a-z_]+)\s*=", call, flags=re.M))
-    assert passed - {"source"} <= declared
+    assert passed - {"source", "count"} <= declared
     required = {"name", "region", "account_id", "owner_email", "vpc_endpoint_ids"}
     assert required <= passed
 
@@ -140,6 +140,7 @@ def test_the_azure_layer_reads_the_networks_and_private_access_state_and_not_var
     assert names == {
         "azure_subscription_id", "state_bucket", "databricks_account_id",
         "databricks_application_object_id", "owner_email", "workspace_name", "workspace_cidr",
+        "cell_kind", "cell_kinds",
     }
 
 
@@ -178,7 +179,7 @@ def test_the_azure_module_inputs_it_passes_exist_in_the_module():
     call = code[code.index('module "workspace"') :]
     call = call[: call.index("\n}\n")]
     passed = set(re.findall(r"^\s{2}([a-z_]+)\s*=", call, flags=re.M))
-    assert passed - {"source"} <= declared
+    assert passed - {"source", "count"} <= declared
     required = {n for n in declared if n != "tags"}
     assert required <= passed, required - passed
 

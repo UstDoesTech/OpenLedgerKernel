@@ -186,6 +186,7 @@ HISTORY_AND_GUARDS = {
     "tests/test_uk_regions.py",  # tests of that guard
     "infra/lakebase_regions.json",  # where Lakebase is offered, which names North Europe
     "tests/test_lakebase_regions.py",  # tests of the Lakebase rule in that guard
+    "tests/test_cell_kinds.py",  # the same rule, in the cell-kinds module, over the real regions
     "tests/test_envs.py",
 }
 EUROPE_ONLY = ("eu-north-1", "northeurope", "europe-north1")
