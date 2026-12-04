@@ -15,10 +15,10 @@ Two settings choose the kind. `cell_kind` sets it for all three cells. `cell_kin
 | The managed database | Yes | Yes | Yes |
 | The API machine's right to sign in (K-24ba, K-24bb, K-24bc) | Yes | Not yet | Yes |
 | `rotate-credentials` writes a passwordless `db.conn` and the sign-in word (K-24d) | Yes | Yes | Yes |
-| `rotate-credentials` fetches the database's public CA bundle (K-24f, K-24g) | Yes | Not yet | Not yet |
+| `rotate-credentials` fetches the database's public CA bundle (K-24f, K-24g, K-24gb) | Yes | Yes | Not yet |
 | The one-off unit that makes the application role (K-24cc) | Yes | Not yet | Not yet |
 
-Because of the CA row, `rotate-credentials` stops, before it writes anything, with `a managed database in azure has no public CA bundle this run can fetch yet` (or `gcp`) while any Azure or Google Cloud cell is managed. So **move AWS alone**: set `cell_kinds` to `{"aws":"managed"}` and leave `cell_kind` at its default. **Do not set `cell_kind` to `managed` yet.** It makes three managed databases that cost money, two of which cannot be used, and it stops every credentials run. K-24g, K-24bb and K-24bc bring in the other two clouds, and I-01ve then brings this page up to date for them.
+Because of the CA row, `rotate-credentials` stops, before it writes anything, with `a managed database in gcp has no public CA bundle this run can fetch yet` while the Google Cloud cell is managed. So **move AWS alone**: set `cell_kinds` to `{"aws":"managed"}` and leave `cell_kind` at its default. **Do not set `cell_kind` to `managed` yet.** It makes three managed databases that cost money, two of which cannot be used, and it stops every credentials run. K-24gb, K-24bb and K-24bc bring in the other two clouds, and I-01ve then brings this page up to date for them.
 
 ## What you give up
 
@@ -105,7 +105,7 @@ Stop. A failed plan changes nothing, and so does a failed credentials run. Do no
 
 | What you see | What it means |
 | --- | --- |
-| `a managed database in azure has no public CA bundle this run can fetch yet` (or `gcp`) | A managed Azure or Google Cloud cell is in the environment (`cell_kind` set to `managed` does that). See [What is ready](#what-is-ready-and-what-is-not). Nothing was written. |
+| `a managed database in gcp has no public CA bundle this run can fetch yet` | A managed Google Cloud cell is in the environment (`cell_kind` set to `managed` does that). See [What is ready](#what-is-ready-and-what-is-not). Nothing was written. |
 | The `cells` plan wants to replace or destroy something in the `network` or `api` layers | It is not this layer's plan. Stop and read [Troubleshooting](troubleshooting.md). |
 | The apply says the database cannot be deleted | Deletion protection is on, for AWS or Google Cloud. Do step 1 of "Going back". |
 | The API does not start and the console says the schema is missing | Step 6 did not finish. The API checks the schema and never changes it. |
