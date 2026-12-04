@@ -17,3 +17,13 @@ output "tls_terminates" {
   description = "Where TLS ends: the service."
   value       = module.boot.tls_terminates
 }
+
+output "machine_principal_id" {
+  description = "The object id of the machine's managed identity. It is the identity a Databricks federation policy trusts for a Lakebase cell (I-01we). It names an identity and is not a credential."
+  value       = azurerm_linux_virtual_machine.api.identity[0].principal_id
+}
+
+output "machine_tenant_id" {
+  description = "The tenant the machine's managed identity belongs to."
+  value       = azurerm_linux_virtual_machine.api.identity[0].tenant_id
+}

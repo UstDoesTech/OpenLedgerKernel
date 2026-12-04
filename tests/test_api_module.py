@@ -51,7 +51,10 @@ def test_the_boot_module_refuses_a_tag():
 def test_outputs_are_references_and_never_a_secret(cloud):
     text = code(API / cloud / "outputs.tf")
     # The AWS machine also gives its id, so a load balancer can send it traffic (K-23b).
-    expected = {"address", "secret_ref", "secret_files", "tls_terminates"} | ({"instance_id"} if cloud == "aws" else set())
+    # The machine's identity is an output too, for the Lakebase federation policy to trust (I-01we): the
+    # role's ARN on AWS, the managed identity's object id and tenant on Azure. They name identities.
+    identity = {"aws": {"machine_role_arn"}, "azure": {"machine_principal_id", "machine_tenant_id"}}.get(cloud, set())
+    expected = {"address", "secret_ref", "secret_files", "tls_terminates"} | ({"instance_id"} if cloud == "aws" else set()) | identity
     assert set(re.findall(r'^output "(\w+)"', text, re.M)) == expected
 
 
