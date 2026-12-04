@@ -1,4 +1,5 @@
-"""The Databricks account-level credential reaches only the workspace layers, only in infra-apply (S-08)."""
+"""The Databricks account-level credential reaches only the workspace layers, only in infra-apply (S-08) and
+the two steps of infra-environment that work through the layers (S-09)."""
 import json
 import os
 import re
@@ -13,6 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "databricks_credential.py"
 WORKFLOWS = ROOT / ".github" / "workflows"
 APPLY = yaml.safe_load((WORKFLOWS / "infra-apply.yml").read_text())
+ENVIRONMENT = yaml.safe_load((WORKFLOWS / "infra-environment.yml").read_text())
 SECRETS = [f"DATABRICKS_{c}_{n}" for c in ("AWS", "AZURE") for n in ("HOST", "CLIENT_ID", "OAUTH_SECRET")]
 SENTINELS = ["https://accounts.example.invalid", "client-id-sentinel", "client-secret-sentinel"]
 
@@ -103,6 +105,46 @@ def test_only_the_plan_and_apply_steps_get_the_secrets_and_each_runs_tofu_throug
     assert seen == set(WRAPPED)
 
 
+LOOPS = {"Work through the environment", "Work through the environment in reverse"}
+SIX = {f"DBX_{c}_{n}" for c in ("AWS", "AZURE") for n in ("HOST", "CLIENT_ID", "OAUTH_SECRET")}
+
+
+def loop_steps():
+    return [(name, step) for name, job in ENVIRONMENT["jobs"].items() for step in job["steps"] if step.get("name") in LOOPS]
+
+
+def test_infra_environment_gives_the_six_secrets_to_its_up_and_down_loops_and_no_other_step():
+    found = loop_steps()
+    assert sorted((job, step["name"]) for job, step in found) == [("down", "Work through the environment in reverse"), ("up", "Work through the environment")]
+    for _, step in found:
+        assert set(step["env"]) == SIX
+        assert set(re.findall(r"secrets\.(DATABRICKS_[A-Z_]+)", yaml.safe_dump(step))) == set(SECRETS)
+
+
+def test_every_plan_apply_and_destroy_in_the_loops_goes_through_the_script_with_the_layer_name():
+    for _, step in loop_steps():
+        calls = [l for l in step["run"].splitlines() if re.search(r"\btofu\b.* (plan|apply)\b", l) and "show" not in l]
+        assert len(calls) >= 2, "the loop must plan and apply"
+        for line in calls:
+            assert line.strip().startswith("scripts/quiet.sh ") and 'python3 -I scripts/databricks_credential.py "$name" -- tofu' in line, line
+        # Initialise and show do not configure a provider, so they run without the credential.
+        for line in step["run"].splitlines():
+            if re.search(r"\btofu\b.* init ", line):
+                assert "databricks_credential" not in line
+
+
+def test_no_infra_environment_job_runs_a_layer_without_naming_it_to_the_script():
+    for _, step in loop_steps():
+        assert "$INPUT_LAYER" not in step["run"]
+        assert re.search(r'databricks_credential\.py "\$name"', step["run"])
+
+
+def test_the_environment_lifecycle_lists_both_workspace_layers_in_order():
+    layers = json.loads((ROOT / "infra" / "envs" / "uk" / "lifecycle.json").read_text())["layers"]
+    assert layers.index("private-access") < layers.index("workspace-aws") < layers.index("cells")
+    assert layers.index("network") < layers.index("workspace-azure") < layers.index("cells")
+
+
 def test_the_credential_is_in_no_other_step_job_or_workflow():
     for path in WORKFLOWS.glob("*.yml"):
         doc = yaml.safe_load(path.read_text())
@@ -110,6 +152,8 @@ def test_the_credential_is_in_no_other_step_job_or_workflow():
             for step in job["steps"]:
                 text = yaml.safe_dump({k: v for k, v in step.items() if k != "name"})
                 if path.name == "infra-apply.yml" and step.get("name") in WRAPPED:
+                    continue
+                if path.name == "infra-environment.yml" and step.get("name") in LOOPS:
                     continue
                 assert "DATABRICKS_" not in text and "DBX_" not in text, f"{path.name}/{name}/{step.get('name')}"
             assert "DATABRICKS_" not in yaml.safe_dump(job.get("env", {}))
