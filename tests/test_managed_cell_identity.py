@@ -154,3 +154,54 @@ def test_the_machine_gets_no_client_secret_when_federation_is_allowed_and_the_va
     assert "databricks_service_principal_secret" not in outputs and ".secret" not in outputs
     layer_outputs = code(ENVS / f"lakebase-access-{cloud}" / "outputs.tf")
     assert "client_secret" not in layer_outputs and "secret_string" not in layer_outputs
+
+
+# ---- K-24bj: a Lakebase cell's application role ----------------------------------------------------------
+
+API_SRC = ROOT / "crates" / "api" / "src"
+
+
+def rust(path: Path) -> str:
+    return "\n".join(l for l in path.read_text().splitlines() if not l.lstrip().startswith("//"))
+
+
+def test_the_lakebase_role_is_made_by_the_databricks_function_and_never_given_superuser_or_its_group():
+    role = rust(API_SRC / "application_role.rs").split("#[cfg(test)]")[0]
+    assert "perform databricks_create_role('{r}', 'SERVICE_PRINCIPAL')" in role
+    assert "revoke databricks_superuser from" in role
+    assert "grant databricks_superuser" not in role.lower() and "with admin option" not in role
+    # Superuser appears only as a power that is taken away ("nosuperuser", "rolsuper") or as the group being revoked.
+    for line in role.splitlines():
+        if "superuser" in line.lower():
+            assert "nosuperuser" in line or "revoke databricks_superuser" in line or "databricks_superuser'" in line or "keeping the role out of" in line, line
+
+
+def test_the_step_signs_in_as_the_administrator_with_a_token_held_in_memory_and_writes_nothing():
+    for path in ("application_role.rs", "main.rs"):
+        text = rust(API_SRC / path)
+        body = text[text.index("async fn managed_role_command") :] if path == "main.rs" else text
+        for writer in ("fs::write", "File::create", "OpenOptions", "fs::copy", "set_var(", "create_dir"):
+            assert writer not in body, (path, writer)
+    main = rust(API_SRC / "main.rs")
+    admin = main[main.index("fn lakebase_administrator") : main.index("async fn managed_role_command")]
+    assert "LEDGER_ADMIN_OAUTH_FILE" in admin and "SignIn::LakebaseOauth" in admin
+    assert "must not be the API's own LEDGER_DB_OAUTH_FILE" in admin, "the administrator's file is never the API's"
+    assert "println" not in admin and "eprintln" not in admin and "format!" not in admin.replace("must not be", "")
+
+
+def test_a_lakebase_step_names_no_host_user_or_token_when_it_fails():
+    main = rust(API_SRC / "main.rs")
+    command = main[main.index("async fn managed_role_command") : main.index("#[tokio::main]")]
+    assert "the administrator could not sign in to the database: {why}" in command
+    # `why` comes from the connection code, whose phrases are fixed and name no host, user or token.
+    conn = rust(API_SRC / "dbconn.rs")
+    assert "cannot get a token to sign in to the cell's database: {}" in conn and "e.text()" in conn
+
+
+def test_the_real_database_tests_for_the_lakebase_role_run_in_the_integration_job_without_a_workflow_change():
+    tests = (ROOT / "crates" / "api" / "tests" / "application_role_lakebase.rs").read_text()
+    assert "port 5431" in tests and tests.count("#[ignore") == tests.count("#[tokio::test]")
+    for name in ("running_it_again_changes_nothing", "it_takes_back_the_databricks_superuser_group", "the_role_can_use_the_ledger_schema_and_nothing_else"):
+        assert name in tests, name
+    workflow = (ROOT / ".github" / "workflows" / "rust.yml").read_text()
+    assert "cargo test -p api -- --ignored --test-threads=1" in workflow, "every ignored test of the api crate runs there"

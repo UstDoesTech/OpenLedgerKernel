@@ -49,7 +49,10 @@
 //!
 //! `ledger-api managed-role` makes a managed cell's application role and exits (K-24cc). It reads the
 //! administrator's connection string from the file `LEDGER_ADMIN_DB_FILE`, which only its boot unit
-//! makes, and it is off unless a person switches that unit on.
+//! makes, and it is off unless a person switches that unit on. For a Lakebase cell (`lakebase_oauth`,
+//! K-24bj) the administrator signs in with a short-lived token instead, from the service principal
+//! file `LEDGER_ADMIN_OAUTH_FILE`, and `LEDGER_APPLICATION_ROLE` is the application's service principal id.
+//! The token is held in memory for the run and written nowhere, and that file is never the API's own.
 //!
 //! Exit codes: 2 for a configuration or connection problem at start, 1 for a failure after.
 
@@ -567,6 +570,37 @@ async fn migrate_command() -> Result<(), String> {
     Ok(())
 }
 
+/// The Lakebase administrator's sign-in: the connection string without a password and a source of
+/// short-lived tokens, from its own service principal file. That file is never the one the API signs
+/// in with, so the administrator's credential cannot become something the API reads. The token it
+/// makes lives in memory for the run (K-24bj).
+fn lakebase_administrator(conn: &str, tls: bool) -> Result<ledger_api::dbconn::Identity, String> {
+    let admin_file = std::path::PathBuf::from(var("LEDGER_ADMIN_OAUTH_FILE")?);
+    if let Ok(api_file) = std::env::var("LEDGER_DB_OAUTH_FILE") {
+        let same = |a: &std::path::Path, b: &std::path::Path| {
+            a == b
+                || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
+        };
+        if same(&admin_file, std::path::Path::new(&api_file)) {
+            return Err(
+                "managed-role: LEDGER_ADMIN_OAUTH_FILE must not be the API's own LEDGER_DB_OAUTH_FILE"
+                    .to_owned(),
+            );
+        }
+    }
+    let settings = ledger_api::dbauth::Settings {
+        oauth_file: Some(admin_file),
+        ..Default::default()
+    };
+    ledger_api::dbconn::Identity::new(
+        ledger_api::dbauth::SignIn::LakebaseOauth,
+        conn,
+        tls,
+        db_ca()?.as_deref(),
+        &settings,
+    )
+}
+
 /// `ledger-api managed-role`: makes this managed cell's application role, once (K-24cc).
 ///
 /// It signs in as the administrator, with the connection string in the file `LEDGER_ADMIN_DB_FILE`
@@ -576,12 +610,15 @@ async fn migrate_command() -> Result<(), String> {
 async fn managed_role_command() -> Result<(), String> {
     let tie = match sign_in_word()?.as_deref() {
         Some("aws_iam") => ledger_api::application_role::Tie::AwsIam,
+        Some("lakebase_oauth") => ledger_api::application_role::Tie::Lakebase,
         _ => {
             return Err(
-                "managed-role: only a cell that signs in as aws_iam is supported".to_owned(),
+                "managed-role: only a cell that signs in as aws_iam or lakebase_oauth is supported"
+                    .to_owned(),
             );
         }
     };
+    let lakebase = tie == ledger_api::application_role::Tie::Lakebase;
     let conn = file("LEDGER_ADMIN_DB_FILE")?;
     let config: tokio_postgres::Config = conn
         .parse()
@@ -590,7 +627,17 @@ async fn managed_role_command() -> Result<(), String> {
         .get_dbname()
         .ok_or_else(|| "LEDGER_ADMIN_DB_FILE: names no database".to_owned())?
         .to_owned();
-    let role = std::env::var("LEDGER_APPLICATION_ROLE").unwrap_or_else(|_| "ledger_app".to_owned());
+    // A Lakebase role is named by the service principal's application id, so it has no default.
+    let role = match std::env::var("LEDGER_APPLICATION_ROLE") {
+        Ok(role) => role,
+        Err(_) if lakebase => {
+            return Err(
+                "managed-role: set LEDGER_APPLICATION_ROLE to the service principal's application id"
+                    .to_owned(),
+            );
+        }
+        Err(_) => "ledger_app".to_owned(),
+    };
     let schema = std::env::var("LEDGER_SCHEMA").unwrap_or_else(|_| "ledger".to_owned());
     let plan = ledger_api::application_role::Plan::new(tie, &role, &database, &schema)
         .map_err(|e| e.to_string())?;
@@ -600,11 +647,14 @@ async fn managed_role_command() -> Result<(), String> {
     // `connect` already says why in fixed phrases that name no host, user or password (the
     // certificate, the name on it, a refused sign-in, nothing answering), so they are kept. The
     // machine has no way in, so this line in the system log is how a person finds out which.
-    let admin = ledger_api::dbconn::connect(&conn, tls, db_ca()?.as_deref())
-        .await
-        .map_err(|why| {
-            format!("managed-role: the administrator could not sign in to the database: {why}")
-        })?;
+    let admin = if lakebase {
+        lakebase_administrator(&conn, tls)?.connect().await
+    } else {
+        ledger_api::dbconn::connect(&conn, tls, db_ca()?.as_deref()).await
+    }
+    .map_err(|why| {
+        format!("managed-role: the administrator could not sign in to the database: {why}")
+    })?;
     let report = ledger_api::application_role::apply(&admin, &plan)
         .await
         .map_err(|e| e.to_string())?;

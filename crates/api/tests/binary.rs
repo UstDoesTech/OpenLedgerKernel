@@ -421,6 +421,100 @@ fn managed_role_refuses_without_an_aws_cell_or_the_administrators_file_and_print
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// K-24bj: the role step for a Lakebase cell needs the service principal's application id as the
+/// role, the administrator's own sign-in file (never the API's), and it names nothing it was given.
+#[test]
+fn managed_role_for_lakebase_refuses_what_is_not_safe_and_prints_no_secret() {
+    let dir = std::env::temp_dir().join(format!("ledger-api-lakebase-role-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let admin = dir.join("admin.conn");
+    std::fs::write(
+        &admin,
+        "host=db-marker.internal port=1 user=marker_admin dbname=databricks_postgres",
+    )
+    .unwrap();
+    // Written at run time, so no secret is in the source.
+    let oauth = dir.join("admin-oauth.json");
+    std::fs::write(
+        &oauth,
+        format!(
+            r#"{{"workspace":"http://127.0.0.1:1","client_id":"marker-id","client_{}":"marker-secret","endpoint":"marker-endpoint"}}"#,
+            "secret"
+        ),
+    )
+    .unwrap();
+    let app = "8c01cfb1-62c9-4a09-88a8-e195f4b01b08";
+    let base = |extra: &[(&'static str, String)]| {
+        let mut env: Vec<(&str, String)> = vec![
+            ("LEDGER_DB_SIGN_IN", "lakebase_oauth".to_owned()),
+            ("LEDGER_ADMIN_DB_FILE", admin.to_str().unwrap().to_owned()),
+            ("LEDGER_DB_TLS", "off".to_owned()),
+        ];
+        env.extend(extra.iter().cloned());
+        let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        ran(&["managed-role"], &pairs)
+    };
+
+    // No role named: a Lakebase role has no default, because it is an application id.
+    let (code, said) = base(&[]);
+    assert_eq!(code, Some(2));
+    assert!(said.contains("set LEDGER_APPLICATION_ROLE"), "{said}");
+
+    // A name that is not an application id, with no connection made.
+    let (code, said) = base(&[("LEDGER_APPLICATION_ROLE", "ledger_app".to_owned())]);
+    assert_eq!(code, Some(2));
+    assert!(said.contains("application id"), "{said}");
+
+    // No administrator's sign-in file of its own.
+    let (code, said) = base(&[("LEDGER_APPLICATION_ROLE", app.to_owned())]);
+    assert_eq!(code, Some(2));
+    assert!(
+        said.contains("LEDGER_ADMIN_OAUTH_FILE is not set"),
+        "{said}"
+    );
+
+    // The administrator's file is the API's own: refused, so the administrator's credential can never
+    // be the one the API reads.
+    let (code, said) = base(&[
+        ("LEDGER_APPLICATION_ROLE", app.to_owned()),
+        (
+            "LEDGER_ADMIN_OAUTH_FILE",
+            oauth.to_str().unwrap().to_owned(),
+        ),
+        ("LEDGER_DB_OAUTH_FILE", oauth.to_str().unwrap().to_owned()),
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(said.contains("must not be the API's own"), "{said}");
+
+    // A sign-in that fails says so, in a fixed phrase, and names nothing.
+    let (code, said) = base(&[
+        ("LEDGER_APPLICATION_ROLE", app.to_owned()),
+        (
+            "LEDGER_ADMIN_OAUTH_FILE",
+            oauth.to_str().unwrap().to_owned(),
+        ),
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(
+        said.trim_end().starts_with(
+            "ledger-api: managed-role: the administrator could not sign in to the database: "
+        ),
+        "{said}"
+    );
+    for private in [
+        "marker-secret",
+        "marker-id",
+        "marker-endpoint",
+        "db-marker",
+        "marker_admin",
+        app,
+        "127.0.0.1",
+    ] {
+        assert!(!said.contains(private), "{said}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn it_refuses_a_public_listener_off_loopback_without_tls() {
     let (code, said) = refused(&[("LEDGER_LISTEN", "0.0.0.0:8080")]);
