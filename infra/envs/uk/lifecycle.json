@@ -13,6 +13,8 @@
     "lakebase-azure",
     "cells",
     "api",
+    "lakebase-access-aws",
+    "lakebase-access-azure",
     "authority",
     "identities"
   ],
