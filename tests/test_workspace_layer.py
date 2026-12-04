@@ -102,3 +102,103 @@ def test_the_module_inputs_it_passes_exist_in_the_module():
     assert passed - {"source"} <= declared
     required = {"name", "region", "account_id", "owner_email", "vpc_endpoint_ids"}
     assert required <= passed
+
+
+# ---- I-01wj: the workspace-azure layer ------------------------------------------------------
+
+import ipaddress
+
+AZ_LAYER = ENV / "workspace-azure"
+AZ_MODULE = ROOT / "infra" / "modules" / "databricks-workspace-azure"
+
+
+def test_the_azure_layer_has_the_files_every_layer_has():
+    for name in ("main.tf", "variables.tf", "outputs.tf", "versions.tf", "disposable.tf", "environment.tf"):
+        assert (AZ_LAYER / name).is_file(), name
+    assert 'backend "s3" {}' in hcl(AZ_LAYER)
+    assert not list(AZ_LAYER.glob("*.tfvars"))
+
+
+def test_the_azure_name_is_the_one_the_credential_script_serves():
+    assert credential.environment(AZ_LAYER.name, {"DBX_AZURE_HOST": "https://x", "DBX_AZURE_CLIENT_ID": "c"}) != {}
+    assert credential.environment(AZ_LAYER.name, {"DBX_AWS_HOST": "https://x", "DBX_AWS_CLIENT_ID": "c"}) is None, "it must not take the AWS credential"
+
+
+def test_there_is_one_account_provider_and_one_call_to_the_azure_workspace_module():
+    code = hcl(AZ_LAYER)
+    assert len(re.findall(r'^provider "databricks"', code, flags=re.M)) == 1
+    assert "account_id = var.databricks_account_id" in code
+    assert code.count('source = "../../../modules/databricks-workspace-azure"') == 1
+    assert len(re.findall(r'^module "workspace"', code, flags=re.M)) == 1
+
+
+def test_the_azure_layer_reads_the_networks_and_private_access_state_and_not_variables():
+    code = hcl(AZ_LAYER)
+    assert 'key    = "${local.geo}/network"' in code and 'key    = "${local.geo}/private-access"' in code
+    assert "outputs.azure_key_vault_id" in code
+    names = set(re.findall(r'^variable "([a-z_]+)"', code, flags=re.M))
+    assert names == {
+        "azure_subscription_id", "state_bucket", "databricks_account_id",
+        "databricks_application_object_id", "owner_email", "workspace_name", "workspace_cidr",
+    }
+
+
+def test_no_credential_is_a_variable_or_a_value_in_the_azure_layer():
+    code = hcl(AZ_LAYER)
+    for forbidden in ("client_secret", "client_id", "token", "password", "host ="):
+        assert forbidden not in code, forbidden
+
+
+def test_the_azure_owner_email_has_no_default_and_is_sensitive_and_no_address_is_in_the_layer():
+    variables = (AZ_LAYER / "variables.tf").read_text()
+    block = variables[variables.index('variable "owner_email"') :]
+    block = block[: block.index("\n}\n")]
+    assert not re.search(r"^\s*default\s*=", block, flags=re.M) and "sensitive   = true" in block
+    for f in AZ_LAYER.glob("*"):
+        assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", f.read_text()), f.name
+
+
+def test_only_the_api_tier_may_reach_the_endpoints():
+    assert 'client_cidrs = module.address_plan.azure.subnets["api"]' in hcl(AZ_LAYER)
+
+
+def test_the_workspace_network_is_a_slash_24_outside_every_range_in_the_address_plan():
+    variables = (AZ_LAYER / "variables.tf").read_text()
+    cidr = ipaddress.ip_network(re.search(r'default\s*=\s*"(10\.[0-9./]+)"', variables.split('variable "workspace_cidr"')[1]).group(1))
+    assert cidr.prefixlen == 24
+    plan = json.loads((ROOT / "infra" / "address_plan.json").read_text())
+    for geo, clouds in plan["geos"].items():
+        for cloud, range_ in clouds.items():
+            assert not cidr.overlaps(ipaddress.ip_network(range_)), f"{geo} {cloud}"
+
+
+def test_the_azure_module_inputs_it_passes_exist_in_the_module():
+    declared = set(re.findall(r'^variable "([a-z_]+)"', hcl(AZ_MODULE), flags=re.M))
+    code = hcl(AZ_LAYER)
+    call = code[code.index('module "workspace"') :]
+    call = call[: call.index("\n}\n")]
+    passed = set(re.findall(r"^\s{2}([a-z_]+)\s*=", call, flags=re.M))
+    assert passed - {"source"} <= declared
+    required = {n for n in declared if n != "tags"}
+    assert required <= passed, required - passed
+
+
+def test_the_azure_layer_keeps_the_purge_protected_vault_rules():
+    body = hcl(AZ_LAYER)
+    for flag in ("purge_soft_delete_on_destroy", "purge_soft_deleted_keys_on_destroy", "purge_soft_deleted_secrets_on_destroy"):
+        assert re.search(rf"{flag}\s*=\s*false\b", body), flag
+    for flag in ("recover_soft_deleted_key_vaults", "recover_soft_deleted_keys", "recover_soft_deleted_secrets"):
+        assert re.search(rf"{flag}\s*=\s*true\b", body), flag
+
+
+def test_the_azure_layer_comes_after_what_it_reads_and_before_cells():
+    layers = json.loads((ENV / "lifecycle.json").read_text())["layers"]
+    for read in ("network", "private-access"):
+        assert layers.index(read) < layers.index("workspace-azure")
+    assert layers.index("workspace-azure") < layers.index("cells")
+
+
+def test_the_azure_layer_outputs_what_the_lakebase_cell_checks():
+    code = hcl(AZ_LAYER)
+    for name in ("workspace_id", "workspace_url", "private_link", "customer_managed_key"):
+        assert f'output "{name}"' in code
