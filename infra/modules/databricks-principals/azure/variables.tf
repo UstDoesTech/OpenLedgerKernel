@@ -28,3 +28,26 @@ variable "federation_audience" {
   type        = string
   default     = ""
 }
+
+variable "federation_allowed" {
+  description = "True when the Databricks account allows federation of the machine's own identity. Then no client secret is made. When false the module makes one (decision D-28) and keeps it in a Key Vault secret of its own that only the machine may read."
+  type        = bool
+}
+
+variable "key_vault_id" {
+  description = "The tenant's Key Vault, which already holds the cell's API secret. The fallback secret goes here, in a secret of its own."
+  type        = string
+  default     = null
+}
+
+variable "machine_secret_role_definition_id" {
+  description = "The role that lets one identity read one secret and nothing else, from modules/api/azure. The machine is given it on the fallback secret only."
+  type        = string
+  default     = ""
+}
+
+variable "tags" {
+  description = "Tags for the fallback secret."
+  type        = map(string)
+  default     = {}
+}

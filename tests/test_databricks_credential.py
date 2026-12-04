@@ -122,6 +122,12 @@ def test_the_credential_is_never_a_variable_or_a_value_in_any_layer_or_module():
         if f.is_file() and f.suffix in {".tf", ".tfvars", ".json"} and ".terraform" not in f.parts:
             for line in f.read_text().splitlines():
                 if pattern.search(line):
+                    # Decision D-28: the fallback's client secret goes from the Databricks resource into the
+                    # cell's own secret store, in these two modules, in these two lines and nowhere else.
+                    if f.name == "main.tf" and "databricks-principals" in f.parts and re.fullmatch(
+                        r"\s*client_secret\s*=\s*databricks_service_principal_secret\.fallback\[0\]\.secret\s*", line
+                    ):
+                        continue
                     # An input that holds a secret, named for what it is, is only allowed as an OpenTofu
                     # sensitive variable with no default; a Databricks credential is neither.
                     assert re.search(r"azure|aws_secret|github", line, re.I), f"{f.relative_to(ROOT)}: {line.strip()[:60]}"

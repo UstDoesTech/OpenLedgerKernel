@@ -2,11 +2,16 @@
 # principal in the cell's workspace, a federation policy that trusts the machine's IAM role and nothing
 # else. Permission on the cell's project is modules/databricks-project-access, which runs against the
 # workspace. The machine signs in by federation of its
-# own identity, so no client secret is made and none is stored. A cell that does not run Lakebase makes
+# own identity, so no client secret is made when the account allows that. When it does not, the module
+# makes one (decision D-28) and keeps it in a secret of its own that only the machine may read, never as an
+# output or a value. A cell that does not run Lakebase makes
 # none of this.
 locals {
-  # Everything here is made only for a cell that runs Lakebase.
-  on = var.enabled ? 1 : 0
+  # Everything here is made only for a cell that runs Lakebase. The federation policy is made when the
+  # account allows the machine's own identity to sign in. Otherwise the cell gets a client secret (D-28).
+  on        = var.enabled ? 1 : 0
+  federated = var.enabled && var.federation_allowed
+  secret    = var.enabled && !var.federation_allowed
 }
 
 # One service principal for this cell. It is a plain user of this cell's workspace: no
@@ -27,7 +32,7 @@ resource "databricks_mws_permission_assignment" "cell" {
 # The policy trusts one issuer and one subject: this cell's API machine's IAM role. Nothing else may sign
 # in as the principal.
 resource "databricks_service_principal_federation_policy" "machine" {
-  count                = local.on
+  count                = local.federated ? 1 : 0
   service_principal_id = databricks_service_principal.cell[0].id
   policy_id            = "machine-role"
   description          = "The ${var.name} API machine's IAM role, and nothing else."
@@ -44,4 +49,45 @@ resource "databricks_service_principal_federation_policy" "machine" {
       error_message = "federation_issuer must be an https address and federation_audience must be set."
     }
   }
+}
+
+# The fallback (decision D-28), made only when federation is not allowed. The client secret goes straight
+# into a secret of its own, which only the machine's role may read. It is in OpenTofu's state, which is the
+# one exception to the rule that no secret is. It is not an output, and nothing else uses it.
+resource "databricks_service_principal_secret" "fallback" {
+  count                = local.secret ? 1 : 0
+  service_principal_id = databricks_service_principal.cell[0].id
+}
+
+resource "aws_secretsmanager_secret" "client" {
+  count                   = local.secret ? 1 : 0
+  name                    = "${var.name}/databricks-client"
+  kms_key_id              = var.kms_key_arn
+  recovery_window_in_days = var.disposable ? 0 : 7
+  tags                    = var.tags
+}
+
+resource "aws_secretsmanager_secret_version" "client" {
+  count     = local.secret ? 1 : 0
+  secret_id = aws_secretsmanager_secret.client[0].id
+  secret_string = jsonencode({
+    client_id     = databricks_service_principal.cell[0].application_id
+    client_secret = databricks_service_principal_secret.fallback[0].secret
+  })
+}
+
+data "aws_iam_policy_document" "client" {
+  count = local.secret ? 1 : 0
+
+  statement {
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [aws_secretsmanager_secret.client[0].arn]
+  }
+}
+
+resource "aws_iam_role_policy" "client" {
+  count  = local.secret ? 1 : 0
+  name   = "databricks-client"
+  role   = var.machine_role_name
+  policy = data.aws_iam_policy_document.client[0].json
 }

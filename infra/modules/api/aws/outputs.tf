@@ -27,3 +27,8 @@ output "machine_role_arn" {
   description = "The machine's IAM role. It is the identity a Databricks federation policy trusts for a Lakebase cell (I-01we). A role's ARN names it and is not a credential."
   value       = aws_iam_role.api.arn
 }
+
+output "machine_role_name" {
+  description = "The machine's IAM role name, for the one policy that lets it read a Databricks client secret when federation is not allowed (decision D-28)."
+  value       = aws_iam_role.api.name
+}

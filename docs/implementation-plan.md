@@ -62,6 +62,7 @@ These are human decisions. A task that lists one can still be built up to its in
 | **D-25** Where the first Lakebase cell runs | Decided | The proving deployment moves to the UK geography, so its AWS cell runs in London (eu-west-2) and its Azure cell in UK South. Google Cloud stays as it is, in London, where Lakebase is not offered, so that cell is self-hosted or managed. The system must run each cell on its own as self-hosted, managed or Lakebase, and any mixture of the three, wherever the cloud and region offer it. (Ust Oldfield, 2026-12-03) | None |
 | **D-26** Who creates a cell's Databricks workspace, its networking and its principals | Decided | Accepted as proposed, with this addition. There are no Databricks accounts yet, and one is needed for each cloud that has a Lakebase cell (AWS and Azure). The account owner is Ust Oldfield. The owner's email address is never in the repository. It reaches the OpenTofu as a TF_VAR secret, so anyone who runs this on their own clouds supplies their own. (Ust Oldfield, 2026-12-03) | None |
 | **D-27** How a whole environment is stood up and torn down | Decided | Accepted as proposed. A person approves once, at the start of Up, after reading the list of layers, and not once for each layer. Down keeps its own approval and the typed environment name. (Ust Oldfield, 2026-12-03) | None |
+| **D-28** Whether a Lakebase cell may sign in with a client secret when federation of the machine's identity is not allowed | Decided | A state exception, for this case only. When federation is not allowed, the principals module makes a client secret and keeps it in a secret of its own that only the API machine may read. The secret is in OpenTofu's state, which is encrypted and readable only by the people and workflows that already hold the state. It is never an output, a variable or a log line, and federation stays the default and the preferred path. No other secret may be put in state. (Ust Oldfield, 2026-12-04) | None |
 <!-- /generated:decisions -->
 
 ## Tasks
@@ -69,7 +70,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-113 of 137 tasks done.
+114 of 137 tasks done.
 
 ```mermaid
 flowchart LR
@@ -430,7 +431,7 @@ flowchart LR
   S_04 --> S_05
   S_05 --> S_07
   classDef done fill:#E8F5EC,stroke:#166534,color:#14171C
-  class F_01,F_02,F_03,K_01,K_02,K_03,K_04,K_05,K_06,K_07,C_01,C_02,R_01,R_02,R_03,C_03,T_01,T_02,K_08,K_11,K_12,K_14,K_15,K_13,K_16,K_17,K_18a,K_18c,K_18b,K_19a,K_19b,K_19c,K_19e,K_19f,K_19g,K_19h,K_19i,K_19j,K_19k,K_20a,K_20b,K_20c,K_20d,K_20e,K_20f,K_20g,K_21,K_20h,K_20i,K_20j,K_24a,K_24ba,K_24ca,K_24cc,K_24d,K_24e,K_24f,K_24i,I_01vd,I_01vf,S_08,I_01wa,I_01wb,I_01wc,I_01wd,I_01wi,I_01wj,I_04a,I_04b,I_04c,I_04d,I_04e,I_04f,K_25,K_23a,K_23b,K_23c,K_23e,K_23d,K_22,UI_01,UI_02,UI_03,T_03,I_01a,I_01g,I_01h,I_01b,I_01c,I_01d,I_01e,I_01i,I_01j,I_01ka,I_01kb,I_01kc,I_01m,I_01n,I_01oa,I_01ob,I_01oca,I_01ocb,I_01occ,I_01p,I_01q,I_01r,I_01t,I_01u,I_01va,I_01vb,S_04,S_05,S_07 done
+  class F_01,F_02,F_03,K_01,K_02,K_03,K_04,K_05,K_06,K_07,C_01,C_02,R_01,R_02,R_03,C_03,T_01,T_02,K_08,K_11,K_12,K_14,K_15,K_13,K_16,K_17,K_18a,K_18c,K_18b,K_19a,K_19b,K_19c,K_19e,K_19f,K_19g,K_19h,K_19i,K_19j,K_19k,K_20a,K_20b,K_20c,K_20d,K_20e,K_20f,K_20g,K_21,K_20h,K_20i,K_20j,K_24a,K_24ba,K_24ca,K_24cc,K_24d,K_24e,K_24f,K_24i,I_01vd,I_01vf,S_08,I_01wa,I_01wb,I_01wc,I_01wd,I_01we,I_01wi,I_01wj,I_04a,I_04b,I_04c,I_04d,I_04e,I_04f,K_25,K_23a,K_23b,K_23c,K_23e,K_23d,K_22,UI_01,UI_02,UI_03,T_03,I_01a,I_01g,I_01h,I_01b,I_01c,I_01d,I_01e,I_01i,I_01j,I_01ka,I_01kb,I_01kc,I_01m,I_01n,I_01oa,I_01ob,I_01oca,I_01ocb,I_01occ,I_01p,I_01q,I_01r,I_01t,I_01u,I_01va,I_01vb,S_04,S_05,S_07 done
 ```
 
 | Task | Workstream | Depends on | Decisions | Size | Owner | Status |
@@ -511,7 +512,7 @@ flowchart LR
 | **I-01wb** Network a Lakebase cell's Databricks workspace on AWS | Infrastructure | I-01wa | D-26 | M | Agent | Done |
 | **I-01wc** Create the serverless Databricks workspace on AWS with Private Link and a customer-managed key | Infrastructure | I-01wb, S-08 | D-26 | M | Agent | Done |
 | **I-01wd** Create the Databricks workspace on Azure with Private Link and a customer-managed key | Infrastructure | I-01wa, S-08 | D-26 | M | Agent | Done |
-| **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd, I-01wi, I-01wj | D-24, D-26 | M | Agent | In progress |
+| **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd, I-01wi, I-01wj | D-24, D-26, D-28 | M | Agent | Done |
 | **I-01wf** Run each cell as self-hosted, managed or Lakebase, in any mixture | Infrastructure | I-01we, I-01vf | D-25 | M | Agent | To do |
 | **I-01wh** Create a Databricks account on each cloud and hold its credentials | Infrastructure | I-01wa | D-26 | S | Human | To do |
 | **I-01wi** Make the workspace-aws layer | Infrastructure | I-01wc, I-01wa, S-08 | D-26 | M | Agent | Done |
