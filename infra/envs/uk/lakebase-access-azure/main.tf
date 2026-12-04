@@ -117,6 +117,9 @@ module "principal" {
   enabled                           = local.enabled
   name                              = "${local.env_name}-azure-api"
   workspace_id                      = coalesce(local.workspace.workspace_id, "none")
+  secret_name                       = local.machine.databricks_secret_name
+  workspace_url                     = coalesce(local.workspace.workspace_url, "none")
+  endpoint                          = "projects/${coalesce(local.lakebase.project_id, "none")}/branches/production/endpoints/primary"
   federation_allowed                = var.federation_allowed
   machine_principal_id              = local.machine.principal_id
   tenant_id                         = local.machine.tenant_id

@@ -32,3 +32,8 @@ output "secret_role_definition_id" {
   description = "The role that lets one identity read one secret and nothing else. The Lakebase principals module gives it to the machine on one more secret, when federation is not allowed (decision D-28)."
   value       = azurerm_role_definition.secret.role_definition_resource_id
 }
+
+output "databricks_secret_name" {
+  description = "The name of the Key Vault secret that holds the machine's Databricks sign-in for a Lakebase cell. lakebase-access-azure makes the secret under exactly this name in the platform vault. A name, never a value."
+  value       = local.databricks_secret_name
+}

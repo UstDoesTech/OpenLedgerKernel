@@ -10,4 +10,4 @@ StandardOutput=journal+console
 StandardError=journal+console
 # A secret that is missing an entry, or cannot be read, stops here and leaves the files as they
 # are. The service reads its files again by itself when they change, so there is no restart.
-ExecStart=/opt/ledger-api/fetch-secrets.sh ${secret_arguments}
+ExecStart=/opt/ledger-api/fetch-secrets.sh ${secret_arguments}${databricks_refresh}

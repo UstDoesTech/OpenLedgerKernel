@@ -231,6 +231,7 @@ module "api_aws" {
   create_database_role      = var.create_database_role
   administrator_secret_arn  = try(local.cells["aws"].kind == "managed" ? local.cells["aws"].secret_ref : null, null)
   database_resource_id      = try(local.cells["aws"].kind == "managed" ? local.cells["aws"].database_resource_id : null, null)
+  lakebase                  = try(local.cells["aws"].kind == "lakebase", false)
   tags                      = { managed_by = "opentofu", component = "api", tenant = local.tenant }
   migrate_database          = var.migrate_database
 }
@@ -247,6 +248,7 @@ module "api_azure" {
   subnet_id                    = local.network.azure.subnet_ids["api"][0]
   registry_id                  = local.private_access.azure_registry_id
   key_vault_id                 = local.private_access.azure_key_vault_id
+  lakebase                     = try(local.cells["azure"].kind == "lakebase", false)
   tenant_id                    = data.azurerm_client_config.current.tenant_id
   disk_encryption_set_id       = local.cell_first.azure.disk_encryption_set_id
   administrator_ssh_public_key = var.administrator_ssh_public_key

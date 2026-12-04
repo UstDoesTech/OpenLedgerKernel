@@ -96,3 +96,9 @@ variable "migrate_database" {
   type        = bool
   default     = false
 }
+
+variable "lakebase" {
+  description = "True when the cell is Lakebase. The machine then also reads the cell's Databricks client secret, which lakebase-access-azure makes, and signs in to the project with it (K-24bd). Not a secret."
+  type        = bool
+  default     = false
+}

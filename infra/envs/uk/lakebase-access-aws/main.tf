@@ -116,6 +116,9 @@ module "principal" {
   enabled             = local.enabled
   name                = "${local.env_name}-aws-api"
   workspace_id        = coalesce(local.workspace.workspace_id, "none")
+  secret_name         = local.machine.databricks_secret_name
+  workspace_url       = coalesce(local.workspace.workspace_url, "none")
+  endpoint            = "projects/${coalesce(local.lakebase.project_id, "none")}/branches/production/endpoints/primary"
   federation_allowed  = var.federation_allowed
   machine_role_arn    = local.machine.role_arn
   machine_role_name   = local.machine.role_name

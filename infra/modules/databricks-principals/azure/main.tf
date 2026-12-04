@@ -69,13 +69,25 @@ resource "databricks_service_principal_secret" "fallback" {
 
 resource "azurerm_key_vault_secret" "client" {
   count        = local.secret ? 1 : 0
-  name         = "${var.name}-databricks-client"
+  name         = var.secret_name
   key_vault_id = var.key_vault_id
+  # One entry, the file the service reads: the machine writes it as db-oauth.json (K-24bd).
   value = jsonencode({
-    client_id     = databricks_service_principal.cell[0].application_id
-    client_secret = databricks_service_principal_secret.fallback[0].secret
+    "db-oauth.json" = jsonencode({
+      workspace     = var.workspace_url
+      client_id     = databricks_service_principal.cell[0].application_id
+      client_secret = databricks_service_principal_secret.fallback[0].secret
+      endpoint      = var.endpoint
+    })
   })
   tags = var.tags
+
+  lifecycle {
+    precondition {
+      condition     = startswith(var.workspace_url, "https://") && var.endpoint != ""
+      error_message = "A client secret needs workspace_url (an https address) and endpoint."
+    }
+  }
 }
 
 resource "azurerm_role_assignment" "client" {
