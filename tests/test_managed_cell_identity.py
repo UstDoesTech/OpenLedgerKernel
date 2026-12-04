@@ -231,3 +231,23 @@ def test_the_federation_tests_use_a_simulated_token_endpoint_only():
         "federation_failures_are_named_and_quote_nothing",
     ):
         assert name in tests, name
+
+
+def test_connection_recovery_is_proved_on_the_three_node_harness_and_the_identity_keeps_no_token():
+    tests = (ROOT / "crates" / "api" / "tests" / "connection_recovery.rs").read_text()
+    assert "const PORTS: [u16; 3] = [5431, 5432, 5433]" in tests
+    assert tests.count("#[ignore") == 2, "the real-node tests run in the integration job"
+    for name in (
+        "on_each_node_a_lost_connection_is_made_again_with_a_fresh_token_each_time",
+        "a_request_on_a_lost_connection_fails_and_is_not_repeated_unless_the_caller_repeats_it_by_its_key",
+        "the_identity_keeps_no_token_so_none_can_outlive_its_expiry",
+    ):
+        assert name in tests, name
+    # The identity holds the source, never a token, so nothing can be kept past its expiry.
+    conn = rust(API_SRC / "dbconn.rs")
+    identity = conn[conn.index("pub struct Identity") : conn.index("impl Identity")]
+    assert "Token" not in identity.replace("TokenSource", "")
+    # The connection code only opens connections: it runs no request, so it cannot replay one.
+    assert ".execute(" not in conn and ".query(" not in conn.split("#[cfg(test)]")[0]
+    workflow = (ROOT / ".github" / "workflows" / "rust.yml").read_text()
+    assert "cargo test -p api -- --ignored --test-threads=1" in workflow
