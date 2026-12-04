@@ -10,6 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 MODULES = ROOT / "infra" / "modules"
 PRINCIPALS = MODULES / "databricks-principals"
+ACCESS = MODULES / "databricks-project-access"
 CLOUDS = ["aws", "azure"]
 
 
@@ -39,11 +40,18 @@ def one(cloud: str, kind: str, name: str) -> str:
 
 
 @pytest.mark.parametrize("cloud", CLOUDS)
-def test_the_module_exists_with_the_usual_files_and_two_databricks_providers(cloud):
+def test_the_module_exists_with_the_usual_files_and_no_provider_alias(cloud):
     for f in ("main.tf", "variables.tf", "outputs.tf", "versions.tf"):
         assert (PRINCIPALS / cloud / f).is_file(), f
-    versions = (PRINCIPALS / cloud / "versions.tf").read_text()
-    assert "configuration_aliases = [databricks.account, databricks.workspace]" in versions
+    # `tofu validate` runs on each module alone, which a configuration alias would fail; the layer
+    # chooses the account or the workspace provider when it calls the module.
+    files = list(PRINCIPALS.rglob("*.tf")) + list(ACCESS.glob("*.tf"))
+    assert files and "configuration_aliases" not in "".join(f.read_text() for f in files)
+
+
+def test_the_project_access_module_exists_with_the_usual_files():
+    for f in ("main.tf", "variables.tf", "versions.tf"):
+        assert (ACCESS / f).is_file(), f
 
 
 @pytest.mark.parametrize("cloud", CLOUDS)
@@ -56,6 +64,15 @@ def test_a_cell_that_is_not_lakebase_makes_none_of_it(cloud):
     for (kind, name), body in resources(cloud).items():
         assert re.search(r"^\s*count\s*=\s*local\.on\s*$", body, flags=re.M), f"{kind}.{name} would exist for a cell that is not Lakebase"
     assert not list(blocks(code, "data")), "a data source would be read for a cell that is not Lakebase"
+
+
+def test_a_cell_that_is_not_lakebase_gets_no_project_permission():
+    code = hcl(ACCESS)
+    block = next(b for l, b in blocks(code, "variable") if l == ["enabled"])
+    assert "default" not in block
+    assert re.search(r"^\s*on\s*=\s*var\.enabled \? 1 : 0$", code, flags=re.M)
+    bodies = [b for l, b in blocks(code, "resource")]
+    assert bodies and all(re.search(r"^\s*count\s*=\s*local\.on\s*$", b, flags=re.M) for b in bodies)
 
 
 @pytest.mark.parametrize("cloud", CLOUDS)
@@ -72,7 +89,7 @@ def test_one_service_principal_that_is_a_plain_user_and_never_an_administrator(c
 
 @pytest.mark.parametrize("cloud", CLOUDS)
 def test_permission_is_on_this_cells_project_only(cloud):
-    code = hcl(PRINCIPALS / cloud)
+    code = hcl(ACCESS)
     permissions = [b for l, b in blocks(code, "resource") if "database_project_name" in b]
     assert len(permissions) == 1
     assert re.search(r"database_project_name\s*=\s*var\.project_id\b", permissions[0])
@@ -86,7 +103,7 @@ def test_permission_is_on_this_cells_project_only(cloud):
 
 @pytest.mark.parametrize("cloud", CLOUDS)
 def test_the_project_managers_are_kept_because_the_permission_replaces_the_list(cloud):
-    code = hcl(PRINCIPALS / cloud)
+    code = hcl(ACCESS)
     assert 'dynamic "access_control"' in code and "var.project_managers" in code
     variable = next(b for l, b in blocks(code, "variable") if l == ["project_managers"])
     assert "length(var.project_managers) > 0" in variable
@@ -127,7 +144,7 @@ def test_the_azure_federation_policy_trusts_the_machines_identity_and_nothing_el
 def test_the_outputs_are_identifiers_only(cloud):
     outputs = hcl(PRINCIPALS / cloud)
     names = [l[0] for l, _ in blocks(outputs, "output")]
-    assert names == ["application_id"]
+    assert names == ["application_id", "service_principal_id"]
 
 
 def test_the_aws_api_module_gives_its_role_for_the_policy_to_trust():
