@@ -1568,11 +1568,11 @@ tasks:
   refs:
   - docs/credentialed-workflows.md
 - id: K-24g
-  title: Give rotate-credentials the public database CA bundle of a managed Azure or Google Cloud cell
+  title: Give rotate-credentials the public database CA bundle of a managed Azure cell
   phase: P1
   workstream: K
   size: S
-  status: todo
+  status: in_progress
   depends_on:
   - K-24f
   decisions: []
@@ -1582,9 +1582,30 @@ tasks:
   - docs/runbooks/rotating-credentials.md
   acceptance:
   - For a managed Azure cell the bundle holds the roots Microsoft publishes for Azure Database for PostgreSQL flexible server, taken from Microsoft's own published address and checked as K-24f checks AWS's.
-  - For a managed Google Cloud cell the bundle is the instance's own server certificate authority, read through the cloud's API by the run's identity, with the identity's right to do so added to the list in `infra/rotation-identity.json` and its test.
   - A self-hosted cell's run is unchanged, and no bundle is a secret or is printed, shown by tests.
-  notes: Split off from K-24f. Reading an instance's certificate authority widens an identity, so it needs a person's review.
+  notes: Split off from K-24f, then split again so that the Azure part, which widens nothing, does not wait for the Google Cloud part, which widens an identity (K-24gb). Each root is checked against the SHA-1 thumbprint Microsoft publishes next to its address.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24gb
+  title: Give rotate-credentials the public database CA bundle of a managed Google Cloud cell
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-24g
+  decisions: []
+  deliverables:
+  - scripts/fetch_database_ca.py
+  - tests/test_fetch_database_ca.py
+  - infra/rotation-identity.json
+  - tests/test_identities_layer.py
+  - docs/runbooks/rotating-credentials.md
+  acceptance:
+  - For a managed Google Cloud cell the bundle is the instance's own server certificate authority, read through the cloud's API by the run's identity, with the identity's right to do so added to the list in `infra/rotation-identity.json` and its test.
+  - The right is on that instance only, and no role is given on the project.
+  - A self-hosted cell's run is unchanged, and no bundle is a secret or is printed, shown by tests.
+  notes: Split from K-24g. Reading an instance's certificate authority widens an identity, so it needs a person's review. The cells output gives the instance name only, so the project has to come from the run too.
   refs:
   - docs/credentialed-workflows.md
 - id: K-24h
@@ -2277,7 +2298,7 @@ tasks:
   - I-01vd
   - K-24bd
   - K-24cb
-  - K-24g
+  - K-24gb
   - K-24i
   decisions: []
   deliverables:

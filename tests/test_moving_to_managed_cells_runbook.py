@@ -75,11 +75,15 @@ def test_deletion_protection_is_only_where_the_runbook_says():
 
 
 def test_the_status_table_matches_what_the_code_does():
-    # Only Amazon has a CA bundle, and the refusal is worded as the runbook quotes it.
+    # Amazon and Azure have a CA bundle (K-24f, K-24g), Google Cloud has none yet, and the refusal is
+    # worded as the runbook quotes it.
     script = (ROOT / "scripts" / "fetch_database_ca.py").read_text()
     assert re.search(r"REGIONAL = \{\s*\"aws\":", script) and script.count('": "https://') == 1
+    assert "AZURE_ROOTS" in script and 'cloud == "azure"' in script
     assert "a managed database in {cloud} has no public CA bundle this run can fetch yet" in script
-    assert "a managed database in azure has no public CA bundle this run can fetch yet" in TEXT
+    assert "a managed database in gcp has no public CA bundle this run can fetch yet" in TEXT
+    assert "a managed database in azure has no public CA bundle" not in TEXT
+    assert "the public CA bundle (K-24f, K-24g, K-24gb) | Yes | Yes | Not yet |" in TEXT.replace("database's ", "")
     # AWS and Google Cloud have the sign-in grant (K-24ba, K-24bc), and the Azure module has none yet.
     aws = (ROOT / "infra" / "modules" / "api" / "aws" / "main.tf").read_text()
     assert "rds-db:connect" in aws
@@ -99,7 +103,7 @@ def test_the_status_table_matches_what_the_code_does():
 def test_it_names_the_plan_tasks_that_will_change_it_and_they_exist():
     plan = yaml.safe_load((ROOT / "plan" / "tasks.yaml").read_text())
     tasks = {t["id"] for t in (plan["tasks"] if isinstance(plan, dict) else plan)}
-    for task in ["K-24g", "K-24bb", "K-24bc", "K-24h", "K-24i", "I-01ve"]:
+    for task in ["K-24gb", "K-24bb", "K-24bc", "K-24h", "K-24i", "I-01ve"]:
         assert task in TEXT, task
         assert task in tasks, task
 
