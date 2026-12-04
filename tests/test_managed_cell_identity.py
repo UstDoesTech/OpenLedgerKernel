@@ -55,7 +55,9 @@ def test_the_database_role_has_a_default_and_is_never_the_administrator():
 def test_the_cluster_id_is_an_identifier_and_reaches_the_api_layer_through_the_cells_outputs():
     assert "aws_rds_cluster.this.cluster_resource_id" in code(MANAGED / "outputs.tf")
     assert "one(module.aws_managed[*].resource_id)" in code(MODULES / "postgres" / "outputs.tf")
-    assert "database_resource_id = module.cell_aws.database_resource_id" in code(CELLS_LAYER / "outputs.tf")
+    cells_out = code(CELLS_LAYER / "outputs.tf")
+    assert "database_resource_id = one(module.cell_aws[*].database_resource_id)" in cells_out
+    assert "database_resource_id = local.cell.aws.database_resource_id" in cells_out
     layer = code(API_LAYER / "main.tf")
     assert 'key    = "${local.geo}/cells"' in layer
     aws = re.search(r'module "api_aws" \{(.*?)\n\}', layer, re.S).group(1)

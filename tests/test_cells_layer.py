@@ -30,8 +30,8 @@ def test_it_makes_no_key_repository_or_identity_and_writes_no_tenant_id():
     s = src()
     made = set(re.findall(r'^resource "(\w+)" "(\w+)"', s, re.M))
     # The one grant is for Cloud SQL's service agent on the tenant's own key, made only for managed cells.
-    # And a suffix for Cloud SQL names in a disposable environment (I-04b). And the checked kinds (I-01wfa).
-    assert made == {("terraform_data", "image"), ("terraform_data", "generation"), ("terraform_data", "kinds"), ("google_kms_crypto_key_iam_member", "cloud_sql")}, made
+    # And a suffix for Cloud SQL names in a disposable environment (I-04b). And the checked kinds (I-01wfa) and the check of a Lakebase layer's outputs (I-01wfc).
+    assert made == {("terraform_data", "image"), ("terraform_data", "generation"), ("terraform_data", "kinds"), ("terraform_data", "lakebase"), ("google_kms_crypto_key_iam_member", "cloud_sql")}, made
     assert not re.search(r"ten_[0-9a-z]+", s.replace("trimprefix(local.tenant, \"ten_\")", ""))
     assert "local.cell_first.tenant" in s
     # The tenant's own key, repository and administrator, from the cell-first layer and no other.

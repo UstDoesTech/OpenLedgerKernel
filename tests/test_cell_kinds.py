@@ -146,12 +146,59 @@ def test_every_mixture_the_layers_accept_gives_a_workspace_only_to_its_lakebase_
     assert enabled == {"aws": mix[0] == "lakebase", "azure": mix[1] == "lakebase", "gcp": False}, "no workspace for Google Cloud or for a cloud that is not Lakebase"
 
 
-def test_the_cells_layer_refuses_lakebase_until_it_can_run_one():
+def test_the_cells_layer_refuses_lakebase_only_for_google_cloud_and_checks_the_kinds_before_use():
     code = hcl(ENV / "cells")
     assert 'source = "../../../modules/cell-kinds"' in code
     block = code[code.index('resource "terraform_data" "kinds"') :].split("\n}\n")[0]
-    assert 'contains(values(module.kinds.kinds), "lakebase")' in block and "I-01wfc" in block
+    assert 'module.kinds.kinds["gcp"] != "lakebase"' in block
     assert "kinds = terraform_data.kinds.output" in code, "every use reads the checked value"
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_a_cell_is_made_by_its_own_clouds_kind_alone_so_a_change_replaces_that_cell_only(cloud):
+    code = hcl(ENV / "cells")
+    call = code[code.index(f'module "cell_{cloud}"') :].split("\n}\n")[0]
+    assert f'count  = local.kinds["{cloud}"] == "lakebase" ? 0 : 1' in call
+    others = [c for c in CLOUDS if c != cloud]
+    assert not any(f'kinds["{o}"]' in call for o in others)
+    assert re.search(rf"from\s*=\s*module\.cell_{cloud}\s+to\s*=\s*module\.cell_{cloud}\[0\]", code), "the cell keeps its state"
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_a_lakebase_cell_is_read_from_that_clouds_lakebase_layer_state_not_variables(cloud):
+    code = hcl(ENV / "cells")
+    state = code[code.index('data "terraform_remote_state" "lakebase"') :].split("\n}\n")[0]
+    assert 'key    = "${local.geo}/lakebase-${each.key}"' in state
+    assert 'for cloud in ["aws", "azure"] : cloud if local.kinds[cloud] == "lakebase"' in state
+    outputs = hcl(ENV / "cells").split('output "tenant"')[0]
+    block = outputs[outputs.index(f"{cloud} = local.kinds"):]
+    for name in ("host", "port", "secret_ref"):
+        assert f'{name}' in block and f'local.lakebase["{cloud}"].{name}' in block
+
+
+def test_a_lakebase_cell_is_refused_unless_its_layer_says_private_link_and_the_key_are_both_set():
+    code = hcl(ENV / "cells")
+    block = code[code.index('resource "terraform_data" "lakebase"') :].split("\n}\n")[0]
+    assert "each.value.private_link == true && each.value.customer_managed_key == true" in block
+    assert "each.value.host != null && each.value.project_id != null" in block
+
+
+def test_no_databricks_credential_is_a_variable_or_a_value_in_the_cells_layer():
+    layer = ENV / "cells"
+    code = hcl(layer)
+    assert 'provider "databricks"' not in code and "databricks/databricks" not in code
+    for name in re.findall(r'^variable "([a-z_]+)"', code, flags=re.M):
+        assert not re.search(r"databricks|client_secret|oauth|token", name), name
+    assert "DATABRICKS_" not in code and "databricks_" not in code.replace("databricks_current", "")
+
+
+def test_the_cell_output_has_the_same_shape_whoever_runs_the_cell():
+    code = hcl(ENV / "cells")
+    outputs = (ENV / "cells" / "outputs.tf").read_text()
+    for cloud in ("aws", "azure"):
+        lake = outputs[outputs.index(f"{cloud} = local.kinds") :].split("} : {")[0]
+        for name in ("kind", "host", "port", "secret_ref", "nodes", "database_resource_id"):
+            assert re.search(rf"^\s+{name}\s+=", lake, flags=re.M), (cloud, name)
 
 
 def test_the_workspace_layers_still_need_the_account_secrets_even_for_a_cloud_that_is_not_lakebase():

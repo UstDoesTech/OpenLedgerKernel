@@ -3,10 +3,12 @@
 # while the architecture is tested: shared-CPU machines. They run on CPU credits. Do not copy
 # them into a production environment, where the module's size table applies (delete the
 # machine_sizes lines).
-# The one rule for each cloud's kind, shared with the workspace layers (modules/cell-kinds). It refuses
-# Lakebase where it is not offered. This layer cannot yet run a Lakebase cell: that comes with I-01wfc, which
-# reads the project from the Lakebase layer's state. Until then Lakebase is refused here, and every use of
-# a kind below reads the checked value, so nothing is made before the check passes.
+# The one rule for each cloud's kind, shared with the workspace and Lakebase layers (modules/cell-kinds). It
+# refuses Lakebase where it is not offered. A cloud whose kind is lakebase gets no cell module here: its
+# project is made by the lakebase-<cloud> layer, in the workspace the workspace-<cloud> layer made, and this
+# layer reads the project's host and port from that layer's state, so the credential that layer needs never
+# comes here. Each cloud's cell is gated by its own kind alone, so changing one cloud's kind replaces that
+# cell only. Every use of a kind below reads the checked value, so nothing is made before the check passes.
 module "kinds" {
   source = "../../../modules/cell-kinds"
 
@@ -20,8 +22,8 @@ resource "terraform_data" "kinds" {
 
   lifecycle {
     precondition {
-      condition     = !contains(values(module.kinds.kinds), "lakebase")
-      error_message = "This layer cannot yet run a Lakebase cell (I-01wfc). Use self_hosted or managed for every cloud, or wait for that task."
+      condition     = module.kinds.kinds["gcp"] != "lakebase"
+      error_message = "Lakebase is not run on Google Cloud: there is no workspace or Lakebase layer for it. Use self_hosted or managed for gcp."
     }
   }
 }
@@ -75,8 +77,46 @@ locals {
   }
 }
 
+# The Lakebase layers' outputs, read only for a cloud whose kind is lakebase. A cloud that is not has no such
+# state, and nothing is read.
+data "terraform_remote_state" "lakebase" {
+  for_each = toset([for cloud in ["aws", "azure"] : cloud if local.kinds[cloud] == "lakebase"])
+
+  backend = "s3"
+  config = {
+    bucket = var.state_bucket
+    key    = "${local.geo}/lakebase-${each.key}"
+    region = module.regions.aws[0]
+  }
+}
+
+locals {
+  lakebase = { for cloud, state in data.terraform_remote_state.lakebase : cloud => state.outputs }
+}
+
+# Refuses a Lakebase cell whose layer made no project, or whose workspace does not say it uses Private Link
+# and a customer-managed key. The lakebase layer refuses it too, through modules/postgres. This says it again
+# here, in terms of what was read, so a stale or missing state fails with a plain message.
+resource "terraform_data" "lakebase" {
+  for_each = local.lakebase
+
+  input = each.value.host
+
+  lifecycle {
+    precondition {
+      condition     = each.value.host != null && each.value.project_id != null
+      error_message = "The lakebase-${each.key} layer made no project. Apply it first, with this cloud's kind set to lakebase."
+    }
+    precondition {
+      condition     = each.value.private_link == true && each.value.customer_managed_key == true
+      error_message = "The lakebase-${each.key} layer says its workspace does not use both Private Link and a customer-managed key. Lakebase is not run without them."
+    }
+  }
+}
+
 module "cell_aws" {
   source = "../../../modules/postgres"
+  count  = local.kinds["aws"] == "lakebase" ? 0 : 1
 
   name                 = "${local.slug}-aws-001"
   tenant               = local.tenant
@@ -91,6 +131,7 @@ module "cell_aws" {
 
 module "cell_azure" {
   source = "../../../modules/postgres"
+  count  = local.kinds["azure"] == "lakebase" ? 0 : 1
 
   name                 = "${local.slug}-azure-001"
   tenant               = local.tenant
@@ -105,6 +146,7 @@ module "cell_azure" {
 
 module "cell_gcp" {
   source = "../../../modules/postgres"
+  count  = local.kinds["gcp"] == "lakebase" ? 0 : 1
 
   name                 = "${local.slug}-gcp-001"
   tenant               = local.tenant
@@ -140,4 +182,21 @@ resource "google_kms_crypto_key_iam_member" "cloud_sql" {
   crypto_key_id = local.cell_first.gcp.kms_key_id
   role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
   member        = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-cloud-sql.iam.gserviceaccount.com"
+}
+
+# The cells were single modules before they were gated by kind. These keep the state of a cell that
+# exists, so adding the count replaces nothing.
+moved {
+  from = module.cell_aws
+  to   = module.cell_aws[0]
+}
+
+moved {
+  from = module.cell_azure
+  to   = module.cell_azure[0]
+}
+
+moved {
+  from = module.cell_gcp
+  to   = module.cell_gcp[0]
 }

@@ -9,12 +9,12 @@ output "workspace_url" {
 }
 
 output "private_link" {
-  description = "True when public access is off and both private endpoints are made. The Lakebase cell reads this and refuses a workspace that does not say so (I-01vc)."
+  description = "True when public access is off and both private endpoints are made. The Lakebase cell reads this and refuses a workspace that does not say so (I-01wfb)."
   value       = !azurerm_databricks_workspace.this.public_network_access_enabled && azurerm_private_endpoint.workspace.id != "" && azurerm_private_endpoint.service_direct.id != ""
 }
 
 output "customer_managed_key" {
-  description = "True when the workspace's managed services data is encrypted with a customer-managed key. The Lakebase cell reads this and refuses a workspace that does not say so (I-01vc)."
+  description = "True when the workspace's managed services data is encrypted with a customer-managed key. The Lakebase cell reads this and refuses a workspace that does not say so (I-01wfb)."
   value       = azurerm_databricks_workspace.this.customer_managed_key_enabled && azurerm_databricks_workspace.this.managed_services_cmk_key_vault_key_id != null
 }
 

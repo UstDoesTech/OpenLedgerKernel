@@ -83,10 +83,11 @@ def test_it_stops_plainly_when_the_workspace_layer_made_no_workspace(cloud):
 def test_it_outputs_the_host_the_port_and_the_project_id_and_never_a_credential(cloud):
     code = hcl(layer(cloud))
     outputs = re.findall(r'^output "([a-z_]+)"', code, flags=re.M)
-    assert outputs == ["kind", "host", "port", "project_id", "private_link", "customer_managed_key"]
+    assert outputs == ["kind", "host", "port", "secret_ref", "project_id", "private_link", "customer_managed_key"]
     values = "\n".join(re.findall(r"^\s*value\s*=.*$", code, flags=re.M))
-    for forbidden in ("secret", "token", "password", "client_id"):
+    for forbidden in ("token", "password", "client_id"):
         assert forbidden not in values.lower(), forbidden
+    assert values.lower().count("secret") == 1 and "module.cell[*].secret_ref" in values, "only the reference, which names a principal and is no credential"
     for forbidden in ("client_secret", "DATABRICKS_", "databricks_token", "databricks_service_principal"):
         assert forbidden not in code, forbidden
 
