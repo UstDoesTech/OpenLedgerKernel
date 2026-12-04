@@ -64,7 +64,7 @@ The machine signs in as a service principal that exists inside a Databricks work
 2. I-01wa: move the environment to the UK geography. I-01vf: refuse Lakebase where it is not offered. S-08: the Databricks credential for the workflow (a person reviews).
 3. I-01wb, I-01wc, I-01wd: network and workspaces.
 4. I-01we: principals. K-24bd, K-24bj, K-24bk: the kernel's side.
-5. I-01wf, I-01vc: the cells layers and every mixture of kinds.
+5. I-01wfa to I-01wfe: the kinds, the Lakebase layers, the cells layer and every mixture of kinds. (I-01vc was folded into I-01wfc.)
 6. I-01wg (a person): apply the UK environment and retire the Europe one.
 
 ## Sources

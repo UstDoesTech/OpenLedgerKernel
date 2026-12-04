@@ -70,7 +70,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-115 of 137 tasks done.
+115 of 140 tasks done.
 
 ```mermaid
 flowchart LR
@@ -151,7 +151,11 @@ flowchart LR
   I_01wc["I-01wc<br/>Create the serverless Databricks workspace on AWS with Private Link and a customer-managed key"]
   I_01wd["I-01wd<br/>Create the Databricks workspace on Azure with Private Link and a customer-managed key"]
   I_01we["I-01we<br/>Create the Lakebase cell's service principal and its federation inside the workspace"]
-  I_01wf["I-01wf<br/>Run each cell as self-hosted, managed or Lakebase, in any mixture"]
+  I_01wfa["I-01wfa<br/>Accept lakebase as a cell kind, refuse it where it is not offered, and gate the workspace layers"]
+  I_01wfb["I-01wfb<br/>Make the lakebase-aws and lakebase-azure layers that make each Lakebase cell's project"]
+  I_01wfc["I-01wfc<br/>Let the cells layer run a cell as Lakebase by reading the project from state"]
+  I_01wfd["I-01wfd<br/>Make the lakebase-access-aws and lakebase-access-azure layers that make each cell's principal and permission"]
+  I_01wfe["I-01wfe<br/>Prove every mixture of cell kinds and document how to choose them"]
   I_01wh["I-01wh<br/>Create a Databricks account on each cloud and hold its credentials"]
   I_01wi["I-01wi<br/>Make the workspace-aws layer"]
   I_01wj["I-01wj<br/>Make the workspace-azure layer"]
@@ -202,7 +206,6 @@ flowchart LR
   I_01u["I-01u<br/>Publish the Postgres node image to each tenant repository"]
   I_01va["I-01va<br/>Europe cells layer, self-hosted cells for the first tenant"]
   I_01vb["I-01vb<br/>Europe cells layer, managed cells"]
-  I_01vc["I-01vc<br/>Cells layer, Lakebase cell"]
   I_01l["I-01l<br/>Root environment for the UK geo"]
   I_01f["I-01f<br/>Apply the infrastructure to the three UK accounts"]
   I_02["I-02<br/>Region-to-region latency measurement"]
@@ -326,8 +329,12 @@ flowchart LR
   I_01wd --> I_01we
   I_01wi --> I_01we
   I_01wj --> I_01we
-  I_01we --> I_01wf
-  I_01vf --> I_01wf
+  I_01we --> I_01wfa
+  I_01vf --> I_01wfa
+  I_01wfa --> I_01wfb
+  I_01wfb --> I_01wfc
+  I_01wfc --> I_01wfd
+  I_01wfd --> I_01wfe
   I_01wa --> I_01wh
   I_01wc --> I_01wi
   I_01wa --> I_01wi
@@ -336,7 +343,7 @@ flowchart LR
   I_01wa --> I_01wj
   S_08 --> I_01wj
   I_01wa --> I_01wg
-  I_01wf --> I_01wg
+  I_01wfe --> I_01wg
   I_01wh --> I_01wg
   I_01wi --> I_01wg
   I_01wj --> I_01wg
@@ -405,9 +412,6 @@ flowchart LR
   I_01u --> I_01va
   I_01kb --> I_01va
   I_01va --> I_01vb
-  I_01vb --> I_01vc
-  I_01vf --> I_01vc
-  I_01we --> I_01vc
   I_01e --> I_01l
   I_01kc --> I_01l
   I_01e --> I_01f
@@ -513,11 +517,15 @@ flowchart LR
 | **I-01wc** Create the serverless Databricks workspace on AWS with Private Link and a customer-managed key | Infrastructure | I-01wb, S-08 | D-26 | M | Agent | Done |
 | **I-01wd** Create the Databricks workspace on Azure with Private Link and a customer-managed key | Infrastructure | I-01wa, S-08 | D-26 | M | Agent | Done |
 | **I-01we** Create the Lakebase cell's service principal and its federation inside the workspace | Infrastructure | I-01wc, I-01wd, I-01wi, I-01wj | D-24, D-26, D-28 | M | Agent | Done |
-| **I-01wf** Run each cell as self-hosted, managed or Lakebase, in any mixture | Infrastructure | I-01we, I-01vf | D-25 | M | Agent | To do |
+| **I-01wfa** Accept lakebase as a cell kind, refuse it where it is not offered, and gate the workspace layers | Infrastructure | I-01we, I-01vf | D-25 | M | Agent | To do |
+| **I-01wfb** Make the lakebase-aws and lakebase-azure layers that make each Lakebase cell's project | Infrastructure | I-01wfa | D-26 | M | Agent | To do |
+| **I-01wfc** Let the cells layer run a cell as Lakebase by reading the project from state | Infrastructure | I-01wfb | D-25 | M | Agent | To do |
+| **I-01wfd** Make the lakebase-access-aws and lakebase-access-azure layers that make each cell's principal and permission | Infrastructure | I-01wfc | D-24, D-28 | M | Agent | To do |
+| **I-01wfe** Prove every mixture of cell kinds and document how to choose them | Infrastructure | I-01wfd | D-25 | S | Agent | To do |
 | **I-01wh** Create a Databricks account on each cloud and hold its credentials | Infrastructure | I-01wa | D-26 | S | Human | To do |
 | **I-01wi** Make the workspace-aws layer | Infrastructure | I-01wc, I-01wa, S-08 | D-26 | M | Agent | Done |
 | **I-01wj** Make the workspace-azure layer | Infrastructure | I-01wd, I-01wa, S-08 | D-26 | M | Agent | Done |
-| **I-01wg** Apply the UK environment and retire the Europe proving cells | Infrastructure | I-01wa, I-01wf, I-01wh, I-01wi, I-01wj | None | S | Human | To do |
+| **I-01wg** Apply the UK environment and retire the Europe proving cells | Infrastructure | I-01wa, I-01wfe, I-01wh, I-01wi, I-01wj | None | S | Human | To do |
 | **I-04a** Describe an environment's whole lifecycle in one committed file | Infrastructure | I-01vb | D-27 | S | Agent | Done |
 | **I-04b** Make every layer of a disposable environment destroyable and re-creatable at once | Infrastructure | I-04a | None | M | Agent | Done |
 | **I-04c** Stand up a whole environment with one dispatch | Infrastructure | I-04a, S-07 | D-27 | M | Agent | Done |
@@ -564,7 +572,6 @@ flowchart LR
 | **I-01u** Publish the Postgres node image to each tenant repository | Infrastructure | I-01t, I-01occ | None | M | Agent | Done |
 | **I-01va** Europe cells layer, self-hosted cells for the first tenant | Infrastructure | I-01u, I-01kb | None | M | Agent | Done |
 | **I-01vb** Europe cells layer, managed cells | Infrastructure | I-01va | None | M | Agent | Done |
-| **I-01vc** Cells layer, Lakebase cell | Infrastructure | I-01vb, I-01vf, I-01we | None | M | Agent | To do |
 | **I-01l** Root environment for the UK geo | Infrastructure | I-01e, I-01kc | None | M | Agent | To do |
 | **I-01f** Apply the infrastructure to the three UK accounts | Infrastructure | I-01e, I-01l | None | S | Human | To do |
 | **I-02** Region-to-region latency measurement | Infrastructure | I-01f, K-04, R-03 | D-14 | S | Agent | To do |
