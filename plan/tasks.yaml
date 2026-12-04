@@ -1488,7 +1488,7 @@ tasks:
   phase: P1
   workstream: K
   size: S
-  status: todo
+  status: done
   depends_on:
   - K-24ca
   - K-24bb
@@ -1501,7 +1501,7 @@ tasks:
   - docs/credentialed-workflows.md
   acceptance:
   - The same step ties the role to the Entra principal on Azure, the IAM user on Google Cloud and the Databricks role on Lakebase, with the same limits and tests as K-24ca for each.
-  notes: Split from K-24c, the last part of it. Edits a role and uses a credential, so it needs a person's review and a person runs it.
+  notes: Split from K-24c, the last part of it. Edits a role and uses a credential, so it needs a person's review and a person runs it. Lakebase was made by K-24bj. Azure and Google Cloud are made by the same step, Azure with `pgaadauth_create_principal_with_oid` for the machine identity's object id, and Google Cloud by finding and limiting the IAM user the infrastructure made. The administrator signs in with a short-lived access token on those two, which a person makes for the run.
   refs:
   - docs/credentialed-workflows.md
 - id: K-24d

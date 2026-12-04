@@ -352,16 +352,114 @@ fn a_failed_run_prints_no_host_role_password_or_token() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Runs the command and gives its exit status and everything it printed.
+fn managed_role(args: &[&str]) -> (bool, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ledger-pki"))
+        .args(args)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), text)
+}
+
 #[test]
-fn only_aws_is_supported_so_far_and_a_cloud_is_needed() {
-    for args in [
-        vec!["managed-role"],
-        vec!["managed-role", "--cloud", "azure", "--admin-file", "x"],
+fn a_cloud_is_needed_and_each_cloud_is_refused_without_what_ties_its_role() {
+    for (args, says) in [
+        (vec!["managed-role"], "--cloud is needed"),
+        (
+            vec!["managed-role", "--cloud", "lakebase", "--admin-file", "x"],
+            "--cloud is aws, azure or gcp",
+        ),
+        (
+            vec!["managed-role", "--cloud", "azure", "--admin-file", "x"],
+            "--object-id is needed for azure",
+        ),
+        (
+            vec!["managed-role", "--cloud", "gcp", "--admin-file", "x"],
+            "--role is needed for gcp",
+        ),
+        (
+            vec![
+                "managed-role",
+                "--cloud",
+                "gcp",
+                "--role",
+                "ledger_app",
+                "--admin-file",
+                "x",
+            ],
+            "a role, database or schema name is not allowed",
+        ),
+        (
+            vec![
+                "managed-role",
+                "--cloud",
+                "azure",
+                "--object-id",
+                "not-a-uuid",
+                "--admin-file",
+                "x",
+            ],
+            "an Entra object id is a lower case UUID",
+        ),
     ] {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ledger-pki"))
-            .args(&args)
-            .output()
-            .unwrap();
-        assert!(!out.status.success());
+        let (ok, text) = managed_role(&args);
+        assert!(!ok, "{args:?}");
+        assert!(text.contains(says), "{args:?}: {text}");
     }
+}
+
+#[test]
+fn a_failed_azure_or_google_cloud_run_prints_no_host_role_object_id_or_token() {
+    let dir = std::env::temp_dir().join(format!("pki-role-clouds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("admin");
+    let marker = "marker-token-7a2e";
+    std::fs::write(
+        &file,
+        format!(
+            "host=db-marker.internal port=1 user=marker_admin password={marker} dbname=postgres"
+        ),
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    for args in [
+        vec![
+            "managed-role",
+            "--cloud",
+            "azure",
+            "--object-id",
+            "1a1a1a1a-2b2b-4c3c-8d4d-5e5e5e5e5e5e",
+            "--admin-file",
+            file,
+        ],
+        vec![
+            "managed-role",
+            "--cloud",
+            "gcp",
+            "--role",
+            "ledger-api@my-project-1.iam",
+            "--admin-file",
+            file,
+        ],
+    ] {
+        let (ok, text) = managed_role(&args);
+        assert!(!ok);
+        for private in [
+            marker,
+            "db-marker",
+            "marker_admin",
+            "ledger_app",
+            "1a1a1a1a",
+            "ledger-api@my-project-1",
+        ] {
+            assert!(!text.contains(private), "the output has {private}");
+        }
+        assert!(text.contains("signing in as the administrator"), "{text}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }
