@@ -33,9 +33,6 @@ locals {
     "db-ca.crt",
     "users.json",
     "db-sign-in",
-    # A Lakebase cell only: the Databricks workspace, the service principal and the project's endpoint (K-24bd).
-    # It holds a client secret only when the account did not allow federation (decision D-28).
-    "db-oauth.json",
   ]
 
   secret_arguments = "${var.secret} ${join(" ", concat(local.secret_files, [for f in local.optional_secret_files : "optional:${f}"]))}"
@@ -47,6 +44,14 @@ locals {
   }[var.cloud]
 
   secrets_dir = "/run/secrets/api"
+
+  # A Lakebase cell only (K-24bd): a second cloud secret, which holds the one entry db-oauth.json, the Databricks
+  # workspace, the service principal's client id and secret and the project's endpoint. The machine reads it with
+  # the same identity, after the API secret, and writes the file beside the others. A cell that is not Lakebase has
+  # no such secret, and the units are exactly what they were. The file is not an entry of the API secret, because
+  # reading that secret removes any optional file it does not hold.
+  databricks_pre     = var.databricks_secret == "" ? "" : "ExecStartPre=/opt/ledger-api/report.sh fetch-databricks /opt/ledger-api/fetch-secrets.sh ${var.databricks_secret} db-oauth.json\n"
+  databricks_refresh = var.databricks_secret == "" ? "" : "\nExecStart=/opt/ledger-api/fetch-secrets.sh ${var.databricks_secret} db-oauth.json"
 
   # How often the machine reads its secret again. A rotation reaches the service within this and
   # the service's own check (30 seconds). The rotation job waits for both before it goes on.
@@ -138,6 +143,7 @@ locals {
       image                 = var.image
       login_arguments       = local.login_arguments
       secret_arguments      = local.secret_arguments
+      databricks_pre        = local.databricks_pre
       environment_arguments = join(" ", [for k, v in local.migrate_environment : "--env ${k}=${v}"])
       role_lines            = local.role_lines
     }) : ""
@@ -146,13 +152,15 @@ locals {
       image                 = var.image
       login_arguments       = local.login_arguments
       secret_arguments      = local.secret_arguments
+      databricks_pre        = local.databricks_pre
       public_port           = var.public_port
       internal_port         = var.internal_port
       environment_arguments = join(" ", [for k, v in merge(local.environment, local.proxy_environment) : "--env ${k}=${v}"])
       migration_lines       = "${local.migration_lines}${local.role_lines}"
     })
     refresh = templatefile("${path.module}/files/ledger-api-refresh.service.tpl", {
-      secret_arguments = local.secret_arguments
+      secret_arguments   = local.secret_arguments
+      databricks_refresh = local.databricks_refresh
     })
     timer = templatefile("${path.module}/files/ledger-api-refresh.timer.tpl", {
       every_minutes = local.refresh_minutes

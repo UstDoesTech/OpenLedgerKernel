@@ -53,7 +53,8 @@ def test_outputs_are_references_and_never_a_secret(cloud):
     # The AWS machine also gives its id, so a load balancer can send it traffic (K-23b).
     # The machine's identity is an output too, for the Lakebase federation policy to trust (I-01we): the
     # role's ARN and name on AWS, the managed identity's object id and tenant, and the role that reads one secret, on Azure. They name identities.
-    identity = {"aws": {"machine_role_arn", "machine_role_name"}, "azure": {"machine_principal_id", "machine_tenant_id", "secret_role_definition_id"}}.get(cloud, set())
+    # Both also name the secret a Lakebase cell's Databricks sign-in is kept in (K-24bd): a name, never a value.
+    identity = {"aws": {"machine_role_arn", "machine_role_name", "databricks_secret_name"}, "azure": {"machine_principal_id", "machine_tenant_id", "secret_role_definition_id", "databricks_secret_name"}}.get(cloud, set())
     expected = {"address", "secret_ref", "secret_files", "tls_terminates"} | ({"instance_id"} if cloud == "aws" else set()) | identity
     assert set(re.findall(r'^output "(\w+)"', text, re.M)) == expected
 
@@ -147,7 +148,10 @@ def test_every_file_the_environment_names_is_in_the_secret():
     files = listed("secret_files")
     optional = listed("optional_secret_files")
     named = set(re.findall(r'\$\{local\.secrets_dir\}/([\w.-]+)"', text))
-    assert named == files | optional
+    # db-oauth.json is in a second secret, which only a Lakebase cell has (K-24bd). It must not be an optional entry
+    # of the API secret: reading that secret removes an optional file the secret does not hold.
+    assert named == files | optional | {"db-oauth.json"}
+    assert "db-oauth.json" not in files | optional
     assert not files & optional
 
 

@@ -17,7 +17,7 @@ StandardOutput=journal+console
 StandardError=journal+console
 ExecStartPre=-/usr/bin/docker rm -f ${name}-migrate
 ExecStartPre=/opt/ledger-api/report.sh fetch-secrets /opt/ledger-api/fetch-secrets.sh ${secret_arguments}
-ExecStartPre=/opt/ledger-api/report.sh registry-login /opt/ledger-api/registry-login.sh ${login_arguments}
+${databricks_pre}ExecStartPre=/opt/ledger-api/report.sh registry-login /opt/ledger-api/registry-login.sh ${login_arguments}
 ExecStartPre=/opt/ledger-api/report.sh pull /usr/bin/docker pull ${image}
 # The same image as the API, run with the one word `migrate`. It gets the database's settings and
 # nothing else: no listener, no tokens, no certificates.

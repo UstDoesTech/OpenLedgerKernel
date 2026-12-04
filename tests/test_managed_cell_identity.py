@@ -91,22 +91,52 @@ BOOT = MODULES / "api-boot" / "main.tf"
 ENVS = ROOT / "infra" / "envs" / "uk"
 
 
-def test_the_boot_module_gives_the_service_and_the_migration_the_lakebase_sign_in_file_as_an_optional_entry():
+def test_the_boot_module_reads_a_second_secret_into_db_oauth_json_only_for_a_lakebase_cell():
     text = code(BOOT)
     optional = re.search(r"optional_secret_files = \[(.*?)\]", text, re.S).group(1)
     required = re.search(r"secret_files = \[(.*?)\]", text, re.S).group(1)
-    assert '"db-oauth.json"' in optional and "db-oauth" not in required, "a cell that is not Lakebase has no such entry"
+    assert "db-oauth" not in optional + required, "the file is not an entry of the API secret, whose read would remove it"
+    assert 'var.databricks_secret == "" ? ""' in text, "no second secret means no second fetch and no change to a unit"
+    assert "fetch-secrets.sh ${var.databricks_secret} db-oauth.json" in text
     env = re.search(r"  environment = \{(.*?)\n  \}", text, re.S).group(1)
     assert 'LEDGER_DB_OAUTH_FILE      = "${local.secrets_dir}/db-oauth.json"' in env
     migrate = re.search(r"migrate_environment = \{(.*?)\n  \}", text, re.S).group(1)
     assert "LEDGER_DB_OAUTH_FILE   = local.environment.LEDGER_DB_OAUTH_FILE" in migrate
+    files = BOOT.parent / "files"
+    assert "${databricks_pre}" in (files / "ledger-api.service.tpl").read_text()
+    assert "${databricks_pre}" in (files / "ledger-api-migrate.service.tpl").read_text()
+    assert "${databricks_refresh}" in (files / "ledger-api-refresh.service.tpl").read_text()
 
 
-def test_the_boot_module_writes_no_client_secret_and_the_file_is_read_from_the_cells_secret_only():
+def test_the_boot_module_holds_no_client_secret_only_a_reference_to_where_it_is_kept():
     text = code(BOOT)
-    assert "client_secret" not in text and "databricks" not in text.lower()
-    # The file's path is under the same secrets directory as every other entry, which only the machine's identity can read.
-    assert "/db-oauth.json" in text and "${local.secrets_dir}/db-oauth.json" in text
+    assert "client_secret" not in text and "databricks_service_principal" not in text
+    variable = code(BOOT.parent / "variables.tf")
+    block_ = variable[variable.index('variable "databricks_secret"') :].split("\n}\n")[0]
+    assert 'default     = ""' in block_ and "reference" in block_
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_a_lakebase_cell_reads_the_secret_the_access_layer_makes_under_the_name_the_api_module_decides(cloud):
+    api = code(API_AWS.parent / cloud / "main.tf")
+    assert "databricks_secret = var.lakebase" in api and f'databricks_secret_name = ' in api
+    outputs = code(API_AWS.parent / cloud / "outputs.tf")
+    assert "databricks_secret_name" in outputs and "value       = local.databricks_secret_name" in outputs
+    assert f"module.api_{cloud}.databricks_secret_name" in code(API_LAYER / "outputs.tf")
+    layer = code(ENVS / f"lakebase-access-{cloud}" / "main.tf")
+    assert "local.machine.databricks_secret_name" in layer
+    assert f'local.cells["{cloud}"].kind == "lakebase"' in code(API_LAYER / "main.tf")
+
+
+@pytest.mark.parametrize("cloud", ["aws", "azure"])
+def test_the_secret_holds_the_one_entry_the_machine_writes_as_the_sign_in_file(cloud):
+    module = code(MODULES / "databricks-principals" / cloud / "main.tf")
+    for field in ("workspace", "client_id", "client_secret", "endpoint"):
+        assert re.search(rf"{field}\s+= ", module), field
+    assert '"db-oauth.json" = jsonencode(' in module
+    assert "startswith(var.workspace_url" in module, "no sign-in file without a workspace address and an endpoint"
+    layer = code(ENVS / f"lakebase-access-{cloud}" / "main.tf")
+    assert "/branches/production/endpoints/primary" in layer and "local.workspace.workspace_url" in layer
 
 
 @pytest.mark.parametrize("cloud", ["aws", "azure"])

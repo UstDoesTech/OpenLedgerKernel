@@ -51,11 +51,14 @@ output "machines" {
     "aws" = {
       role_arn  = module.api_aws.machine_role_arn
       role_name = module.api_aws.machine_role_name
+
+      databricks_secret_name = module.api_aws.databricks_secret_name
     }
     "azure" = {
       principal_id              = module.api_azure.machine_principal_id
       tenant_id                 = module.api_azure.machine_tenant_id
       secret_role_definition_id = module.api_azure.secret_role_definition_id
+      databricks_secret_name    = module.api_azure.databricks_secret_name
     }
   }
 }

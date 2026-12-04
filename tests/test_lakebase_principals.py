@@ -190,7 +190,7 @@ def test_the_fallback_secret_is_never_an_output_or_a_variable_and_has_one_use(cl
     assert "fallback" not in outputs and "client_secret" not in outputs and ".secret" not in outputs
     assert len(re.findall(r"databricks_service_principal_secret\.fallback\[0\]\.secret", code)) == 1, "its one use is the store"
     variables = {l[0] for l, _ in blocks(code, "variable")}
-    assert not any(re.search(r"secret|token|password", v) for v in variables - {"machine_secret_role_definition_id"})
+    assert not any(re.search(r"secret|token|password", v) for v in variables - {"machine_secret_role_definition_id", "secret_name"})
     assert not list((PRINCIPALS / cloud).glob("*.tfvars"))
     for forbidden in ("random_password", "databricks_token", "local_file", "output_file", "null_resource", "local-exec"):
         assert forbidden not in code, forbidden
@@ -207,7 +207,8 @@ def test_the_only_secret_in_state_is_the_one_client_secret_per_module():
 def test_the_aws_machine_may_read_the_fallback_secret_and_nothing_more():
     policy = next(b for l, b in blocks(hcl(PRINCIPALS / "aws"), "data") if l == ["aws_iam_policy_document", "client"])
     assert 'actions   = ["secretsmanager:GetSecretValue"]' in policy
-    assert "resources = [aws_secretsmanager_secret.client[0].arn]" in policy
+    # The machine reads the secret by name, so the policy takes the secret's own ARN with any suffix (K-24bd).
+    assert 'resources = [replace(aws_secretsmanager_secret.client[0].arn, "/-[A-Za-z0-9]{6}$/", "-??????")]' in policy
     assert "role   = var.machine_role_name" in one("aws", "aws_iam_role_policy", "client")
     assert "kms_key_id              = var.kms_key_arn" in one("aws", "aws_secretsmanager_secret", "client")
 
