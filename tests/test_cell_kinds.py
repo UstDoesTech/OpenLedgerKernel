@@ -207,3 +207,62 @@ def test_the_workspace_layers_still_need_the_account_secrets_even_for_a_cloud_th
         variables = (ENV / f"workspace-{cloud}" / "variables.tf").read_text()
         block = variables[variables.index('variable "owner_email"') :].split("\n}\n")[0]
         assert not re.search(r"^\s*default\s*=", block, flags=re.M)
+
+
+# ---- every mixture across every layer that reads a kind (I-01wfe) -------------------------------------
+
+LAKEBASE_LAYERS = ("workspace", "lakebase", "lakebase-access")
+
+
+def made(mix):
+    """What each layer makes for a mixture of kinds, from the rule and the gating the layers use."""
+    kinds, refused = rule("uk", "self_hosted", dict(zip(CLOUDS, mix)))
+    if refused or kinds["gcp"] == "lakebase":
+        return None  # a layer stops before it makes anything
+    out = {"cells": {c: kinds[c] != "lakebase" for c in CLOUDS}}
+    for prefix in LAKEBASE_LAYERS:
+        for cloud in ("aws", "azure"):
+            out[f"{prefix}-{cloud}"] = kinds[cloud] == "lakebase"
+    return out
+
+
+def gating(layer: str, cloud: str) -> str:
+    """The expression that decides whether a layer makes anything for a cloud, read from its HCL."""
+    code = hcl(ENV / layer)
+    if layer == "cells":
+        call = code[code.index(f'module "cell_{cloud}"') :].split("\n}\n")[0]
+        return re.search(r"count\s*=\s*(.+)", call).group(1).strip()
+    return re.search(r"enabled\s*=\s*(module\.kinds\.lakebase\[\"\w+\"\])", code).group(1)
+
+
+def test_every_layer_that_reads_a_kind_reads_it_from_the_one_module_and_for_its_own_cloud():
+    for prefix in LAKEBASE_LAYERS:
+        for cloud in ("aws", "azure"):
+            assert gating(f"{prefix}-{cloud}", cloud) == f'module.kinds.lakebase["{cloud}"]', (prefix, cloud)
+    for cloud in CLOUDS:
+        assert gating("cells", cloud) == f'local.kinds["{cloud}"] == "lakebase" ? 0 : 1', cloud
+    # No layer other than these reads a kind at all.
+    readers = {p.name for p in ENV.iterdir() if p.is_dir() and "cell_kinds" in hcl(p)}
+    assert readers == {"cells", *(f"{p}-{c}" for p in LAKEBASE_LAYERS for c in ("aws", "azure"))}
+
+
+@pytest.mark.parametrize("mix", list(itertools.product(KINDS, repeat=3)), ids=lambda m: "-".join(m))
+def test_every_mixture_makes_what_its_kinds_need_and_nothing_else(mix):
+    plan = made(mix)
+    lake = [c for c, k in zip(CLOUDS, mix) if k == "lakebase"]
+    if plan is None:
+        # Refused: Google Cloud has no Lakebase layer, and a region without Lakebase is refused by the module.
+        assert "gcp" in lake or rule("uk", "self_hosted", dict(zip(CLOUDS, mix)))[1]
+        return
+    for cloud in ("aws", "azure"):
+        on = cloud in lake
+        # A Lakebase cloud has a workspace, a project and a principal and no cell module; any other has the cell module alone.
+        assert plan[f"workspace-{cloud}"] == plan[f"lakebase-{cloud}"] == plan[f"lakebase-access-{cloud}"] == on
+        assert plan["cells"][cloud] is (not on)
+    assert plan["cells"]["gcp"] is True
+    assert sum(plan[n] for n in plan if n != "cells") == 3 * len(lake), "one workspace, project and principal layer per Lakebase cloud"
+
+
+def test_the_mixtures_the_uk_accepts_are_exactly_those_with_no_gcp_lakebase_cell():
+    accepted = [m for m in itertools.product(KINDS, repeat=3) if made(m) is not None]
+    assert len(accepted) == 18 and all(m[2] != "lakebase" for m in accepted)

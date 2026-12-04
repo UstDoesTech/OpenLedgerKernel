@@ -63,3 +63,8 @@ Machine sizes in the layers are the module defaults. Pass smaller, burstable siz
 ## Who applies
 
 Applying changes real cloud accounts, so a person does it: from their own shell, or through the `infra-apply` workflow, which is guarded for a public repository and described in [`credentialed-workflows.md`](credentialed-workflows.md). The repository's other CI only formats, validates and lints (`.github/workflows/infra.yml`) and holds no cloud credentials.
+
+## Cell kinds
+
+A cloud's cell is `self_hosted`, `managed` or `lakebase`, set per cloud with `cell_kinds`, and any mixture works except Lakebase on Google Cloud. The cells layer makes self-hosted and managed cells. A Lakebase cell is made by the `workspace-<cloud>`, `lakebase-<cloud>` and `lakebase-access-<cloud>` layers, and the cells layer reads it from state. See `infra/envs/README.md` for how to choose and how to move a cloud between kinds.
+
