@@ -17,3 +17,8 @@ output "tls_terminates" {
   description = "Where TLS ends: the service."
   value       = module.boot.tls_terminates
 }
+
+output "database_user" {
+  description = "The IAM database user of the machine's service account on a managed cell: the name the service signs in as. Null for a self-hosted cell. A name, not a credential."
+  value       = one(google_sql_user.database[*].name)
+}

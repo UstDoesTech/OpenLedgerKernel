@@ -36,8 +36,14 @@ def test_module_structure(form):
 def test_outputs_are_host_port_and_secret_reference_only(form):
     text = code(MODULE / form / "outputs.tf")
     # Only a form the platform runs has nodes whose certificates someone must issue (K-20a).
-    # The AWS managed form also names its cluster, as an identifier an IAM policy needs (K-24ba).
-    expected = {"host", "port", "secret_ref"} | ({"nodes"} if form.endswith("-self-hosted") else set()) | ({"resource_id"} if form == "aws-managed" else set())
+    # The AWS managed form also names its cluster, as an identifier an IAM policy needs (K-24ba),
+    # and the Google Cloud managed form its instance, which an IAM database user needs (K-24bc).
+    expected = (
+        {"host", "port", "secret_ref"}
+        | ({"nodes"} if form.endswith("-self-hosted") else set())
+        | ({"resource_id"} if form == "aws-managed" else set())
+        | ({"instance_name"} if form == "gcp-managed" else set())
+    )
     assert set(re.findall(r'^output "(\w+)"', text, re.M)) == expected
 
 

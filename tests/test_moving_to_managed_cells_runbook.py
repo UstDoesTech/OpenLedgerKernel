@@ -80,11 +80,14 @@ def test_the_status_table_matches_what_the_code_does():
     assert re.search(r"REGIONAL = \{\s*\"aws\":", script) and script.count('": "https://') == 1
     assert "a managed database in {cloud} has no public CA bundle this run can fetch yet" in script
     assert "a managed database in azure has no public CA bundle this run can fetch yet" in TEXT
-    # Only AWS has the sign-in grant, and the managed Azure and Google Cloud modules have none.
+    # AWS and Google Cloud have the sign-in grant (K-24ba, K-24bc), and the Azure module has none yet.
     aws = (ROOT / "infra" / "modules" / "api" / "aws" / "main.tf").read_text()
     assert "rds-db:connect" in aws
-    for cloud in ["azure", "gcp"]:
-        assert "database_resource_id" not in (ROOT / "infra" / "modules" / "api" / cloud / "variables.tf").read_text()
+    gcp = (ROOT / "infra" / "modules" / "api" / "gcp" / "main.tf").read_text()
+    assert "CLOUD_IAM_SERVICE_ACCOUNT" in gcp and "roles/cloudsql.instanceUser" in gcp
+    assert "database_resource_id" in (ROOT / "infra" / "modules" / "api" / "gcp" / "variables.tf").read_text()
+    assert "database_resource_id" not in (ROOT / "infra" / "modules" / "api" / "azure" / "variables.tf").read_text()
+    assert "| Yes | Not yet | Yes |" in TEXT.split("The API machine's right to sign in")[1].split("\n")[0] + " |"
     # The cell kind is one setting: each cell module reads it.
     cells = (ROOT / "infra" / "envs" / "uk" / "cells" / "cells.tf").read_text()
     assert cells.count("provider_kind        = local.kinds[") == 3

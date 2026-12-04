@@ -39,7 +39,7 @@ locals {
       port                 = one(module.cell_gcp[*].port)
       secret_ref           = one(module.cell_gcp[*].secret_ref)
       nodes                = one(module.cell_gcp[*].nodes)
-      database_resource_id = null
+      database_resource_id = one(module.cell_gcp[*].database_resource_id)
     }
   }
 }
@@ -74,6 +74,8 @@ output "cells" {
       port       = local.cell.gcp.port
       secret_ref = local.cell.gcp.secret_ref
       nodes      = local.cell.gcp.nodes
+      # Only a managed cell has one. The API layer names it in the machine's sign-in grant.
+      database_resource_id = local.cell.gcp.database_resource_id
     }
   }
 }
