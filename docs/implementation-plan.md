@@ -480,7 +480,7 @@ flowchart LR
 | **T-02** Real network fault injection | Testing and fault injection | T-01, C-02 | None | M | Agent | Done |
 | **K-08** Node-side lease guard | Ledger kernel | C-02, T-02 | None | S | Agent | Done |
 | **K-09** Recover cross-cell journals by current home | Ledger kernel | T-03 | None | S | Agent | Done |
-| **K-10** Generalise the ledger kernel's vocabulary | Ledger kernel | T-03 | None | M | Agent | To do |
+| **K-10** Generalise the ledger kernel's vocabulary | Ledger kernel | T-03 | None | M | Agent | In progress |
 | **K-11** Write path skeleton, the API service and opening accounts | Ledger kernel | K-03, K-08 | None | M | Agent | Done |
 | **K-12** Write path skeleton, transfers over HTTP | Ledger kernel | K-11, K-04, K-05 | None | M | Agent | Done |
 | **K-14** Write path skeleton, cells call each other for cross-cell transfers | Ledger kernel | K-12 | None | M | Agent | Done |
