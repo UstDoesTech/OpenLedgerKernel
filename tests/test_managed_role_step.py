@@ -171,7 +171,8 @@ def test_the_google_cloud_fetch_script_makes_the_token_in_memory_and_puts_it_on_
     assert 'owner="${LEDGER_API_SECRETS_OWNER:-10001:10001}"' in script
     assert "user=${administrator%.gserviceaccount.com}" in script
     # The administrator is the one name that script is given, and Cloud SQL's user for it drops the suffix.
-    assert "gserviceaccount.com" in (ROOT / "infra" / "modules" / "postgres" / "gcp-managed" / "main.tf").read_text()
+    managed = (ROOT / "infra" / "modules" / "postgres" / "gcp-managed" / "main.tf").read_text()
+    assert re.search(r'trimsuffix\(var\.administrator_email, "\.gserviceaccount\.com"\)', managed)
 
 
 def test_the_google_cloud_unit_is_the_same_unit_and_names_the_iam_user_to_limit():
