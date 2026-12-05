@@ -250,6 +250,7 @@ module "api_azure" {
   key_vault_id                 = local.private_access.azure_key_vault_id
   lakebase                     = try(local.cells["azure"].kind == "lakebase", false)
   database_resource_id         = try(local.cells["azure"].kind == "managed" ? local.cells["azure"].database_resource_id : null, null)
+  create_database_role         = var.create_database_role
   tenant_id                    = data.azurerm_client_config.current.tenant_id
   disk_encryption_set_id       = local.cell_first.azure.disk_encryption_set_id
   administrator_ssh_public_key = var.administrator_ssh_public_key

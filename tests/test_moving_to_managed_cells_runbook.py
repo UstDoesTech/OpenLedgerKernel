@@ -97,7 +97,7 @@ def test_the_status_table_matches_what_the_code_does():
     assert "| Yes | Yes | Yes |" in TEXT.split("The API machine's right to sign in")[1].split("\n")[0] + " |"
     # Only AWS has the unit that runs the role step from the machine (K-24cc), so Azure and Google Cloud say so.
     unit = TEXT.split("The one-off unit that runs that step from the API machine")[1].split("\n")[0] + " |"
-    assert "| Yes | Not yet | Yes |" in unit  # AWS and Google Cloud (K-24cd); Azure is K-24cda
+    assert "| Yes | Yes | Yes |" in unit  # AWS (K-24cc), Google Cloud (K-24cd), Azure (K-24cda)
     # The cell kind is one setting: each cell module reads it.
     cells = (ROOT / "infra" / "envs" / "uk" / "cells" / "cells.tf").read_text()
     assert cells.count("provider_kind        = local.kinds[") == 3
@@ -211,8 +211,6 @@ def test_what_differs_for_azure_and_google_cloud_names_only_settings_files_and_c
     # The CA read for Google Cloud, and the roots checked for Azure.
     assert "AZURE_ROOTS" in (ROOT / "scripts" / "fetch_database_ca.py").read_text()
     assert "thumbprint" in section
-    # What is still not built is named, as a task that exists and is not done.
-    plan = yaml.safe_load((ROOT / "plan" / "tasks.yaml").read_text())
-    task = {t["id"]: t for t in (plan["tasks"] if isinstance(plan, dict) else plan)}["K-24cda"]
-    assert "K-24cda" in section and task["status"] != "done"
+    # Azure's unit is built (K-24cda) and the page says its grant is the widest and unproven.
+    assert "Step 6 has a unit on every cloud" in section and "has not been run on a real server" in section
     assert "`create_database_role`" in section and "gcp" in (ROOT / "infra" / "modules" / "api-boot" / "variables.tf").read_text()

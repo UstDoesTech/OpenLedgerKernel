@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BOOT = ROOT / "infra" / "modules" / "api-boot"
 API_AWS = ROOT / "infra" / "modules" / "api" / "aws"
 API_GCP = ROOT / "infra" / "modules" / "api" / "gcp"
+API_AZURE = ROOT / "infra" / "modules" / "api" / "azure"
 LAYER = ROOT / "infra" / "envs" / "uk" / "api"
 
 
@@ -16,12 +17,10 @@ def tf(path):
 
 
 def test_the_step_is_off_by_default_at_every_level():
-    for path, name in ((BOOT, "create_database_role"), (API_AWS, "create_database_role"), (API_GCP, "create_database_role"), (LAYER, "create_database_role")):
+    for path, name in ((BOOT, "create_database_role"), (API_AWS, "create_database_role"), (API_GCP, "create_database_role"), (API_AZURE, "create_database_role"), (LAYER, "create_database_role")):
         text = tf(path / "variables.tf")
         block = re.search(rf'variable "{name}" \{{(.*?)\n\}}', text, re.S).group(1)
         assert re.search(r"default\s+= false", block), path
-    # Azure does not take it yet (K-24cda), so its machines cannot get the step.
-    assert "create_database_role" not in (ROOT / "infra" / "modules" / "api" / "azure" / "variables.tf").read_text()
 
 
 def test_the_unit_and_the_fetch_script_exist_only_when_the_step_is_on():
@@ -33,14 +32,15 @@ def test_the_unit_and_the_fetch_script_exist_only_when_the_step_is_on():
     assert 'role_lines = var.create_database_role ? "Requires=ledger-api-managed-role.service' in main
 
 
-def test_only_aws_and_google_cloud_can_have_it_and_it_needs_the_secret_reference():
+def test_only_aws_google_cloud_and_azure_can_have_it_and_it_needs_the_secret_reference():
     v = tf(BOOT / "variables.tf")
-    assert 'condition     = !var.create_database_role || contains(["aws", "gcp"], var.cloud)' in v
+    assert 'condition     = !var.create_database_role || contains(["aws", "gcp", "azure"], var.cloud)' in v
     assert 'condition     = !var.create_database_role || var.administrator_secret != ""' in v
     a = tf(API_AWS / "variables.tf")
     assert "!var.create_database_role || (var.administrator_secret_arn != null && var.database_resource_id != null)" in a
     g = tf(API_GCP / "variables.tf")
     assert "!var.create_database_role || (var.administrator_email != null && var.database_resource_id != null)" in g
+    assert "!var.create_database_role || var.database_resource_id != null" in tf(API_AZURE / "variables.tf")
 
 
 def test_the_machines_role_may_read_the_administrators_secret_only_while_the_step_is_on_and_only_that_secret():
@@ -107,7 +107,9 @@ def test_the_layer_names_the_cells_secret_only_for_a_managed_aws_cell_and_the_ad
     aws = re.search(r'module "api_aws" \{(.*?)\n\}', layer, re.S).group(1)
     assert "create_database_role      = var.create_database_role" in aws
     assert 'local.cells["aws"].kind == "managed" ? local.cells["aws"].secret_ref : null' in aws
-    assert "create_database_role" not in re.search(r'module "api_azure" \{(.*?)\n\}', layer, re.S).group(1)
+    azure = re.search(r'module "api_azure" \{(.*?)\n\}', layer, re.S).group(1)
+    assert "create_database_role         = var.create_database_role" in azure
+    assert "administrator" not in azure.replace("administrator_ssh_public_key", "")  # nothing names an administrator
     gcp = re.search(r'module "api_gcp" \{(.*?)\n\}', layer, re.S).group(1)
     assert "create_database_role    = var.create_database_role" in gcp
     assert 'local.cells["gcp"].kind == "managed" ? trimprefix(local.cells["gcp"].secret_ref, "gcp-iam:") : null' in gcp
@@ -194,3 +196,56 @@ def test_no_google_cloud_output_or_value_holds_the_administrators_token():
         text = tf(path)
         assert not re.search(r"password\s*=", text), path
     assert "administrator" not in tf(API_GCP / "outputs.tf")
+
+
+# K-24cda: Azure.
+
+def test_the_machine_is_an_administrator_of_the_server_only_while_the_step_is_on_and_only_of_that_server():
+    text = tf(API_AZURE / "main.tf")
+    res = re.search(r'resource "azurerm_postgresql_flexible_server_active_directory_administrator" "machine" \{(.*?)\n\}', text, re.S).group(1)
+    assert "count = var.create_database_role ? 1 : 0" in res
+    assert "server_name         = local.server.name" in res and "resource_group_name = local.server.group" in res
+    assert "object_id           = azurerm_linux_virtual_machine.api.identity[0].principal_id" in res
+    assert 'principal_name      = var.name' in res and 'principal_type      = "ServicePrincipal"' in res
+    # The server is the one the cell's resource id names, and nothing else is administered.
+    assert 'regex("^/subscriptions/[^/]+/resourceGroups/(?P<group>[^/]+)/providers/Microsoft\\\\.DBforPostgreSQL/flexibleServers/(?P<name>[^/]+)$", var.database_resource_id)' in text
+    assert text.count("azurerm_postgresql_flexible_server_active_directory_administrator") == 1
+    # It is removed again when the setting is off, because it is a counted resource of this module.
+    boot = re.search(r'module "boot" \{(.*?)\n\}', text, re.S).group(1)
+    assert "create_database_role = var.create_database_role" in boot
+    assert 'administrator_secret = var.create_database_role ? var.name : ""' in boot
+
+
+def test_the_azure_fetch_script_signs_in_as_the_machine_in_memory_and_prints_nothing_secret():
+    script = (BOOT / "files" / "fetch-administrator-azure.sh").read_text()
+    assert "dir=/run/ledger-administrator" in script and "umask 077" in script
+    assert re.search(r"resource=https%3A%2F%2Fossrdbms-aad\.database\.windows\.net\"", script) and "-H Metadata:true" in script
+    assert 'secrets/db.conn' in script and "> /etc/ledger-api" not in script and "write-secrets.sh" not in script
+    assert "<<CONNECTION" in script and "set -x" not in script and "xtrace" not in script
+    assert not re.search(r"curl[^\n]*\$password", script)
+    for line in script.splitlines():
+        if re.match(r"\s*(echo|printf)\b", line) or "|| { echo" in line or "&& { echo" in line:
+            if line.strip().startswith("printf '%s\\n' \"$object_id\""):
+                continue  # writes the object id to its own file, which only the unit's container reads
+            assert ">&2" in line, line
+            for quoted in re.findall(r'echo "([^"]*)"', line):
+                assert "$" not in quoted.replace("$attempt", ""), line
+    # The object id is read from the token's own claim and checked, and its file is private and the image user's.
+    assert "jq -r .oid" in script and "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" in script
+    assert script.index('chmod 0400 "$dir/object-id"') < script.index('chown "$owner" "$dir/object-id"')
+    assert script.index('chmod 0400 "$dir/admin.conn.new"') < script.index('mv "$dir/admin.conn.new"')
+    assert 'owner="${LEDGER_API_SECRETS_OWNER:-10001:10001}"' in script
+    assert 'user=$user' in script and 'user="$1"' in script
+
+
+def test_the_azure_unit_reads_the_object_id_from_the_units_own_file_and_the_command_prints_none_of_it():
+    main = tf(BOOT / "main.tf")
+    assert 'var.cloud == "azure" ? merge(local.role_environment_role' in main
+    assert 'LEDGER_APPLICATION_OBJECT_ID_FILE = "/run/administrator/object-id"' in main
+    # That directory is the one only the unit's container mounts, and the API's never does.
+    unit = (BOOT / "files" / "ledger-api-managed-role.service.tpl").read_text()
+    assert "--volume /run/ledger-administrator:/run/administrator:ro" in unit
+    for other in ("ledger-api.service.tpl", "ledger-api-migrate.service.tpl", "ledger-api-refresh.service.tpl"):
+        assert "OBJECT_ID" not in (BOOT / "files" / other).read_text()
+    api = (ROOT / "crates" / "api" / "src" / "main.rs").read_text()
+    assert "LEDGER_APPLICATION_OBJECT_ID_FILE" in api

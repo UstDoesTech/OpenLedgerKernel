@@ -1024,3 +1024,80 @@ async fn the_normal_start_never_changes_the_schema_and_still_says_to_migrate_fir
         .get(0);
     assert!(!made, "the start must not make the schema");
 }
+
+#[test]
+fn managed_role_on_azure_and_google_cloud_asks_for_what_ties_the_role_and_prints_none_of_it() {
+    let dir = std::env::temp_dir().join(format!("ledger-api-role-clouds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let admin = dir.join("admin.conn");
+    std::fs::write(
+        &admin,
+        format!(
+            "host=db-marker.internal port=1 user=marker_admin {}=marker-secret dbname=postgres",
+            "password"
+        ),
+    )
+    .unwrap();
+    let admin = admin.to_str().unwrap();
+    // The object id file holds something that is not an id: it is refused and never quoted.
+    let bad_id = dir.join("object-id");
+    std::fs::write(&bad_id, "marker-not-an-object-id\n").unwrap();
+    for (pairs, says) in [
+        // Azure with no object id and no file.
+        (
+            vec![("LEDGER_DB_SIGN_IN", "azure_entra")],
+            "LEDGER_APPLICATION_OBJECT_ID",
+        ),
+        // Azure with a file that cannot be read.
+        (
+            vec![
+                ("LEDGER_DB_SIGN_IN", "azure_entra"),
+                (
+                    "LEDGER_APPLICATION_OBJECT_ID_FILE",
+                    "/nonexistent/object-id",
+                ),
+            ],
+            "LEDGER_APPLICATION_OBJECT_ID",
+        ),
+        // Azure with a file that does not hold an object id.
+        (
+            vec![
+                ("LEDGER_DB_SIGN_IN", "azure_entra"),
+                (
+                    "LEDGER_APPLICATION_OBJECT_ID_FILE",
+                    bad_id.to_str().unwrap(),
+                ),
+            ],
+            "an Entra object id is a lower case UUID",
+        ),
+        // Google Cloud has no default role, because only the IAM user works.
+        (
+            vec![("LEDGER_DB_SIGN_IN", "gcp_iam")],
+            "LEDGER_APPLICATION_ROLE to the IAM user",
+        ),
+        // And a role that is not an IAM user is refused with no connection made.
+        (
+            vec![
+                ("LEDGER_DB_SIGN_IN", "gcp_iam"),
+                ("LEDGER_APPLICATION_ROLE", "ledger_app"),
+            ],
+            "a role, database or schema name is not allowed",
+        ),
+    ] {
+        let mut all = vec![("LEDGER_ADMIN_DB_FILE", admin)];
+        all.extend(pairs);
+        let (code, said) = ran(&["managed-role"], &all);
+        assert_eq!(code, Some(2), "{said}");
+        assert!(said.contains(says), "{says}: {said}");
+        for private in [
+            "marker-secret",
+            "db-marker",
+            "marker_admin",
+            "marker-not-an-object-id",
+            "/nonexistent",
+        ] {
+            assert!(!said.contains(private), "{said}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}

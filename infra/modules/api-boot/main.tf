@@ -106,9 +106,14 @@ locals {
     LEDGER_DB_SIGN_IN_FILE = local.environment.LEDGER_DB_SIGN_IN_FILE
     LEDGER_ADMIN_DB_FILE   = "/run/administrator/admin.conn"
   }
-  role_environment = var.application_role == "" ? local.role_environment_base : merge(local.role_environment_base, {
+  # On Azure the machine's object id is not known when this is made, so the unit writes it to a file
+  # next to the administrator's connection and the command reads it from there (K-24cda).
+  role_environment_role = var.application_role == "" ? local.role_environment_base : merge(local.role_environment_base, {
     LEDGER_APPLICATION_ROLE = var.application_role
   })
+  role_environment = var.cloud == "azure" ? merge(local.role_environment_role, {
+    LEDGER_APPLICATION_OBJECT_ID_FILE = "/run/administrator/object-id"
+  }) : local.role_environment_role
 
   # With the step on, the schema step and the API wait for it and do not start if it fails.
   role_lines = var.create_database_role ? "Requires=ledger-api-managed-role.service\nAfter=ledger-api-managed-role.service\n" : ""
