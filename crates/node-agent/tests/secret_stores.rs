@@ -576,3 +576,168 @@ fn a_new_machines_identity_may_take_a_few_tries_to_be_recognised() {
         "it gives up after the attempts"
     );
 }
+
+// ---- one entry of the API secret (K-19da) ------------------------------------------------------
+
+mod api_secret {
+    use super::*;
+    use node_agent::entry::{ApiSecret, EntryError};
+    use node_agent::store::FileStore;
+
+    const OTHERS: &str = r#"{"ca.crt":"CA-MARKER","db.conn":"old","tokens.json":"TOKENS-MARKER"}"#;
+
+    /// Every entry but `db.conn` is as it was, and `db.conn` is the new value.
+    fn assert_set(text: &str) {
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(v["db.conn"], "new-connection");
+        assert_eq!(v["ca.crt"], "CA-MARKER");
+        assert_eq!(v["tokens.json"], "TOKENS-MARKER");
+        assert_eq!(v.as_object().unwrap().len(), 3);
+    }
+
+    #[test]
+    fn the_file_store_sets_one_entry_and_keeps_the_rest() {
+        let dir = std::env::temp_dir().join(format!("ledger-entry-{}", std::process::id()));
+        let store = FileStore::new(&dir);
+        store.put("cell-a-api", OTHERS).unwrap();
+        let secret = ApiSecret::new(&store, "cell-a-api");
+        secret.check_writable().unwrap();
+        secret.set("db.conn", "new-connection").unwrap();
+        assert_set(&store.get("cell-a-api").unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn aws_sets_one_entry_and_keeps_the_rest() {
+        let held: Held = Arc::new(Mutex::new(Some(OTHERS.to_string())));
+        let (address, _) = serve(aws_fake(held.clone()));
+        let store = AwsSecretsManager::with_endpoints(
+            real_http(),
+            parse_aws(ARN).unwrap(),
+            AwsEndpoints {
+                metadata: address.clone(),
+                secrets: Some(address),
+            },
+            || 1_440_938_160,
+        );
+        let secret = ApiSecret::new(&store, ARN);
+        secret.check_writable().unwrap();
+        secret.set("db.conn", "new-connection").unwrap();
+        assert_set(&held.lock().unwrap().clone().unwrap());
+    }
+
+    #[test]
+    fn azure_sets_one_entry_and_keeps_the_rest() {
+        let held: Held = Arc::new(Mutex::new(Some(OTHERS.to_string())));
+        let (address, _) = serve(azure_fake(held.clone()));
+        let store = AzureKeyVault::with_endpoints(
+            real_http(),
+            parse_azure(AZURE).unwrap(),
+            AzureEndpoints {
+                metadata: address.clone(),
+                vault: Some(address),
+            },
+        );
+        let secret = ApiSecret::new(&store, AZURE);
+        secret.check_writable().unwrap();
+        secret.set("db.conn", "new-connection").unwrap();
+        assert_set(&held.lock().unwrap().clone().unwrap());
+    }
+
+    #[test]
+    fn google_cloud_sets_one_entry_and_keeps_the_rest() {
+        let held: Held = Arc::new(Mutex::new(Some(OTHERS.to_string())));
+        let (address, _) = serve(gcp_fake(held.clone()));
+        let store = GcpSecretManager::with_endpoints(
+            real_http(),
+            parse_gcp(GCP).unwrap(),
+            GcpEndpoints {
+                metadata: address.clone(),
+                secrets: address,
+            },
+        );
+        let secret = ApiSecret::new(&store, GCP);
+        secret.check_writable().unwrap();
+        secret.set("db.conn", "new-connection").unwrap();
+        assert_set(&held.lock().unwrap().clone().unwrap());
+    }
+
+    /// A store whose writes are refused, or lost, or overwritten by another writer.
+    struct Odd {
+        text: Mutex<String>,
+        mode: &'static str,
+    }
+    impl SecretStore for Odd {
+        fn put(&self, _: &str, value: &str) -> Result<(), StoreError> {
+            match self.mode {
+                "refuse" => Err(StoreError::Write("Secrets Manager answered 403".into())),
+                "lose" => Ok(()),
+                // Another writer's version, without our entry, lands after ours.
+                _ => {
+                    let mut v: serde_json::Value = serde_json::from_str(value).unwrap();
+                    v.as_object_mut().unwrap().remove("db.conn");
+                    *self.text.lock().unwrap() = v.to_string();
+                    Ok(())
+                }
+            }
+        }
+        fn get(&self, _: &str) -> Result<String, StoreError> {
+            Ok(self.text.lock().unwrap().clone())
+        }
+    }
+
+    fn odd(mode: &'static str) -> Odd {
+        Odd {
+            text: Mutex::new(OTHERS.to_string()),
+            mode,
+        }
+    }
+
+    #[test]
+    fn a_node_that_cannot_write_stops_at_the_check_and_says_nothing_of_the_values() {
+        let store = odd("refuse");
+        let e = ApiSecret::new(&store, "x").check_writable().unwrap_err();
+        assert!(matches!(e, EntryError::Write(_)));
+        let shown = e.to_string();
+        for marker in ["CA-MARKER", "TOKENS-MARKER", "old"] {
+            assert!(!shown.contains(marker), "{shown}");
+        }
+    }
+
+    #[test]
+    fn a_write_that_is_lost_or_overwritten_is_noticed() {
+        for mode in ["lose", "overwrite"] {
+            let store = odd(mode);
+            let e = ApiSecret::new(&store, "x")
+                .set("db.conn", "new-connection")
+                .unwrap_err();
+            assert_eq!(e, EntryError::Lost, "{mode}");
+            assert!(!e.to_string().contains("new-connection"));
+        }
+    }
+
+    #[test]
+    fn a_secret_that_is_not_text_entries_and_a_bad_name_are_refused_without_quoting() {
+        for text in [
+            r#"["a"]"#,
+            r#"{"a":1}"#,
+            "not json CA-MARKER",
+            r#"{"a":{"b":"c"}}"#,
+        ] {
+            let store = Odd {
+                text: Mutex::new(text.into()),
+                mode: "lose",
+            };
+            let e = ApiSecret::new(&store, "x").set("db.conn", "v").unwrap_err();
+            assert_eq!(e, EntryError::Shape);
+            assert!(!e.to_string().contains("CA-MARKER"));
+        }
+        let store = odd("lose");
+        for name in ["", "../db.conn", ".hidden", "a b", "a/b"] {
+            assert_eq!(
+                ApiSecret::new(&store, "x").set(name, "v").unwrap_err(),
+                EntryError::Name
+            );
+        }
+    }
+}

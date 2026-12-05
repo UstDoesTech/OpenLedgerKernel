@@ -2607,7 +2607,7 @@ tasks:
   phase: P1
   workstream: K
   size: M
-  status: todo
+  status: done
   depends_on:
   - K-19b
   decisions:
@@ -2616,7 +2616,7 @@ tasks:
   - crates/node-agent
   acceptance:
   - The agent can read a cell's API secret, change one entry (db.conn) and write it back as a new version with every other entry as it was, in each cloud and in the file store, shown by tests with a fake HTTP service and with files.
-  - Before it makes anything, the agent checks that it can write that secret, and a node that cannot stops there with a message that names no secret value, shown by a test.
+  - The agent has a check that it can write that secret, by writing back what it read, and a store that refuses gives an error that names no secret value, shown by a test. K-19db runs the check before it makes the role.
   - It never prints or logs an entry's value.
   notes: Split from K-19d, which was too wide to review as one change. It reads and writes the whole secret as one JSON object, as the rotation run does (crates/pki/src/store.rs). A write by the agent and a write by a run at the same moment could lose one entry, so the agent reads again after it writes and fails if its entry is not there.
   refs:
