@@ -87,7 +87,13 @@ def test_aws_machine_is_private_and_reads_one_secret():
     policy = re.search(r'data "aws_iam_policy_document" "secret" \{(.*?)\n\}\n', text, re.S).group(1)
     assert 'actions   = ["secretsmanager:GetSecretValue"]' in policy
     assert "resources = [aws_secretsmanager_secret.api.arn]" in policy
-    assert "secretsmanager:PutSecretValue" not in text
+    # Only the database machines' own policy (K-19dc) may put a value, and it is a separate document.
+    assert "secretsmanager:PutSecretValue" not in policy
+    assert text.count("secretsmanager:PutSecretValue") == 1
+    nodes = re.search(r'data "aws_iam_policy_document" "database_node_secret" \{(.*?)\n\}\n', text, re.S).group(1)
+    assert "secretsmanager:PutSecretValue" in nodes and "resources = [aws_secretsmanager_secret.api.arn]" in nodes
+    assert 'for_each = toset(var.node_identities)' in text
+    assert "policy = data.aws_iam_policy_document.secret.json" in text, "the machine's own policy is unchanged"
     assert '"*"' not in policy
     # The only wildcard is the registry's sign-in call, which has no resource to name.
     assert text.count('"*"') == 1 and "ecr:GetAuthorizationToken" in text
@@ -99,7 +105,13 @@ def test_azure_machine_is_private_and_reads_one_secret():
     assert 'disable_password_authentication = true' in text
     assert "encryption_at_host_enabled      = true" in text
     assert 'data_actions = ["Microsoft.KeyVault/vaults/secrets/getSecret/action"]' in text
-    assert "setSecret" not in text
+    # Only the database machines' role (K-19dc) may set a secret, and the API machine's own role is read-only.
+    own = re.search(r'resource "azurerm_role_definition" "secret" \{(.*?)\n\}', text, re.S).group(1)
+    assert "setSecret" not in own
+    assert text.count("setSecret") == 1
+    nodes = re.search(r'resource "azurerm_role_definition" "database_node_secret" \{(.*?)\n\}', text, re.S).group(1)
+    assert "setSecret" in nodes and "assignable_scopes = [var.key_vault_id]" in nodes
+    assert re.search(r'resource "azurerm_role_assignment" "database_node_secret" \{\s*for_each = toset\(var.node_identities\)\s*\n\s*scope\s*= azurerm_key_vault_secret.api.resource_versionless_id', text)
     assert "scope              = azurerm_key_vault_secret.api.resource_versionless_id" in text
     assert 'role_definition_name = "AcrPull"' in text
 
@@ -109,9 +121,13 @@ def test_gcp_machine_is_private_and_reads_one_secret():
     assert "access_config" not in text, "an access_config gives the machine a public address"
     assert "enable_secure_boot          = false" in text, "Flatcar's public image is not signed for Google's Secure Boot"
     assert "enable_vtpm                 = true" in text and "enable_integrity_monitoring = true" in text
-    assert text.count('resource "google_secret_manager_secret_iam_member"') == 1
-    assert 'role      = "roles/secretmanager.secretAccessor"' in text
-    assert "secretVersionAdder" not in text and "secretmanager.admin" not in text
+    # The machine's own grant, and the database machines' reader and writer (K-19dc), each on the one secret.
+    assert text.count('resource "google_secret_manager_secret_iam_member"') == 3
+    own = re.search(r'resource "google_secret_manager_secret_iam_member" "api" \{(.*?)\n\}', text, re.S).group(1)
+    assert 'role      = "roles/secretmanager.secretAccessor"' in own and "secretVersionAdder" not in own
+    assert text.count("secretVersionAdder") == 1 and "secretmanager.admin" not in text
+    assert text.count("secret_id = google_secret_manager_secret.api.id") == 3
+    assert text.count("for_each = toset(var.node_identities)") == 2
     assert 'role       = "roles/artifactregistry.reader"' in text
 
 

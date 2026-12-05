@@ -20,5 +20,7 @@ output "nodes" {
     role       = i == 0 ? "primary" : "standby"
     address    = local.addresses[i]
     secret_ref = google_secret_manager_secret.tls[i].id
+    # The email of the node's service account, which the api layer lets write the cell's API secret.
+    identity = google_service_account.node[i].email
   }]
 }

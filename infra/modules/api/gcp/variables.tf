@@ -94,3 +94,9 @@ variable "administrator_email" {
   type        = string
   default     = null
 }
+
+variable "node_identities" {
+  description = "The identities of a self-hosted cell's database machines, which may read and write this cell's API secret and no other (K-19dc). The primary's first start writes the application role's connection into it. Email addresses of their service accounts. Empty for a managed cell, and then nothing is granted."
+  type        = list(string)
+  default     = []
+}

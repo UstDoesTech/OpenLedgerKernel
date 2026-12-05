@@ -169,3 +169,26 @@ resource "aws_iam_role_policy" "administrator" {
   role   = aws_iam_role.api.id
   policy = data.aws_iam_policy_document.administrator[0].json
 }
+
+# A self-hosted cell's database machines may read and write this one secret, and nothing else
+# here (K-19dc). The primary's first start sets the entry `db.conn` in it. A managed cell has no
+# such machines, so nothing is made.
+data "aws_iam_policy_document" "database_node_secret" {
+  statement {
+    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"]
+    resources = [aws_secretsmanager_secret.api.arn]
+  }
+
+  statement {
+    actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+    resources = [var.kms_key_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "database_node_secret" {
+  for_each = toset(var.node_identities)
+
+  name   = "api-secret-write"
+  role   = each.value
+  policy = data.aws_iam_policy_document.database_node_secret.json
+}

@@ -20,5 +20,7 @@ output "nodes" {
     role       = i == 0 ? "primary" : "standby"
     address    = local.addresses[i]
     secret_ref = azurerm_key_vault_secret.tls[i].versionless_id
+    # The object id of the node's managed identity, which the api layer lets write the cell's API secret.
+    identity = azurerm_linux_virtual_machine.node[i].identity[0].principal_id
   }]
 }
