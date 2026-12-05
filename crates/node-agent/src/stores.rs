@@ -41,9 +41,12 @@ impl<S> Retrying<S> {
             match op() {
                 Ok(v) => return Ok(v),
                 Err(e) => {
+                    // Only what failed, never the store's own words: the secret now holds the API's
+                    // entries too, and nothing from it may reach a log. The last error is returned.
                     eprintln!(
-                        "ledger-node: secret store, attempt {attempt} of {}: {e}",
-                        self.attempts
+                        "ledger-node: secret store, attempt {attempt} of {}: {}",
+                        self.attempts,
+                        e.kind()
                     );
                     last = Some(e);
                     if attempt < self.attempts {
