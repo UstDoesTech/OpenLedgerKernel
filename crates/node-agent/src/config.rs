@@ -78,6 +78,18 @@ pub struct NodeConfig {
     pub primary_port: Option<u16>,
     #[serde(default)]
     pub secret_store: StoreConfig,
+    /// The cell's API secret, in the same kind of store. When it is set, the primary's first start
+    /// makes the application role and writes its connection string into this secret's `db.conn`
+    /// (K-19db). A reference in the same form as `secret_id`.
+    #[serde(default)]
+    pub api_secret: Option<String>,
+    /// The address the API uses to reach the cell's database, which the application role's
+    /// connection string names. It is not always the primary's own address.
+    #[serde(default)]
+    pub api_host: Option<String>,
+    /// The port the API uses. Defaults to `port`.
+    #[serde(default)]
+    pub api_port: Option<u16>,
 }
 
 fn default_port() -> u16 {
@@ -181,6 +193,39 @@ impl NodeConfig {
             StoreConfig::GcpSecretManager {} => reference::parse_gcp(&self.secret_id).map(|_| ()),
         };
         reference.map_err(|e| invalid("secret_id", e))?;
+        match (&self.api_secret, &self.api_host) {
+            (None, None) if self.api_port.is_none() => {}
+            (Some(secret), Some(host)) => {
+                if self.role != Role::Primary {
+                    return Err(invalid("api_secret", "only the primary makes the role"));
+                }
+                if secret.is_empty() || secret.len() > 512 || *secret == self.secret_id {
+                    return Err(invalid(
+                        "api_secret",
+                        "must be 1 to 512 characters and not the administrator's secret",
+                    ));
+                }
+                let reference = match &self.secret_store {
+                    StoreConfig::File { .. } => Ok(()),
+                    StoreConfig::AwsSecretsManager {} => reference::parse_aws(secret).map(|_| ()),
+                    StoreConfig::AzureKeyVault {} => reference::parse_azure(secret).map(|_| ()),
+                    StoreConfig::GcpSecretManager {} => reference::parse_gcp(secret).map(|_| ()),
+                };
+                reference.map_err(|e| invalid("api_secret", e))?;
+                if !valid_host(host) {
+                    return Err(invalid("api_host", "must be a host name or an IP address"));
+                }
+                if self.api_port == Some(0) {
+                    return Err(invalid("api_port", "must not be 0"));
+                }
+            }
+            _ => {
+                return Err(invalid(
+                    "api_secret",
+                    "api_secret and api_host are set together, or not at all",
+                ));
+            }
+        }
         if self.port == 0 || self.primary_port == Some(0) {
             return Err(invalid("port", "must not be 0"));
         }

@@ -181,6 +181,37 @@ pub fn bootstrap_sql(password: &str) -> String {
     )
 }
 
+/// The role the API signs in as. It is the name the managed cells use too.
+pub const APPLICATION_ROLE: &str = "ledger_app";
+/// The one schema the role owns.
+pub const APPLICATION_SCHEMA: &str = "ledger";
+
+/// The statements that make the application role, run once beside [`bootstrap_sql`]. The role has
+/// a password and no power: it cannot make roles or databases, is not a member of any group, and
+/// owns only the ledger's schema. PostgreSQL grants temporary tables to everyone, so that is taken
+/// back from PUBLIC too: the ledger makes none. The password is a hexadecimal string the agent made, so it
+/// holds nothing that needs quoting.
+pub fn application_sql(password: &str) -> String {
+    let r = APPLICATION_ROLE;
+    let s = APPLICATION_SCHEMA;
+    format!(
+        "CREATE ROLE {r} WITH LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION;\n\
+         REVOKE CREATE, TEMPORARY ON DATABASE postgres FROM {r};\n\
+         REVOKE TEMPORARY ON DATABASE postgres FROM PUBLIC;\n\
+         CREATE SCHEMA {s} AUTHORIZATION {r};\n\
+         ALTER ROLE {r} SET search_path = {s};\n"
+    )
+}
+
+/// The application role's `db.conn`, which the service reads. The password is quoted so that any
+/// character in it is kept.
+pub fn application_connection(host: &str, port: u16, password: &str) -> String {
+    let quoted = password.replace('\\', "\\\\").replace('\'', "\\'");
+    format!(
+        "host={host} port={port} user={APPLICATION_ROLE} password='{quoted}' dbname=postgres sslmode=require"
+    )
+}
+
 /// What the data directory holds.
 #[derive(Debug, PartialEq, Eq)]
 pub enum DataState {

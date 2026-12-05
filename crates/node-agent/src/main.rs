@@ -37,7 +37,25 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let error = node::start(&config, &paths, store.as_ref(), Duration::from_secs(wait));
+    let api = match config
+        .api_secret
+        .as_deref()
+        .map(|id| stores::open(&config.secret_store, id))
+    {
+        None => None,
+        Some(Ok(store)) => Some(store),
+        Some(Err(e)) => {
+            eprintln!("ledger-node: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let error = node::start(
+        &config,
+        &paths,
+        store.as_ref(),
+        api.as_deref(),
+        Duration::from_secs(wait),
+    );
     eprintln!("ledger-node: {error}");
     ExitCode::from(1)
 }
