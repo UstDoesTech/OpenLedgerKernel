@@ -13,6 +13,7 @@
 pub mod aws;
 pub mod azure;
 pub mod config;
+pub mod entry;
 pub mod gcp;
 pub mod http;
 pub mod node;
