@@ -96,18 +96,18 @@ variable "migrate_database" {
 }
 
 variable "create_database_role" {
-  description = "Makes a one-off unit run `ledger-api managed-role` before the schema step and the API start, so a managed cell's application role is made from inside the network (K-24cc). Off by default: with it off there is no such unit, no fetch of the administrator's secret and no change to the other units. AWS only. Switch it on for one apply and off again: a machine takes it only when it is replaced, and while it is on the machine's role can read the administrator's secret. See docs/runbooks/applying-the-ledger-schema.md."
+  description = "Makes a one-off unit run `ledger-api managed-role` before the schema step and the API start, so a managed cell's application role is made from inside the network (K-24cc). Off by default: with it off there is no such unit, no fetch of the administrator's credential and no change to the other units. AWS and Google Cloud so far (K-24cd). Switch it on for one apply and off again: a machine takes it only when it is replaced, and while it is on the machine can read the administrator's secret (AWS) or make a token for the administrator (Google Cloud). See docs/runbooks/applying-the-ledger-schema.md."
   type        = bool
   default     = false
 
   validation {
-    condition     = !var.create_database_role || var.cloud == "aws"
-    error_message = "Only an AWS cell can have its application role made this way so far."
+    condition     = !var.create_database_role || contains(["aws", "gcp"], var.cloud)
+    error_message = "Only an AWS or Google Cloud cell can have its application role made this way so far."
   }
 }
 
 variable "administrator_secret" {
-  description = "The reference to the managed database's administrator secret, which the one-off unit reads with the machine's role. Needed when create_database_role is on, and never given otherwise. It is a reference, not the credential."
+  description = "The reference to the managed database's administrator, which the one-off unit uses with the machine's own identity: its secret on AWS, its service account's email on Google Cloud. Needed when create_database_role is on, and never given otherwise. It is a reference, not the credential."
   type        = string
   default     = ""
 
@@ -115,6 +115,12 @@ variable "administrator_secret" {
     condition     = !var.create_database_role || var.administrator_secret != ""
     error_message = "create_database_role needs administrator_secret."
   }
+}
+
+variable "application_role" {
+  description = "Google Cloud only: the IAM database user the infrastructure made for this machine's service account (name@project.iam), which the one-off role step finds and limits (K-24cd). Passed to the step as LEDGER_APPLICATION_ROLE. Empty everywhere else, where the role has its default name. A name, not a credential."
+  type        = string
+  default     = ""
 }
 
 variable "databricks_secret" {

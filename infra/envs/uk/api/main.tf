@@ -271,6 +271,8 @@ module "api_gcp" {
   registry_repository_id  = local.cell_first.api.gcp.registry_repository_id
   etcd_endpoints          = local.etcd_endpoints
   database_resource_id    = try(local.cells["gcp"].kind == "managed" ? local.cells["gcp"].database_resource_id : null, null)
+  create_database_role    = var.create_database_role
+  administrator_email     = try(local.cells["gcp"].kind == "managed" ? trimprefix(local.cells["gcp"].secret_ref, "gcp-iam:") : null, null)
   rotation_identity_email = var.rotation_identity_email
   labels                  = { managed_by = "opentofu", component = "api", tenant = replace(local.tenant, "_", "-") }
   migrate_database        = var.migrate_database

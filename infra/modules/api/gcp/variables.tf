@@ -77,3 +77,20 @@ variable "rotation_identity_email" {
   type        = string
   default     = ""
 }
+
+variable "create_database_role" {
+  description = "Runs the one-off step that makes a managed cell's application role from this machine (K-24cd). Off by default. While it is on, the machine's service account may make a short-lived token for the managed database's administrator, and that is the only time it may. Needs administrator_email and database_resource_id. Switch it on for one apply and off again."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.create_database_role || (var.administrator_email != null && var.database_resource_id != null)
+    error_message = "create_database_role needs the managed cell's administrator_email and database_resource_id."
+  }
+}
+
+variable "administrator_email" {
+  description = "The service account that administers the managed database, as the cell's own layer gives it. A name, never a credential. The machine may make a token for it only while create_database_role is on."
+  type        = string
+  default     = null
+}

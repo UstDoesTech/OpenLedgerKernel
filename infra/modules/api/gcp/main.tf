@@ -20,6 +20,11 @@ module "boot" {
   secret           = google_secret_manager_secret.api.id
   etcd_endpoints   = var.etcd_endpoints
   migrate_database = var.migrate_database
+
+  # The one-off role step (K-24cd). Off by default, and then there is no such unit.
+  create_database_role = var.create_database_role
+  administrator_secret = var.administrator_email == null ? "" : var.administrator_email
+  application_role     = coalesce(one(google_sql_user.database[*].name), "")
 }
 
 resource "google_service_account" "api" {
@@ -157,4 +162,17 @@ resource "google_project_iam_member" "rotation_database" {
     title      = "${var.name}-rotation-reads-the-instance"
     expression = "resource.type == \"sqladmin.googleapis.com/Instance\" && resource.name == \"projects/${data.google_project.this[0].project_id}/instances/${var.database_resource_id}\""
   }
+}
+
+# The administrator's token, which the one-off role step makes with the machine's own service account
+# (K-24cd). Cloud SQL has no password for the administrator, so the machine asks for a short-lived token
+# for the administrator's service account, and the right to do that is on that one service account. It
+# exists only while a person has switched the step on, and a machine takes the setting only when it is
+# replaced. With the step off there is no such grant.
+resource "google_service_account_iam_member" "administrator_token" {
+  count = var.create_database_role ? 1 : 0
+
+  service_account_id = "projects/${data.google_project.this[0].project_id}/serviceAccounts/${var.administrator_email}"
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_service_account.api.email}"
 }
