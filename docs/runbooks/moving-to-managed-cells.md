@@ -8,17 +8,26 @@ Every step below changes a real cloud account, so a person runs it, through its 
 
 ## What is ready, and what is not
 
-Two settings choose the kind. `cell_kind` sets it for all three cells. `cell_kinds` sets it for one cloud on its own, and wins over `cell_kind` for the cloud it names (K-24i). Today a managed cell can be made in every cloud, but only AWS can sign its API in and be given its role, and Google Cloud's machine has the right to sign in (K-24bc):
+Two settings choose the kind. `cell_kind` sets it for all three cells. `cell_kinds` sets it for one cloud on its own, and wins over `cell_kind` for the cloud it names (K-24i). Today a managed cell can be made in every cloud, and in every cloud its API can be given the right to sign in and a role. But only AWS has a unit that makes the role from inside the network, so only AWS can be moved from start to finish:
 
 | Piece | AWS | Azure | Google Cloud |
 | --- | --- | --- | --- |
 | The managed database | Yes | Yes | Yes |
-| The API machine's right to sign in (K-24ba, K-24bb, K-24bc) | Yes | Not yet | Yes |
-| `rotate-credentials` writes a passwordless `db.conn` and the sign-in word (K-24d) | Yes | Yes | Yes |
+| The API machine's right to sign in (K-24ba, K-24bb, K-24bc) | Yes | Yes | Yes |
+| `rotate-credentials` writes a passwordless `db.conn` and the sign-in word (K-24d, K-24ce) | Yes | Yes | Yes |
 | `rotate-credentials` fetches the database's public CA bundle (K-24f, K-24g, K-24gb) | Yes | Yes | Yes |
-| The one-off unit that makes the application role (K-24cc) | Yes | Not yet | Not yet |
+| The step that makes the application role, `ledger-api managed-role` and `ledger-pki managed-role` (K-24ca, K-24cb) | Yes | Yes | Yes |
+| The one-off unit that runs that step from the API machine (K-24cc, K-24cd) | Yes | Not yet | Not yet |
 
-For a managed Google Cloud cell the CA row needs one more step: set the `api` layer's `rotation_identity_email` to the identities layer's `service_account` output and apply `api` again, so the credentials run may read the instance's CA. Without it, `rotate-credentials` stops, before it writes anything, with a refusal from the Cloud SQL API, or with `a managed database in gcp has no public CA bundle this run can fetch yet` when the environment has no Google Cloud sign-in. So **move AWS alone**: set `cell_kinds` to `{"aws":"managed"}` and leave `cell_kind` at its default. **Do not set `cell_kind` to `managed` yet.** It makes three managed databases that cost money, two of which cannot be used, and it stops every credentials run. K-24bb and K-24bc bring in the other two clouds, and I-01ve then brings this page up to date for them.
+## What differs for Azure and Google Cloud
+
+The steps below are for AWS. Azure and Google Cloud differ in these places, and nowhere else:
+
+- **Azure.** Put `"azure":"managed"` in `cell_kinds`. The cloud has no grant to give: the machine's right to sign in is a database role, made in step 6 for the machine's managed identity. The identity's object id is `object_id` in the `api` layer's `database_principal` output, which you read from the layer's state, never from a log. Step 6 needs it (`LEDGER_APPLICATION_OBJECT_ID`, or `--object-id` for `ledger-pki managed-role`). The role is `ledger_app`, which is also what `db.conn` signs in as. The administrator has no password: its sign-in is an Entra access token, which a person makes for the run and is given as the password in the administrator's file. `rotate-credentials` fetches the roots Microsoft publishes and checks each against Microsoft's thumbprint, so it needs nothing from you.
+- **Google Cloud.** Put `"gcp":"managed"` in `cell_kinds`. Step 4 makes the IAM database user and the machine's right to connect to that one instance. The credentials run needs one more step the first time: set the `api` layer's `rotation_identity_email` to the identities layer's `service_account` output and apply `api` again, so the run may read the instance's CA (K-24gb). Without it, `rotate-credentials` stops, before it writes anything, with a refusal from the Cloud SQL API, or with `a managed database in gcp has no public CA bundle this run can fetch yet` when the environment has no Google Cloud sign-in. The service signs in as the IAM user, `name@project.iam`, which is `database_user` in the `api` layer's `apis` output and which the credentials run writes into `db.conn`. Step 6 finds and limits that user and never makes it (`LEDGER_APPLICATION_ROLE`, or `--role`). The administrator's sign-in is an IAM access token, used as for Azure.
+- **Neither has a unit for step 6 yet.** `create_database_role` makes the role from an AWS machine only. Until K-24cd adds it, nothing runs the role step for an Azure or Google Cloud cell from inside the network, because a managed database has a private address, so that cell's API cannot sign in.
+
+So **move AWS alone**: set `cell_kinds` to `{"aws":"managed"}` and leave `cell_kind` at its default. **Do not set `cell_kind` to `managed` yet.** It makes three managed databases that cost money, two of which cannot be used until K-24cd. Make an Azure or Google Cloud cell managed only to look at it, and move it back. K-24cd brings the role step in for them, and then this page changes again.
 
 ## What you give up
 
@@ -63,7 +72,7 @@ Dispatch **`infra-apply`** again with `action` = `apply`, and approve. The cloud
 
 ## 4. Plan and apply the `api` layer
 
-The `api` layer reads the new cells' outputs. Dispatch **`infra-apply`** with `layer` = `api` and `action` = `plan`. Read it. On AWS you should see the policy that lets the API machine sign in to its database, and no machine replaced. A machine ignores a changed boot configuration, so a plan that replaces one is wrong. Do not apply it; see [Troubleshooting](troubleshooting.md). Then apply it.
+The `api` layer reads the new cells' outputs. Dispatch **`infra-apply`** with `layer` = `api` and `action` = `plan`. Read it. On AWS you should see the policy that lets the API machine sign in to its database. On Google Cloud you should see the IAM database user and the right to connect to that one instance. On Azure you should see no change that grants a right. No machine is replaced in any cloud. A machine ignores a changed boot configuration, so a plan that replaces one is wrong. Do not apply it; see [Troubleshooting](troubleshooting.md). Then apply it.
 
 ## 5. Write the connection and the sign-in word
 
@@ -83,7 +92,7 @@ A machine reads its boot configuration once, so the new setting and the sign-in 
 ## 7. Check
 
 - `/healthz` says `status` `ok` on every cell.
-- The machine's console shows `ledger-api: managed role: statements run: 10, failed: 0` and `ledger-api: schema ... is at version ...`. It shows no host, no role and no password.
+- The machine's console shows `ledger-api: managed role: statements run: 10, failed: 0` (eight on Azure and Google Cloud) and `ledger-api: schema ... is at version ...`. It shows no host, no role and no password.
 - Run `scripts/first_entry_check.sh` ([First entry](first-entry.md)). It ends `steps: N, failed: 0`.
 - Plan the `api` layer again and expect `0 to change`.
 - Delete `TF_VAR_create_database_role` and `TF_VAR_migrate_database`, then plan and apply the `api` layer. The machine can no longer read the administrator's secret, and the service can no longer change the schema.
@@ -105,7 +114,7 @@ Stop. A failed plan changes nothing, and so does a failed credentials run. Do no
 
 | What you see | What it means |
 | --- | --- |
-| `a managed database in gcp has no public CA bundle this run can fetch yet` | A managed Google Cloud cell is in the environment (`cell_kind` set to `managed` does that). See [What is ready](#what-is-ready-and-what-is-not). Nothing was written. |
+| `a managed database in gcp has no public CA bundle this run can fetch yet`, or a refusal from the Cloud SQL API | A managed Google Cloud cell is in the environment (`cell_kind` set to `managed` does that). See [What differs for Azure and Google Cloud](#what-differs-for-azure-and-google-cloud). Nothing was written. |
 | The `cells` plan wants to replace or destroy something in the `network` or `api` layers | It is not this layer's plan. Stop and read [Troubleshooting](troubleshooting.md). |
 | The apply says the database cannot be deleted | Deletion protection is on, for AWS or Google Cloud. Do step 1 of "Going back". |
 | The API does not start and the console says the schema is missing | Step 6 did not finish. The API checks the schema and never changes it. |

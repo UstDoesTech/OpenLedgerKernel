@@ -84,16 +84,20 @@ def test_the_status_table_matches_what_the_code_does():
     assert "a managed database in gcp has no public CA bundle this run can fetch yet" in TEXT
     assert "a managed database in azure has no public CA bundle" not in TEXT
     assert "the public CA bundle (K-24f, K-24g, K-24gb) | Yes | Yes | Yes |" in TEXT.replace("database's ", "")
-    # AWS and Google Cloud have the sign-in grant (K-24ba, K-24bc), and the Azure module has none yet.
+    # AWS and Google Cloud have the sign-in grant (K-24ba, K-24bc), and Azure's right is a database role.
     aws = (ROOT / "infra" / "modules" / "api" / "aws" / "main.tf").read_text()
     assert "rds-db:connect" in aws
     gcp = (ROOT / "infra" / "modules" / "api" / "gcp" / "main.tf").read_text()
     assert "CLOUD_IAM_SERVICE_ACCOUNT" in gcp and "roles/cloudsql.instanceUser" in gcp
     assert "database_resource_id" in (ROOT / "infra" / "modules" / "api" / "gcp" / "variables.tf").read_text()
-    # Azure names the machine's database principal (K-24bb), but its row stays "Not yet" until the
-    # role is made for that identity (K-24cb).
+    # Azure names the machine's database principal (K-24bb) and the role is made for that identity
+    # (K-24cb), so its row is "Yes".
     assert "database_principal" in (ROOT / "infra" / "modules" / "api" / "azure" / "outputs.tf").read_text()
-    assert "| Yes | Not yet | Yes |" in TEXT.split("The API machine's right to sign in")[1].split("\n")[0] + " |"
+    assert "pgaadauth_create_principal_with_oid" in (ROOT / "crates" / "api" / "src" / "application_role.rs").read_text()
+    assert "| Yes | Yes | Yes |" in TEXT.split("The API machine's right to sign in")[1].split("\n")[0] + " |"
+    # Only AWS has the unit that runs the role step from the machine (K-24cc), so Azure and Google Cloud say so.
+    unit = TEXT.split("The one-off unit that runs that step from the API machine")[1].split("\n")[0] + " |"
+    assert "| Yes | Not yet | Not yet |" in unit
     # The cell kind is one setting: each cell module reads it.
     cells = (ROOT / "infra" / "envs" / "uk" / "cells" / "cells.tf").read_text()
     assert cells.count("provider_kind        = local.kinds[") == 3
@@ -103,7 +107,7 @@ def test_the_status_table_matches_what_the_code_does():
 def test_it_names_the_plan_tasks_that_will_change_it_and_they_exist():
     plan = yaml.safe_load((ROOT / "plan" / "tasks.yaml").read_text())
     tasks = {t["id"] for t in (plan["tasks"] if isinstance(plan, dict) else plan)}
-    for task in ["K-24gb", "K-24bb", "K-24bc", "K-24h", "K-24i", "I-01ve"]:
+    for task in ["K-24cd", "K-24gb", "K-24bb", "K-24bc", "K-24h", "K-24i"]:
         assert task in TEXT, task
         assert task in tasks, task
 
@@ -179,3 +183,35 @@ def test_it_prints_no_secret_and_no_name():
     for word in ["bankofmumanddad", "kv-ledger", "ustdoes.tech", "arn:aws", "AKIA"]:
         assert word not in TEXT, word
     assert "the business" not in TEXT.lower()
+
+
+def test_what_differs_for_azure_and_google_cloud_names_only_settings_files_and_counts_that_exist():
+    """I-01ve. Each cloud-specific step is held to a setting, output, flag or count in the code."""
+    section = TEXT.split("## What differs for Azure and Google Cloud")[1].split("\n## ")[0]
+    variables = (ROOT / "infra" / "envs" / "uk" / "api" / "variables.tf").read_text()
+    outputs = (ROOT / "infra" / "envs" / "uk" / "api" / "outputs.tf").read_text()
+    # Google Cloud: the second apply, the user the service signs in as, and the role step's input.
+    assert "`rotation_identity_email`" in section and 'variable "rotation_identity_email"' in variables
+    assert "`database_user`" in section and "database_user" in outputs
+    assert "`apis`" in section and 'output "apis"' in outputs
+    assert "`LEDGER_APPLICATION_ROLE`" in section and "LEDGER_APPLICATION_ROLE" in (ROOT / "crates" / "api" / "src" / "main.rs").read_text()
+    pki = (ROOT / "crates" / "pki" / "src" / "main.rs").read_text()
+    assert "`--role`" in section and '"--role"' in pki
+    # Azure: the object id, from the module's output, and the role step's input.
+    assert "`database_principal`" in section and "database_principal" in (ROOT / "infra" / "modules" / "api" / "azure" / "outputs.tf").read_text()
+    assert "`LEDGER_APPLICATION_OBJECT_ID`" in section and "LEDGER_APPLICATION_OBJECT_ID" in (ROOT / "crates" / "api" / "src" / "main.rs").read_text()
+    assert "`--object-id`" in section and '"--object-id"' in pki
+    # The cells settings it names, the one the role unit is for, and the counts it reads.
+    assert '"azure":"managed"' in section and '"gcp":"managed"' in section
+    assert "`create_database_role`" in section and 'variable "create_database_role"' in variables
+    assert "`ledger_app`" in section
+    clouds = (ROOT / "crates" / "api" / "tests" / "application_role_clouds.rs").read_text()
+    assert "statements_run, 8" in clouds and "(eight on Azure and Google Cloud)" in TEXT
+    assert "statements run: 10, failed: 0" in TEXT
+    # The CA read for Google Cloud, and the roots checked for Azure.
+    assert "AZURE_ROOTS" in (ROOT / "scripts" / "fetch_database_ca.py").read_text()
+    assert "thumbprint" in section
+    # What is still not built is named, as a task that exists and is not done.
+    plan = yaml.safe_load((ROOT / "plan" / "tasks.yaml").read_text())
+    task = {t["id"]: t for t in (plan["tasks"] if isinstance(plan, dict) else plan)}["K-24cd"]
+    assert "K-24cd" in section and task["status"] != "done"
