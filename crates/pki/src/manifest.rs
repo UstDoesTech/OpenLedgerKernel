@@ -269,15 +269,18 @@ impl Manifest {
                     // A Lakebase role is the service principal's application id: a lower case UUID,
                     // which is the one place a hyphen is allowed. It has no default, because there
                     // is no name to guess (K-24bm).
-                    let lakebase = d.sign_in == Some(SignIn::LakebaseOauth);
-                    let role_ok = if lakebase {
-                        d.role.as_deref().is_some_and(application_id)
-                    } else {
-                        d.role.as_deref().is_none_or(plain)
+                    // A Google Cloud role is the IAM database user the infrastructure made, the one name
+                    // Cloud SQL lets the service sign in as, so it has no default either (K-24ce).
+                    let role_ok = match d.sign_in {
+                        Some(SignIn::LakebaseOauth) => {
+                            d.role.as_deref().is_some_and(application_id)
+                        }
+                        Some(SignIn::GcpIam) => d.role.as_deref().is_some_and(iam_user),
+                        _ => d.role.as_deref().is_none_or(plain),
                     };
                     if !role_ok || !d.name.as_deref().is_none_or(plain) {
                         return Err(PkiError::Manifest(
-                            "a managed cell's role and database are lower case letters, digits and underscores, and a Lakebase cell's role is its service principal's application id",
+                            "a managed cell's role and database are lower case letters, digits and underscores, a Lakebase cell's role is its service principal's application id, and a Google Cloud cell's role is its IAM user (name@project.iam)",
                         ));
                     }
                 } else if d.sign_in.is_some() || d.role.is_some() || d.name.is_some() {
@@ -297,6 +300,24 @@ impl Manifest {
         }
         Ok(())
     }
+}
+
+/// A Cloud SQL IAM database user: a service account's name, `@`, then the project and `.iam`. Lower
+/// case letters, digits, hyphens, underscores and dots, so it cannot carry a statement or a path.
+fn iam_user(s: &str) -> bool {
+    let Some((account, domain)) = s.split_once('@') else {
+        return false;
+    };
+    s.len() <= 63
+        && account.starts_with(|c: char| c.is_ascii_lowercase())
+        && account
+            .chars()
+            .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
+        && domain.len() > ".iam".len()
+        && domain.ends_with(".iam")
+        && domain
+            .chars()
+            .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_' | '.'))
 }
 
 /// A lower case UUID, the form of a Databricks service principal's application id.

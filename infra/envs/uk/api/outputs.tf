@@ -4,7 +4,7 @@ output "tenant" {
 }
 
 output "apis" {
-  description = "Each API machine: the cell it runs next to, its private address and port, and where its secret is. Never a secret's contents. Whoever fills the secrets needs secret_ref and secret_files."
+  description = "Each API machine: the cell it runs next to, its private address and port, and where its secret is. Never a secret's contents. Whoever fills the secrets needs secret_ref and secret_files. The Google Cloud entry also gives database_user, the IAM database user the service signs in as on a managed cell (null otherwise), which the rotation manifest carries (K-24ce). A name, never a credential."
   value = {
     "aws" = {
       cell           = local.names.aws
@@ -32,6 +32,7 @@ output "apis" {
       secret_ref     = module.api_gcp.secret_ref
       secret_files   = module.api_gcp.secret_files
       tls_terminates = module.api_gcp.tls_terminates
+      database_user  = module.api_gcp.database_user
     }
   }
 }

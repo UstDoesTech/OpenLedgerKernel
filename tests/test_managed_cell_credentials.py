@@ -10,12 +10,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "scripts" / "rotation_manifest.py"
 PEM = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
+IAM_USER = "ledger-api@my-project-1.iam"
 
 
 def api():
     cell = lambda cloud, n: {
         "cell": f"acme-{cloud}-001", "address": f"10.0.{n}.5", "port": 8443, "internal_port": 8444,
         "secret_ref": f"secret-ref-{cloud}", "secret_files": ["db.conn"], "tls_terminates": "service",
+        **({"database_user": IAM_USER} if cloud == "gcp" else {}),  # the api layer gives it (K-24ce)
     }
     return {"tenant": {"value": "ten_acme"},
             "apis": {"value": {"aws": cell("aws", 1), "azure": cell("azure", 2), "gcp": cell("gcp", 3)}}}
@@ -99,3 +101,53 @@ def test_the_doc_says_what_a_managed_cell_gets_and_what_is_left():
     for word in ("db.conn", "db-sign-in", "db_ca", "--db-ca", "administrator"):
         assert word in section, word
     assert re.search(r"no password", section)
+
+
+# K-24ce: a managed Google Cloud cell signs in as the IAM user the api layer made.
+
+def build_with_user(tmp_path, user):
+    a = api()
+    a["apis"]["value"]["gcp"]["database_user"] = user
+    files = {"api.json": a, "authority.json": {"key_id": {"value": "k"}, "certificate_secret": {"value": "s"}},
+             "cells.json": cells("managed")}
+    for name, body in files.items():
+        (tmp_path / name).write_text(json.dumps(body))
+    out = tmp_path / "manifest.json"
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), *(str(tmp_path / n) for n in ("api.json", "authority.json")), str(out),
+         str(tmp_path / "cells.json")], capture_output=True, text=True)
+    return done, out
+
+
+def test_a_managed_google_cloud_cell_carries_the_iam_user_as_its_role_and_the_others_carry_none(tmp_path):
+    done, out = build_with_user(tmp_path, IAM_USER)
+    assert done.returncode == 0, done.stderr
+    roles = {c["cloud"]: c["database"].get("role") for c in json.loads(out.read_text())["cells"]}
+    assert roles == {"aws": None, "azure": None, "gcp": IAM_USER}
+
+
+import pytest
+
+
+@pytest.mark.parametrize("user", [None, "", "ledger_app", "Ledger@p.iam", "a@p", "a@b.iam; drop", "../a@p.iam", 7, "a" * 60 + "@p.iam"])
+def test_a_managed_google_cloud_cell_with_no_iam_user_is_refused_and_the_value_is_not_quoted(tmp_path, user):
+    done, out = build_with_user(tmp_path, user)
+    assert done.returncode != 0 and not out.exists()
+    assert "database_user" in done.stderr
+    assert "drop" not in done.stderr and "ledger_app" not in done.stderr
+
+
+def test_a_self_hosted_cell_needs_no_iam_user(tmp_path):
+    done, out = build(tmp_path, "self_hosted")
+    assert done.returncode == 0, done.stderr
+    assert all("role" not in c["database"] for c in json.loads(out.read_text())["cells"])
+
+
+def test_the_api_layer_gives_the_iam_user_and_azures_two_defaults_agree():
+    layer = (ROOT / "infra" / "envs" / "uk" / "api" / "outputs.tf").read_text()
+    assert "database_user  = module.api_gcp.database_user" in layer
+    assert layer.count("database_user") >= 2 and "module.api_aws.database_user" not in layer
+    # The Azure role is the plain default everywhere, so the manifest need not carry it.
+    variables = (ROOT / "infra" / "modules" / "api" / "azure" / "variables.tf").read_text()
+    assert re.search(r'variable "database_role" \{[^}]*default\s*=\s*"ledger_app"', variables, re.S)
+    assert 'APPLICATION_ROLE: &str = "ledger_app"' in (ROOT / "crates" / "pki" / "src" / "database.rs").read_text()
