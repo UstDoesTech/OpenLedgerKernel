@@ -2340,7 +2340,7 @@ tasks:
   phase: P1
   workstream: I
   size: S
-  status: todo
+  status: done
   depends_on:
   - I-01vd
   - K-24bd
@@ -2354,7 +2354,7 @@ tasks:
   acceptance:
   - The runbook no longer says an Azure or Google Cloud managed run stops, and gives the steps that differ for each of those clouds, with the settings and files they use.
   - Its test holds each added step to a setting, file or count that exists.
-  notes: Split off from I-01vd.
+  notes: Split off from I-01vd. The page says what differs for each cloud. It also says that only AWS has the unit that runs the role step from inside the network, so only AWS can be moved from start to finish. K-24cd adds that unit for the other two and will change the page again.
   refs:
   - docs/runbooks/rotating-credentials.md
   - docs/runbooks/applying-the-ledger-schema.md
