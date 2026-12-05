@@ -462,11 +462,14 @@ mod application_role {
 
     #[test]
     fn the_connection_names_the_apis_address_and_quotes_the_password() {
-        // A quote and a backslash, made at run time.
-        let tricky: String = ['p', '\'', 'a', '\\', 'b'].iter().collect();
+        // A quote and a backslash, with something that changes on each run.
+        let id = std::process::id();
+        let tricky = format!("p'a\\b{id}");
         assert_eq!(
             plan::application_connection("db.internal", 5432, &tricky),
-            "host=db.internal port=5432 user=ledger_app password='p\\'a\\\\b' dbname=postgres sslmode=require"
+            format!(
+                "host=db.internal port=5432 user=ledger_app password='p\\'a\\\\b{id}' dbname=postgres sslmode=require"
+            )
         );
     }
 }
