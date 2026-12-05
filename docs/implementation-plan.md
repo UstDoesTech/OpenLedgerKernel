@@ -70,7 +70,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-135 of 146 tasks done.
+135 of 149 tasks done.
 
 ```mermaid
 flowchart LR
@@ -183,7 +183,10 @@ flowchart LR
   UI_01["UI-01<br/>Serve a basic page from the API, with sign-in"]
   UI_02["UI-02<br/>Check a cell, open an account and read its balances in the page"]
   UI_03["UI-03<br/>Make a transfer in the page"]
-  K_19d["K-19d<br/>Make each cell's application role in the node agent"]
+  K_19da["K-19da<br/>Let the node agent set one entry of a cell's API secret"]
+  K_19db["K-19db<br/>Make each cell's application role on the primary's first start"]
+  K_19dc["K-19dc<br/>Let each self-hosted node's identity write one API secret in its own cloud"]
+  K_19dd["K-19dd<br/>Stop the credentials run reading the administrator's credential"]
   T_03["T-03<br/>Randomised fault testing"]
   I_01a["I-01a<br/>Infrastructure code scaffold, CI checks and UK-region guard"]
   I_01g["I-01g<br/>Geo-aware region policy, starting with the UK geo"]
@@ -384,7 +387,11 @@ flowchart LR
   K_21 --> UI_01
   UI_01 --> UI_02
   UI_02 --> UI_03
-  K_19b --> K_19d
+  K_19b --> K_19da
+  K_19da --> K_19db
+  K_19da --> K_19dc
+  K_19db --> K_19dd
+  K_19dc --> K_19dd
   T_02 --> T_03
   F_01 --> I_01a
   I_01a --> I_01g
@@ -562,7 +569,10 @@ flowchart LR
 | **UI-01** Serve a basic page from the API, with sign-in | Basic UI | K-21 | D-20, D-21 | M | Agent | Done |
 | **UI-02** Check a cell, open an account and read its balances in the page | Basic UI | UI-01 | D-20 | M | Agent | Done |
 | **UI-03** Make a transfer in the page | Basic UI | UI-02 | D-20 | S | Agent | Done |
-| **K-19d** Make each cell's application role in the node agent | Ledger kernel | K-19b | D-19 | M | Agent | To do |
+| **K-19da** Let the node agent set one entry of a cell's API secret | Ledger kernel | K-19b | D-19 | M | Agent | To do |
+| **K-19db** Make each cell's application role on the primary's first start | Ledger kernel | K-19da | D-19 | M | Agent | To do |
+| **K-19dc** Let each self-hosted node's identity write one API secret in its own cloud | Ledger kernel | K-19da | D-19 | M | Agent | To do |
+| **K-19dd** Stop the credentials run reading the administrator's credential | Ledger kernel | K-19db, K-19dc | D-19 | S | Agent | To do |
 | **T-03** Randomised fault testing | Testing and fault injection | T-02 | None | M | Agent | Done |
 | **I-01a** Infrastructure code scaffold, CI checks and UK-region guard | Infrastructure | F-01 | None | M | Agent | Done |
 | **I-01g** Geo-aware region policy, starting with the UK geo | Infrastructure | I-01a | None | S | Agent | Done |

@@ -1,7 +1,7 @@
 //! The connection string a cell's service uses for its own database (`db.conn`).
 //!
 //! Where the credential comes from is behind [`DatabaseSource`] (decision D-19). The end state is
-//! that the node agent makes a dedicated role and writes its connection string itself (K-19d), so
+//! that the node agent makes a dedicated role and writes its connection string itself (K-19da to K-19dd), so
 //! no run or person reads the administrator's credential. Until then a proving environment may use
 //! [`AdministratorCopy`]. Nothing here prints a host, a user or a password.
 

@@ -2602,8 +2602,8 @@ tasks:
   - A browser test against a running API with real Postgres covers a transfer and its repeat, in the integration job.
   refs:
   - docs/api-design.md
-- id: K-19d
-  title: Make each cell's application role in the node agent
+- id: K-19da
+  title: Let the node agent set one entry of a cell's API secret
   phase: P1
   workstream: K
   size: M
@@ -2614,19 +2614,77 @@ tasks:
   - D-19
   deliverables:
   - crates/node-agent
-  - images/postgres
-  - docs/runbooks/rotating-credentials.md
   acceptance:
-  - On first start the primary makes a role that can use only the ledger's own schema, with a generated
-    password, and writes its connection string into the API secret's db.conn, with a test against a real
-    node.
-  - The administrator's credential is no longer read by a run or a person, and a test fails if the run
-    still asks for it.
-  - A node that cannot write the API secret stops before it makes the role.
-  notes: Needs the machine's identity to write one API secret entry, and a new node image, which a person
-    publishes. Edits the image and a role, so it needs a person's review.
+  - The agent can read a cell's API secret, change one entry (db.conn) and write it back as a new version with every other entry as it was, in each cloud and in the file store, shown by tests with a fake HTTP service and with files.
+  - Before it makes anything, the agent checks that it can write that secret, and a node that cannot stops there with a message that names no secret value, shown by a test.
+  - It never prints or logs an entry's value.
+  notes: Split from K-19d, which was too wide to review as one change. It reads and writes the whole secret as one JSON object, as the rotation run does (crates/pki/src/store.rs). A write by the agent and a write by a run at the same moment could lose one entry, so the agent reads again after it writes and fails if its entry is not there.
   refs:
   - images/postgres/README.md
+- id: K-19db
+  title: Make each cell's application role on the primary's first start
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-19da
+  decisions:
+  - D-19
+  deliverables:
+  - crates/node-agent
+  - images/postgres
+  acceptance:
+  - On first start the primary makes a role that can use only the ledger's own schema, with a generated password, and writes its connection string into the API secret's db.conn, with a test against a real node.
+  - A node that cannot write the API secret stops before it makes the role.
+  - The password is made by the agent, kept only in the API secret, and never printed, logged or written to the administrator's secret.
+  notes: Split from K-19d. Needs the address the API uses to reach the cell's database, as a new configuration field, because the primary's own address is not always that one. Edits the image and a role, so it needs a person's review. A person publishes the new node image.
+  refs:
+  - images/postgres/README.md
+- id: K-19dc
+  title: Let each self-hosted node's identity write one API secret in its own cloud
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-19da
+  decisions:
+  - D-19
+  deliverables:
+  - infra/modules/postgres
+  - infra/modules/node-boot
+  - infra/envs/uk/cells
+  acceptance:
+  - A self-hosted cell's database machines may read and write that cell's API secret and no other, shown by a test of each cloud's module.
+  - A managed cell's modules give no such right.
+  - The node configuration names the API secret, and a test shows that it is the cell's own.
+  notes: Split from K-19d. It widens a machine identity in three clouds, so it needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-19dd
+  title: Stop the credentials run reading the administrator's credential
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-19db
+  - K-19dc
+  decisions:
+  - D-19
+  deliverables:
+  - crates/pki
+  - scripts/rotation_manifest.py
+  - docs/runbooks/rotating-credentials.md
+  - docs/credentialed-workflows.md
+  acceptance:
+  - The administrator's credential is no longer read by a run or a person, and a test fails if the run still asks for it.
+  - The run's right to read each cell's administrator secret is removed, shown by a test of the identities module.
+  - A proving run still fills tokens.json, and the runbook says db.conn now comes from the node agent.
+  notes: Split from K-19d, and the last part, so it holds the original's place in the graph. It removes a right from the run's identity, so it needs a person's review. It removes the proving copy of the administrator credential (AdministratorCopy).
+  refs:
+  - docs/runbooks/rotating-credentials.md
 - id: T-03
   title: Randomised fault testing
   phase: P1

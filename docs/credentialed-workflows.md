@@ -164,7 +164,7 @@ A run with `proving` on (decision D-19) may also read each cell's administrator 
 | Azure | `Key Vault Secrets Officer` already reads a secret. If the Azure cell's administrator secret is in another vault, `Key Vault Secrets User` and `Key Vault Contributor` on that vault (reading, and opening its firewall the same way). |
 | Google Cloud | `roles/secretmanager.secretAccessor` and `roles/secretmanager.viewer` on the Google Cloud cell's administrator secret only. |
 
-Leave these off an environment that holds real money or customer data. K-19d replaces the copy: the node agent writes a dedicated role's connection string itself, so no run reads the administrator credential, and these rights go.
+Leave these off an environment that holds real money or customer data. K-19dd replaces the copy: the node agent writes a dedicated role's connection string itself, so no run reads the administrator credential, and these rights go.
 
 #### Managed cells (K-24d)
 
