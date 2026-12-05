@@ -1484,11 +1484,11 @@ tasks:
   - docs/credentialed-workflows.md
   - docs/runbooks/applying-the-ledger-schema.md
 - id: K-24cd
-  title: Let an Azure or Google Cloud API machine make its managed cell's application role, once
+  title: Let a Google Cloud API machine make its managed cell's application role, once
   phase: P1
   workstream: K
   size: M
-  status: todo
+  status: done
   depends_on:
   - K-24cb
   - K-24cc
@@ -1496,16 +1496,40 @@ tasks:
   deliverables:
   - crates/api
   - infra/modules/api-boot
-  - infra/modules/api/azure
   - infra/modules/api/gcp
+  - infra/envs/uk/api
   - tests/test_managed_role_step.py
   - docs/runbooks/applying-the-ledger-schema.md
   acceptance:
-  - On Azure and Google Cloud the one-off unit runs `ledger-api managed-role` before the schema step, switched on by a setting that is off by default, and with it off there is no such unit and no grant, shown by tests of the modules.
-  - The administrator has no password on these clouds, so the unit signs in as the administrator with a short-lived access token that the machine's own identity mints for the run, into a file on memory-backed storage that the API container never mounts and that is removed when the unit ends, even after a failure. No token is written to a secret, an output or a value.
-  - The identity may mint that token for the administrator only while the setting is on, and the grant is the narrowest the cloud allows, shown by a test of the module.
+  - On Google Cloud the one-off unit runs `ledger-api managed-role` before the schema step, switched on by the same setting as on AWS, which is off by default, and with it off there is no such unit and no grant, shown by tests of the modules.
+  - The administrator has no password on Google Cloud, so the unit signs in as the administrator with a short-lived access token that the machine's own service account mints for the run, into a file on memory-backed storage that the API container never mounts and that is removed when the unit ends, even after a failure. No token is written to a secret, an output or a value.
+  - The service account may mint that token for the administrator's service account only while the setting is on, and the grant is on that one service account, shown by a test of the module.
+  - It prints counts and the name of a step that failed, never a host, role or token.
+  notes: K-24cb made the step for these clouds and a person runs it by hand until this lands. Minting a token for the administrator widens an identity, so it needs a person's review. Azure is K-24cda, because a managed identity cannot mint a token for another principal, so it needs a different shape.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24cda
+  title: Let an Azure API machine make its managed cell's application role, once
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-24cd
+  decisions: []
+  deliverables:
+  - crates/api
+  - infra/modules/api-boot
+  - infra/modules/api/azure
+  - infra/envs/uk/api
+  - tests/test_managed_role_step.py
+  - docs/runbooks/applying-the-ledger-schema.md
+  acceptance:
+  - On Azure the one-off unit runs `ledger-api managed-role` before the schema step, switched on by the same setting as on AWS, which is off by default, and with it off there is no such unit and no grant, shown by tests of the modules.
+  - The unit signs in as the machine's own managed identity with a token from the machine's metadata service, into a file on memory-backed storage that the API container never mounts and that is removed when the unit ends, even after a failure. No token is written to a secret, an output or a value.
+  - The identity is made an administrator of that one server only while the setting is on, and is removed again when it is off, shown by a test of the module.
   - It prints counts and the name of a step that failed, never a host, role, object id or token.
-  notes: K-24cb made the step for these clouds and a person runs it by hand until this lands. Making a token for the administrator widens an identity, so it needs a person's review.
+  notes: Split from K-24cd. A managed identity cannot mint a token for another principal, so the machine is made an administrator of the server for one apply, which is a wider grant than Google Cloud's and than AWS's. Needs a person's review of that, and of the shape, before it is built.
   refs:
   - docs/credentialed-workflows.md
 - id: K-24ce

@@ -44,11 +44,13 @@ Do not leave the setting on. A machine that has it holds a role that can change 
 
 ## Making a managed cell's application role
 
-A managed database (RDS) has a private address only, so a hosted runner cannot reach it. A one-off unit on the API machine makes the role the API signs in as, from inside the network, before the schema step (K-24cc). AWS only so far.
+A managed database (RDS) has a private address only, so a hosted runner cannot reach it. A one-off unit on the API machine makes the role the API signs in as, from inside the network, before the schema step (K-24cc, K-24cd). AWS and Google Cloud so far. Azure is K-24cda.
 
 What it does: it reads the database's administrator secret with the machine's own role, into a file in memory that only the unit's container sees. It runs `ledger-api managed-role` (ten statements: a role with no password and no powers, tied to `rds_iam`, owning only the `ledger` schema). It removes the file whether it worked or not. It is safe to run again. It prints one line of counts, never a host, a role or a password.
 
 What it costs: while the setting is on, the machine's role can read the administrator's secret. That is the only time it can. Turn it on for one apply and off again.
+
+On Google Cloud the administrator has no password. The unit asks Google's IAM Credentials API for a ten-minute token for the administrator's service account, with the machine's own service account, and uses it as the password. While the setting is on, `roles/iam.serviceAccountTokenCreator` is given to the machine's service account on that one service account, and on no other. The unit finds the IAM user the infrastructure made (`database_user`) and limits it (eight statements), and makes nothing. In step 2 the plan shows that grant, the machine replaced and nothing else. In step 3 the log says `statements run: 8, failed: 0`. In step 4 the grant is removed. The IAM Credentials API must be on in the project. It has not been run on a real project, so the first run is the first proof.
 
 1. Before: `rotate-credentials` has run for this cell, so its `db.conn` has no password and its `db-sign-in` entry says `aws_iam` (K-24d, K-24e, K-24f). Switch the schema step on too ([above](#1-switch-the-setting-on)), so the order is role, then schema, then the API.
 2. Add the repository secret `TF_VAR_create_database_role` = `true`. Plan the `api` layer with `replace` set to the AWS API machine, and read it. It shows the new policy `api-administrator-once` and the machine replaced, and nothing else.

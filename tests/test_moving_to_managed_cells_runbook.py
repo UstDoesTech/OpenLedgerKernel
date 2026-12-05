@@ -97,7 +97,7 @@ def test_the_status_table_matches_what_the_code_does():
     assert "| Yes | Yes | Yes |" in TEXT.split("The API machine's right to sign in")[1].split("\n")[0] + " |"
     # Only AWS has the unit that runs the role step from the machine (K-24cc), so Azure and Google Cloud say so.
     unit = TEXT.split("The one-off unit that runs that step from the API machine")[1].split("\n")[0] + " |"
-    assert "| Yes | Not yet | Not yet |" in unit
+    assert "| Yes | Not yet | Yes |" in unit  # AWS and Google Cloud (K-24cd); Azure is K-24cda
     # The cell kind is one setting: each cell module reads it.
     cells = (ROOT / "infra" / "envs" / "uk" / "cells" / "cells.tf").read_text()
     assert cells.count("provider_kind        = local.kinds[") == 3
@@ -107,7 +107,7 @@ def test_the_status_table_matches_what_the_code_does():
 def test_it_names_the_plan_tasks_that_will_change_it_and_they_exist():
     plan = yaml.safe_load((ROOT / "plan" / "tasks.yaml").read_text())
     tasks = {t["id"] for t in (plan["tasks"] if isinstance(plan, dict) else plan)}
-    for task in ["K-24cd", "K-24gb", "K-24bb", "K-24bc", "K-24h", "K-24i"]:
+    for task in ["K-24cd", "K-24cda", "K-24gb", "K-24bb", "K-24bc", "K-24h", "K-24i"]:
         assert task in TEXT, task
         assert task in tasks, task
 
@@ -213,5 +213,6 @@ def test_what_differs_for_azure_and_google_cloud_names_only_settings_files_and_c
     assert "thumbprint" in section
     # What is still not built is named, as a task that exists and is not done.
     plan = yaml.safe_load((ROOT / "plan" / "tasks.yaml").read_text())
-    task = {t["id"]: t for t in (plan["tasks"] if isinstance(plan, dict) else plan)}["K-24cd"]
-    assert "K-24cd" in section and task["status"] != "done"
+    task = {t["id"]: t for t in (plan["tasks"] if isinstance(plan, dict) else plan)}["K-24cda"]
+    assert "K-24cda" in section and task["status"] != "done"
+    assert "`create_database_role`" in section and "gcp" in (ROOT / "infra" / "modules" / "api-boot" / "variables.tf").read_text()

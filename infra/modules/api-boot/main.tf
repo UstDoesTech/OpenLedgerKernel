@@ -99,13 +99,16 @@ locals {
   # does not exist and the API's own unit is exactly what it was.
   migration_lines = var.migrate_database ? "Requires=ledger-api-migrate.service\nAfter=ledger-api-migrate.service\n" : ""
 
-  # The one-off role step, AWS only. Its environment is the database's settings and where the
-  # administrator's connection is, and no more.
-  role_environment = {
+  # The one-off role step, AWS and Google Cloud so far. Its environment is the database's settings,
+  # where the administrator's connection is and, on Google Cloud, the IAM user to limit, and no more.
+  role_environment_base = {
     LEDGER_DB_CA_FILE      = local.environment.LEDGER_DB_CA_FILE
     LEDGER_DB_SIGN_IN_FILE = local.environment.LEDGER_DB_SIGN_IN_FILE
     LEDGER_ADMIN_DB_FILE   = "/run/administrator/admin.conn"
   }
+  role_environment = var.application_role == "" ? local.role_environment_base : merge(local.role_environment_base, {
+    LEDGER_APPLICATION_ROLE = var.application_role
+  })
 
   # With the step on, the schema step and the API wait for it and do not start if it fails.
   role_lines = var.create_database_role ? "Requires=ledger-api-managed-role.service\nAfter=ledger-api-managed-role.service\n" : ""

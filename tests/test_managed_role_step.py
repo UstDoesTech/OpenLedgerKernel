@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BOOT = ROOT / "infra" / "modules" / "api-boot"
 API_AWS = ROOT / "infra" / "modules" / "api" / "aws"
+API_GCP = ROOT / "infra" / "modules" / "api" / "gcp"
 LAYER = ROOT / "infra" / "envs" / "uk" / "api"
 
 
@@ -15,13 +16,12 @@ def tf(path):
 
 
 def test_the_step_is_off_by_default_at_every_level():
-    for path, name in ((BOOT, "create_database_role"), (API_AWS, "create_database_role"), (LAYER, "create_database_role")):
+    for path, name in ((BOOT, "create_database_role"), (API_AWS, "create_database_role"), (API_GCP, "create_database_role"), (LAYER, "create_database_role")):
         text = tf(path / "variables.tf")
         block = re.search(rf'variable "{name}" \{{(.*?)\n\}}', text, re.S).group(1)
         assert re.search(r"default\s+= false", block), path
-    # Azure and Google Cloud do not take it, so their machines cannot get the step.
-    for cloud in ("azure", "gcp"):
-        assert "create_database_role" not in (ROOT / "infra" / "modules" / "api" / cloud / "variables.tf").read_text()
+    # Azure does not take it yet (K-24cda), so its machines cannot get the step.
+    assert "create_database_role" not in (ROOT / "infra" / "modules" / "api" / "azure" / "variables.tf").read_text()
 
 
 def test_the_unit_and_the_fetch_script_exist_only_when_the_step_is_on():
@@ -33,12 +33,14 @@ def test_the_unit_and_the_fetch_script_exist_only_when_the_step_is_on():
     assert 'role_lines = var.create_database_role ? "Requires=ledger-api-managed-role.service' in main
 
 
-def test_only_aws_can_have_it_and_it_needs_the_secret_reference():
+def test_only_aws_and_google_cloud_can_have_it_and_it_needs_the_secret_reference():
     v = tf(BOOT / "variables.tf")
-    assert 'condition     = !var.create_database_role || var.cloud == "aws"' in v
+    assert 'condition     = !var.create_database_role || contains(["aws", "gcp"], var.cloud)' in v
     assert 'condition     = !var.create_database_role || var.administrator_secret != ""' in v
     a = tf(API_AWS / "variables.tf")
     assert "!var.create_database_role || (var.administrator_secret_arn != null && var.database_resource_id != null)" in a
+    g = tf(API_GCP / "variables.tf")
+    assert "!var.create_database_role || (var.administrator_email != null && var.database_resource_id != null)" in g
 
 
 def test_the_machines_role_may_read_the_administrators_secret_only_while_the_step_is_on_and_only_that_secret():
@@ -100,13 +102,15 @@ def test_the_schema_step_and_the_api_wait_for_the_role_step_when_it_is_on():
     assert "Before=ledger-api-migrate.service ledger-api.service" in unit
 
 
-def test_the_layer_names_the_cells_secret_only_for_a_managed_aws_cell():
+def test_the_layer_names_the_cells_secret_only_for_a_managed_aws_cell_and_the_administrator_only_for_a_managed_google_cloud_one():
     layer = tf(LAYER / "main.tf")
     aws = re.search(r'module "api_aws" \{(.*?)\n\}', layer, re.S).group(1)
     assert "create_database_role      = var.create_database_role" in aws
     assert 'local.cells["aws"].kind == "managed" ? local.cells["aws"].secret_ref : null' in aws
-    for cloud in ("azure", "gcp"):
-        assert "create_database_role" not in re.search(rf'module "api_{cloud}" \{{(.*?)\n\}}', layer, re.S).group(1)
+    assert "create_database_role" not in re.search(r'module "api_azure" \{(.*?)\n\}', layer, re.S).group(1)
+    gcp = re.search(r'module "api_gcp" \{(.*?)\n\}', layer, re.S).group(1)
+    assert "create_database_role    = var.create_database_role" in gcp
+    assert 'local.cells["gcp"].kind == "managed" ? trimprefix(local.cells["gcp"].secret_ref, "gcp-iam:") : null' in gcp
 
 
 def test_the_runbook_says_when_to_turn_it_on_and_off_and_what_it_costs():
@@ -128,3 +132,64 @@ def test_the_administrators_file_belongs_to_the_images_user_so_its_container_can
     assert "--uid 10001" in dockerfile and "USER 10001" in dockerfile
     write = (BOOT / "files" / "write-secrets.sh").read_text()
     assert 'owner="${LEDGER_API_SECRETS_OWNER:-10001:10001}"' in write  # the same owner as the API's own secrets
+
+
+# K-24cd: Google Cloud.
+
+def test_the_machines_service_account_may_make_a_token_for_the_administrator_only_while_the_step_is_on_and_only_for_that_account():
+    text = tf(API_GCP / "main.tf")
+    res = re.search(r'resource "google_service_account_iam_member" "administrator_token" \{(.*?)\n\}', text, re.S).group(1)
+    assert "count = var.create_database_role ? 1 : 0" in res
+    assert 'service_account_id = "projects/${data.google_project.this[0].project_id}/serviceAccounts/${var.administrator_email}"' in res
+    assert re.search(r'role\s+= "roles/iam\.serviceAccountTokenCreator"', res)
+    assert 'member             = "serviceAccount:${google_service_account.api.email}"' in res
+    # It is the one grant on any service account, and no project-wide token right is given.
+    assert text.count("google_service_account_iam_member") == 1
+    assert text.count("roles/iam.serviceAccountTokenCreator") == 1  # and never as a project binding
+    for project_binding in re.findall(r'resource "google_project_iam_member" "\w+" \{(.*?)\n\}', text, re.S):
+        assert "serviceAccountTokenCreator" not in project_binding
+
+
+def test_the_google_cloud_fetch_script_makes_the_token_in_memory_and_puts_it_on_no_command_line_and_prints_nothing_secret():
+    script = (BOOT / "files" / "fetch-administrator-gcp.sh").read_text()
+    assert "dir=/run/ledger-administrator" in script and "umask 077" in script
+    assert 'secrets/db.conn' in script and "> /etc/ledger-api" not in script and "write-secrets.sh" not in script
+    assert "sqlservice.login" in script and ":generateAccessToken" in script
+    assert "-H @<(printf 'Authorization: Bearer %s\\n' \"$mine\")" in script  # the machine's token is in no argument
+    assert not re.search(r"-H ['\"]Authorization: Bearer \$", script)
+    assert not re.search(r"curl[^\n]*\$password|curl[^\n]*\$mine", script)
+    for line in script.splitlines():
+        if re.match(r"\s*(echo|printf)\b", line) or "|| { echo" in line or "&& { echo" in line:
+            if "Authorization" in line:
+                continue
+            assert ">&2" in line, line
+            for quoted in re.findall(r'echo "([^"]*)"', line):
+                assert "$" not in quoted.replace("$attempt", ""), line
+    assert "<<CONNECTION" in script and "set -x" not in script and "xtrace" not in script
+    assert script.index('chmod 0400 "$dir/admin.conn.new"') < script.index('mv "$dir/admin.conn.new"')
+    assert script.index('chown "$owner" "$dir/admin.conn.new"') < script.index('mv "$dir/admin.conn.new"')
+    assert 'owner="${LEDGER_API_SECRETS_OWNER:-10001:10001}"' in script
+    assert "user=${administrator%.gserviceaccount.com}" in script
+    # The administrator is the one name that script is given, and Cloud SQL's user for it drops the suffix.
+    assert "gserviceaccount.com" in (ROOT / "infra" / "modules" / "postgres" / "gcp-managed" / "main.tf").read_text()
+
+
+def test_the_google_cloud_unit_is_the_same_unit_and_names_the_iam_user_to_limit():
+    main = tf(BOOT / "main.tf")
+    assert 'LEDGER_APPLICATION_ROLE = var.application_role' in main
+    assert 'var.application_role == "" ? local.role_environment_base' in main
+    gcp = tf(API_GCP / "main.tf")
+    boot = re.search(r'module "boot" \{(.*?)\n\}', gcp, re.S).group(1)
+    assert "create_database_role = var.create_database_role" in boot
+    assert 'administrator_secret = var.administrator_email == null ? "" : var.administrator_email' in boot
+    assert 'application_role     = coalesce(one(google_sql_user.database[*].name), "")' in boot
+    assert "application_role" in tf(BOOT / "variables.tf")
+    # The role it limits is the one the manifest carries, and the command reads it from this setting.
+    assert "LEDGER_APPLICATION_ROLE" in (ROOT / "crates" / "api" / "src" / "main.rs").read_text()
+
+
+def test_no_google_cloud_output_or_value_holds_the_administrators_token():
+    for path in list(API_GCP.glob("*.tf")) + list(BOOT.rglob("*.tf")):
+        text = tf(path)
+        assert not re.search(r"password\s*=", text), path
+    assert "administrator" not in tf(API_GCP / "outputs.tf")
