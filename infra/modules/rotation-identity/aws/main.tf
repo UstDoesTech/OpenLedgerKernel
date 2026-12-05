@@ -42,12 +42,6 @@ locals {
         Resource = [local.plan_objects]
       },
     ],
-    [for _ in(var.administrator_secret_arn == "" ? [] : [1]) : {
-      Sid      = "ReadTheAdministratorCredential"
-      Effect   = "Allow"
-      Action   = local.aws.administrator_secret
-      Resource = [var.administrator_secret_arn]
-    }],
     [for _ in(length(var.node_secret_arns) == 0 ? [] : [1]) : {
       Sid      = "WriteTheNodeCertificates"
       Effect   = "Allow"

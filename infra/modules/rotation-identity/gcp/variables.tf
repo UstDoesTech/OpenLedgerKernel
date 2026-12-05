@@ -18,12 +18,6 @@ variable "api_secret_id" {
   type        = string
 }
 
-variable "administrator_secret_id" {
-  description = "The Google Cloud cell's administrator credential secret, for a proving run. Empty otherwise."
-  type        = string
-  default     = ""
-}
-
 variable "node_secret_ids" {
   description = "The secrets that hold the certificates of the Google Cloud cell's database machines, as projects/<project>/secrets/<name>. The service account may add a version to each, and no more."
   type        = list(string)

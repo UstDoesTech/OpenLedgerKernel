@@ -22,7 +22,6 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
-use crate::database::DatabaseSource;
 use crate::error::PkiError;
 use crate::manifest::{CellEntry, Cloud, Database, EtcdMember, Manifest, Node, NodeRole};
 use crate::signer::{Signer, key_pair};
@@ -121,8 +120,6 @@ pub struct Rotation<'a> {
     /// How long to wait between steps.
     pub settle: Duration,
     pub sleep: &'a (dyn Fn(Duration) + Sync),
-    /// Where a missing `db.conn` comes from. Used only when the manifest says `proving`.
-    pub database: Option<&'a dyn DatabaseSource>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -452,17 +449,11 @@ impl<'a> Rotation<'a> {
         }
 
         // A proving environment's missing entries. An entry that is there is a person's, or an
-        // earlier run's, and is left as it is. Everything is made before anything is written, so
-        // a credential that cannot be read stops the run with nothing changed.
+        // earlier run's, and is left as it is. A missing `db.conn` is not made here: the node agent
+        // writes a self-hosted cell's, and nothing in a run reads a database's administrator
+        // credential (K-19dd).
         if self.manifest.proving {
-            let source = self.database.ok_or(PkiError::Manifest(
-                "a proving environment needs a source for the database connection",
-            ))?;
-            for (cell, entries) in cells.iter().zip(now.iter_mut()) {
-                if entries.get("db.conn").is_none_or(String::is_empty) {
-                    entries.insert("db.conn".into(), source.connection(cell)?);
-                    report.databases += 1;
-                }
+            for entries in now.iter_mut() {
                 if entries.get("tokens.json").is_none_or(String::is_empty) {
                     entries.insert(
                         "tokens.json".into(),

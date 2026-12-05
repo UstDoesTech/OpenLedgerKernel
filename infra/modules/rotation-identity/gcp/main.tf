@@ -26,14 +26,6 @@ resource "google_secret_manager_secret_iam_member" "api" {
   member    = "serviceAccount:${google_service_account.this.email}"
 }
 
-resource "google_secret_manager_secret_iam_member" "administrator" {
-  for_each = var.administrator_secret_id == "" ? toset([]) : toset(local.gcp.administrator_secret_roles)
-
-  secret_id = var.administrator_secret_id
-  role      = each.value
-  member    = "serviceAccount:${google_service_account.this.email}"
-}
-
 resource "google_secret_manager_secret_iam_member" "nodes" {
   for_each = { for pair in setproduct(var.node_secret_ids, local.gcp.node_secret_roles) : "${pair[0]}|${pair[1]}" => pair }
 

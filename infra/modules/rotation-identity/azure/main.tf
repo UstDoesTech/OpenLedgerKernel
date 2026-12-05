@@ -37,13 +37,3 @@ resource "azurerm_role_assignment" "vault" {
   principal_type                   = "ServicePrincipal"
   skip_service_principal_aad_check = true
 }
-
-resource "azurerm_role_assignment" "administrator_vault" {
-  for_each = var.administrator_vault_id == "" ? toset([]) : toset(local.azure.administrator_vault_roles)
-
-  scope                            = var.administrator_vault_id
-  role_definition_name             = each.value
-  principal_id                     = azurerm_user_assigned_identity.this.principal_id
-  principal_type                   = "ServicePrincipal"
-  skip_service_principal_aad_check = true
-}

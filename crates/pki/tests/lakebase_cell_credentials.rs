@@ -8,8 +8,7 @@ use std::time::Duration;
 
 use ledger_pki::manifest::{Authority, CellEntry, Database, DatabaseKind, SignIn};
 use ledger_pki::{
-    AdministratorCopy, Cloud, Kind, Manifest, MemorySigner, MemoryStore, PkiError, Rotation,
-    SecretStore, Signer,
+    Cloud, Kind, Manifest, MemorySigner, MemoryStore, PkiError, Rotation, SecretStore, Signer,
 };
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -48,7 +47,6 @@ fn lakebase(name: &str, cloud: Cloud, sign_in: SignIn, role: Option<&str>) -> Ce
             host: format!("ep-{name}.database.example.internal"),
             port: 5432,
             kind: DatabaseKind::Managed,
-            credential_secret: DATABRICKS_SECRET.into(),
             nodes: vec![],
             sign_in: Some(sign_in),
             role: role.map(str::to_owned),
@@ -93,7 +91,6 @@ fn run(m: &Manifest, store: &Watching, kind: Kind) -> String {
 }
 
 fn run_with(m: &Manifest, store: &Watching, kind: Kind, signer: Arc<dyn Signer>) -> String {
-    let copy = AdministratorCopy::new(store);
     Rotation {
         manifest: m,
         signer,
@@ -101,7 +98,6 @@ fn run_with(m: &Manifest, store: &Watching, kind: Kind, signer: Arc<dyn Signer>)
         now: OffsetDateTime::now_utc(),
         settle: Duration::ZERO,
         sleep: &|_| {},
-        database: Some(&copy),
     }
     .run(kind)
     .unwrap()
@@ -226,7 +222,7 @@ fn json(extra: &str) -> String {
     format!(
         r#"{{"authority":{{"key_id":"k","certificate_secret":"a"}},"tenants":["ten_acme"],
         "cells":[{{"name":"alpha","cloud":"aws","secret":"s","address":"10.1.0.1","internal_port":8444,"db_ca":{ca},
-        "database":{{"host":"h.internal","port":5432,"kind":"managed","credential_secret":"x","sign_in":"lakebase_oauth"{extra}}}}}]}}"#
+        "database":{{"host":"h.internal","port":5432,"kind":"managed","sign_in":"lakebase_oauth"{extra}}}}}]}}"#
     )
 }
 

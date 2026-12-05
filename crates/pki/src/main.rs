@@ -8,14 +8,13 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ledger_pki::AdministratorCopy;
 use ledger_pki::application_role::{Plan, Tie, apply};
 use ledger_pki::manifest::{Authority, CellEntry};
 use ledger_pki::manifest::{Database, DatabaseKind};
 use ledger_pki::runner::ProcessRunner;
 use ledger_pki::{
     CliStore, Cloud, Kind, KmsSigner, Manifest, MemorySigner, MemoryStore, PkiError, Rotation,
-    SecretStore, Signer, Simulated,
+    SecretStore, Signer,
 };
 
 fn usage() -> ExitCode {
@@ -137,7 +136,6 @@ fn run(args: &[String]) -> Result<String, PkiError> {
                         host: format!("db-{n}.rehearsal"),
                         port: 5432,
                         kind: DatabaseKind::SelfHosted,
-                        credential_secret: format!("credential-{n}"),
                         nodes: vec![],
                         sign_in: None,
                         role: None,
@@ -163,7 +161,6 @@ fn run(args: &[String]) -> Result<String, PkiError> {
                 now,
                 settle: Duration::ZERO,
                 sleep: &|_| {},
-                database: if proving { Some(&Simulated) } else { None },
             }
             .run(kind)?;
             Ok(report.to_string())
@@ -188,7 +185,6 @@ fn run(args: &[String]) -> Result<String, PkiError> {
             )?);
             let store: Box<dyn SecretStore> =
                 Box::new(CliStore::new(ProcessRunner, work.join("secret")));
-            let copy = AdministratorCopy::new(store.as_ref());
             let report = Rotation {
                 manifest: &manifest,
                 signer,
@@ -196,8 +192,6 @@ fn run(args: &[String]) -> Result<String, PkiError> {
                 now,
                 settle,
                 sleep: &std::thread::sleep,
-                // Used only when the manifest says it is a proving environment.
-                database: Some(&copy),
             }
             .run(kind)?;
             Ok(report.to_string())

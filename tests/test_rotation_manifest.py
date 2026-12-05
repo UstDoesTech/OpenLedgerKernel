@@ -106,7 +106,7 @@ def test_without_the_cells_outputs_the_manifest_is_not_a_proving_one(tmp_path):
     assert all("database" not in c for c in manifest["cells"])
 
 
-def test_with_the_cells_outputs_each_cell_carries_its_own_database_and_where_its_credential_is(tmp_path):
+def test_with_the_cells_outputs_each_cell_carries_its_own_database_and_no_credential_secret(tmp_path):
     done, out = run_proving(tmp_path, cells())
     assert done.returncode == 0, done.stderr
     manifest = json.loads(out.read_text())
@@ -114,10 +114,10 @@ def test_with_the_cells_outputs_each_cell_carries_its_own_database_and_where_its
     for c in manifest["cells"]:
         cloud = c["cloud"]
         assert c["database"] == {"host": f"db-{cloud}.cells.example", "port": 5432,
-                                 "kind": "self_hosted", "credential_secret": f"administrator-ref-{cloud}",
-                                 "nodes": []}
-    # The reference is there. A credential never is: the script cannot read one.
+                                 "kind": "self_hosted", "nodes": []}
+    # Neither a credential nor a reference to the administrator's secret is there (K-19dd).
     assert "password" not in out.read_text().lower()
+    assert "administrator-ref" not in out.read_text() and "credential_secret" not in out.read_text()
     assert stat.S_IMODE(out.stat().st_mode) == 0o600
     assert done.stdout.strip() == "cells: 3"
 

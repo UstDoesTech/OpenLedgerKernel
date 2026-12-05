@@ -40,7 +40,6 @@ fn cell(name: &str, cloud: Cloud, with_nodes: bool) -> CellEntry {
             host: "10.9.0.10".into(),
             port: 5432,
             kind: DatabaseKind::SelfHosted,
-            credential_secret: format!("administrator-of-{name}"),
             nodes: if with_nodes {
                 vec![
                     node(name, 0, NodeRole::Primary),
@@ -82,7 +81,6 @@ fn run(
         now: OffsetDateTime::now_utc(),
         settle: Duration::ZERO,
         sleep: &|_| {},
-        database: None,
     }
     .run(Kind::All)
 }
@@ -247,7 +245,7 @@ fn a_manifest_with_bad_nodes_is_refused() {
     };
     let db = |kind: &str, nodes: &[String]| {
         format!(
-            r#"{{"host":"10.0.0.2","port":5432,"kind":"{kind}","credential_secret":"x","nodes":[{}]}}"#,
+            r#"{{"host":"10.0.0.2","port":5432,"kind":"{kind}","nodes":[{}]}}"#,
             nodes.join(",")
         )
     };

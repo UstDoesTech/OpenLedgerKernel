@@ -33,8 +33,9 @@ IAM_USER = re.compile(r"[a-z][a-z0-9_-]*@[a-z0-9_.-]+\.iam")
 
 
 def databases(cells_outputs: dict) -> dict:
-    """Each cloud's own database: the name its certificate carries, the port and the secret that
-    holds the administrator's credential. Never the credential."""
+    """Each cloud's own database: the name its certificate carries, the port and how it is run. The
+    manifest has no place for the secret that holds the administrator's credential, so a run cannot
+    be given one (K-19dd)."""
     cells = value(cells_outputs, "cells")
     if not isinstance(cells, dict) or set(cells) - CLOUDS:
         raise SystemExit("the cells layer lists a cloud that is not aws, azure or gcp")
@@ -45,13 +46,12 @@ def databases(cells_outputs: dict) -> dict:
             raise SystemExit("a cell's database host is not a plain name")
         if not isinstance(port, int) or not 0 < port < 65536:
             raise SystemExit("a cell's database port is not a port")
-        if c.get("kind") not in KINDS or not c.get("secret_ref"):
-            raise SystemExit("a cell's database has no kind or credential secret")
+        if c.get("kind") not in KINDS:
+            raise SystemExit("a cell's database has no kind")
         out[cloud] = {
             "host": host,
             "port": port,
             "kind": c["kind"],
-            "credential_secret": c["secret_ref"],
             "nodes": nodes(c),
         }
         if c["kind"] == "managed":

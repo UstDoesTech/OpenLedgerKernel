@@ -23,12 +23,6 @@ variable "workload_identity_pool" {
   type        = string
 }
 
-variable "proving" {
-  description = "True for a proving environment, which holds no real money or customer data (decision D-19). The identities may then read each cell's administrator credential, so a run can fill a missing database connection. Supply it as the TF_VAR_proving secret."
-  type        = bool
-  default     = false
-}
-
 variable "oidc_subject_prefix" {
   description = "The start of the GitHub token's subject, if the repository sends the immutable form instead of repo:<owner>/<repository>. Empty for the plain form."
   type        = string
@@ -36,7 +30,7 @@ variable "oidc_subject_prefix" {
 }
 
 variable "encryption_arn" {
-  description = "The AWS key that encrypts the AWS cell's secrets (the API secret, the administrator credential and the database machines' certificates), if it is not the account's default key. A key's ARN names it and is not a credential. Supply it as the TF_VAR_encryption_arn secret. Empty otherwise."
+  description = "The AWS key that encrypts the AWS cell's secrets (the API secret and the database machines' certificates), if it is not the account's default key. A key's ARN names it and is not a credential. Supply it as the TF_VAR_encryption_arn secret. Empty otherwise."
   type        = string
   default     = ""
 }
