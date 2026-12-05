@@ -1483,6 +1483,52 @@ tasks:
   refs:
   - docs/credentialed-workflows.md
   - docs/runbooks/applying-the-ledger-schema.md
+- id: K-24cd
+  title: Let an Azure or Google Cloud API machine make its managed cell's application role, once
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-24cb
+  - K-24cc
+  decisions: []
+  deliverables:
+  - crates/api
+  - infra/modules/api-boot
+  - infra/modules/api/azure
+  - infra/modules/api/gcp
+  - tests/test_managed_role_step.py
+  - docs/runbooks/applying-the-ledger-schema.md
+  acceptance:
+  - On Azure and Google Cloud the one-off unit runs `ledger-api managed-role` before the schema step, switched on by a setting that is off by default, and with it off there is no such unit and no grant, shown by tests of the modules.
+  - The administrator has no password on these clouds, so the unit signs in as the administrator with a short-lived access token that the machine's own identity mints for the run, into a file on memory-backed storage that the API container never mounts and that is removed when the unit ends, even after a failure. No token is written to a secret, an output or a value.
+  - The identity may mint that token for the administrator only while the setting is on, and the grant is the narrowest the cloud allows, shown by a test of the module.
+  - It prints counts and the name of a step that failed, never a host, role, object id or token.
+  notes: K-24cb made the step for these clouds and a person runs it by hand until this lands. Making a token for the administrator widens an identity, so it needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24ce
+  title: Carry the sign-in user of an Azure or Google Cloud cell through the rotation manifest
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-24cb
+  decisions: []
+  deliverables:
+  - crates/pki/src/manifest.rs
+  - crates/pki/tests
+  - .github/workflows/rotate-credentials.yml
+  - docs/runbooks/moving-to-managed-cells.md
+  acceptance:
+  - For a managed Google Cloud cell the manifest's role is the IAM user (`name@project.iam`) that the api layer's `database_user` output gives, and `db.conn` signs in as that user. A role that is not an IAM user is refused for that cell, shown by tests.
+  - For a managed Azure cell the role stays a plain name, and the manifest and the application role step agree on it, shown by a test that reads both.
+  - A cell that is not managed, and AWS and Lakebase cells, are unchanged, shown by the existing tests.
+  notes: Found while doing K-24cb. The manifest defaults the sign-in user to `ledger_app`, which a Cloud SQL IAM user cannot be. Until this lands a managed Google Cloud cell cannot sign in. It edits a workflow and a pinned test, so it needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
 - id: K-24cb
   title: Make the other managed cells' application roles and give them only the ledger's schema
   phase: P1

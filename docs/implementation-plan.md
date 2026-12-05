@@ -70,7 +70,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-131 of 143 tasks done.
+131 of 145 tasks done.
 
 ```mermaid
 flowchart LR
@@ -133,6 +133,8 @@ flowchart LR
   K_24bd["K-24bd<br/>Let the Lakebase cell's API sign in to its database with a service principal"]
   K_24ca["K-24ca<br/>Make the AWS managed cell's application role and give it only the ledger's schema"]
   K_24cc["K-24cc<br/>Let an API machine make its managed cell's application role, once"]
+  K_24cd["K-24cd<br/>Let an Azure or Google Cloud API machine make its managed cell's application role, once"]
+  K_24ce["K-24ce<br/>Carry the sign-in user of an Azure or Google Cloud cell through the rotation manifest"]
   K_24cb["K-24cb<br/>Make the other managed cells' application roles and give them only the ledger's schema"]
   K_24d["K-24d<br/>Write a managed cell's connection and database authority in rotate-credentials"]
   K_24e["K-24e<br/>Let the service read how it signs in to its database from its secret"]
@@ -301,6 +303,9 @@ flowchart LR
   K_24ca --> K_24cc
   K_24d --> K_24cc
   K_24e --> K_24cc
+  K_24cb --> K_24cd
+  K_24cc --> K_24cd
+  K_24cb --> K_24ce
   K_24ca --> K_24cb
   K_24bb --> K_24cb
   K_24bc --> K_24cb
@@ -505,6 +510,8 @@ flowchart LR
 | **K-24bd** Let the Lakebase cell's API sign in to its database with a service principal | Infrastructure | I-01vb, K-24a, I-01we | None | S | Agent | Done |
 | **K-24ca** Make the AWS managed cell's application role and give it only the ledger's schema | Ledger kernel | K-24ba | None | M | Agent | Done |
 | **K-24cc** Let an API machine make its managed cell's application role, once | Ledger kernel | K-24ca, K-24d, K-24e | None | M | Agent | Done |
+| **K-24cd** Let an Azure or Google Cloud API machine make its managed cell's application role, once | Ledger kernel | K-24cb, K-24cc | None | M | Agent | To do |
+| **K-24ce** Carry the sign-in user of an Azure or Google Cloud cell through the rotation manifest | Ledger kernel | K-24cb | None | S | Agent | To do |
 | **K-24cb** Make the other managed cells' application roles and give them only the ledger's schema | Ledger kernel | K-24ca, K-24bb, K-24bc, K-24bd | None | S | Agent | Done |
 | **K-24d** Write a managed cell's connection and database authority in rotate-credentials | Ledger kernel | K-24a, K-22 | None | S | Agent | Done |
 | **K-24e** Let the service read how it signs in to its database from its secret | Ledger kernel | K-24d | None | S | Agent | Done |
