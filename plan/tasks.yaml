@@ -3279,31 +3279,84 @@ tasks:
     lists the push roles each identity needs.
   refs:
   - docs/credentialed-workflows.md
-- id: I-01s
-  title: Import Flatcar into each cloud from a pinned release
+- id: I-01sa
+  title: Keep the pinned Flatcar release as GitHub Release assets
   phase: P1
   workstream: I
-  size: L
+  size: M
   status: todo
   depends_on:
   - I-01r
   deliverables:
   - .github/workflows/publish-images.yml
-  - infra/envs/uk/registries
   - infra/images.json
+  - tests/test_publish_images_workflow.py
   - docs/credentialed-workflows.md
   acceptance:
-  - infra/images.json gains the download link and sha256 checksum of each Flatcar file for the pinned
-    release (a test checks their form). The release is downloaded, checked against those checksums and
-    kept as GitHub Release assets, one release for each Flatcar version.
-  - The workflow imports it into each cloud as that cloud's own image (a snapshot and AMI on AWS, a managed
-    image on Azure, a Compute Engine image on Google Cloud) and the layers use those images instead of
-    the public ones. The buckets and storage account it needs are made by OpenTofu, and any extra roles
-    are listed in the docs.
-  - A needs-human pull request, and tests of the workflow's safety properties. Nothing is applied by an
-    agent.
-  notes: Size L means split first. When it starts, split it into one part for each cloud, with the release
-    assets first.
+  - infra/images.json gains the download link and sha256 checksum of each Flatcar file for the pinned release (AWS, Azure and Google Cloud), and a test checks their form.
+  - A job in the publish workflow downloads each file, checks it against its checksum, and keeps it as an asset of a GitHub Release, one release for each Flatcar version. It stops if a checksum differs, and it never replaces an asset that is already there.
+  - A needs-human pull request, and tests of the job's safety properties (no cloud credential in the job, pinned actions, checksum checked before upload). Nothing is applied by an agent.
+  notes: Split from I-01s, which was too wide to review as one change. The release assets come first because each cloud's import reads from them. This job needs no cloud account, only the workflow's own token to write the release.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-01sb
+  title: Import Flatcar into AWS as an AMI
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01sa
+  deliverables:
+  - .github/workflows/publish-images.yml
+  - infra/envs/uk/registries
+  - docs/credentialed-workflows.md
+  - tests/test_publish_images_workflow.py
+  acceptance:
+  - OpenTofu makes the bucket the import needs, in a UK region, with public access blocked and encryption on. The roles the import needs (the VM Import service role and the publishing identity's rights) are listed in the docs.
+  - The workflow imports the release asset as a snapshot and registers an AMI, and the AWS layers use that AMI instead of the public one.
+  - A needs-human pull request, and tests of the workflow's safety properties. Nothing is applied by an agent.
+  notes: Split from I-01s. Needs the release assets from I-01sa.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-01sc
+  title: Import Flatcar into Azure as a managed image
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01sa
+  deliverables:
+  - .github/workflows/publish-images.yml
+  - infra/envs/uk/registries
+  - docs/credentialed-workflows.md
+  - tests/test_publish_images_workflow.py
+  acceptance:
+  - OpenTofu makes the storage account the import needs, in a UK region, with public access off and encryption on. Any extra roles are listed in the docs.
+  - The workflow imports the release asset as a managed image, and the Azure layers use that image instead of the public one.
+  - A needs-human pull request, and tests of the workflow's safety properties. Nothing is applied by an agent.
+  notes: Split from I-01s. Needs the release assets from I-01sa.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-01sd
+  title: Import Flatcar into Google Cloud as a Compute Engine image
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01sa
+  deliverables:
+  - .github/workflows/publish-images.yml
+  - infra/envs/uk/registries
+  - docs/credentialed-workflows.md
+  - tests/test_publish_images_workflow.py
+  acceptance:
+  - OpenTofu makes the bucket the import needs, in a UK region, with uniform access and encryption on. Any extra roles are listed in the docs.
+  - The workflow imports the release asset as a Compute Engine image, and the Google Cloud layers use that image instead of the public one.
+  - A needs-human pull request, and tests of the workflow's safety properties. Nothing is applied by an agent.
+  notes: Split from I-01s. Needs the release assets from I-01sa.
   refs:
   - docs/credentialed-workflows.md
 - id: I-01t
