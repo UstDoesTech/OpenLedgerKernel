@@ -134,10 +134,10 @@ module "azure" {
 module "gcp" {
   source = "../../../modules/rotation-identity/gcp"
 
-  name                    = local.identity.name
-  environment             = local.identity.environment
-  workload_identity_pool  = var.workload_identity_pool
-  api_secret_id           = local.apis["gcp"].secret_ref
-  node_secret_ids         = [for n in try(local.cells["gcp"].nodes, []) : n.secret_ref]
-  member_secret_ids       = [for m in local.members : local.member_secrets[m.name] if m.cloud == "gcp"]
+  name                   = local.identity.name
+  environment            = local.identity.environment
+  workload_identity_pool = var.workload_identity_pool
+  api_secret_id          = local.apis["gcp"].secret_ref
+  node_secret_ids        = [for n in try(local.cells["gcp"].nodes, []) : n.secret_ref]
+  member_secret_ids      = [for m in local.members : local.member_secrets[m.name] if m.cloud == "gcp"]
 }
