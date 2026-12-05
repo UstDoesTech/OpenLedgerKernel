@@ -401,3 +401,75 @@ fn every_standby_name_is_quoted_because_a_hyphen_is_not_valid_in_an_identifier()
     // What the configuration check refuses is passed on unchanged, and is never quoted.
     assert_eq!(plan::standby_list(""), "");
 }
+
+// ---- the application role (K-19db) -------------------------------------------------------------
+
+mod application_role {
+    use node_agent::config::NodeConfig;
+    use node_agent::plan;
+
+    fn config(extra: &str, role: &str, sync: &str) -> String {
+        format!(
+            r#"{{"tenant":"ten_a","node":"n1","role":"{role}","postgres_version":16,"primary_address":"db.internal","synchronous_standby_names":"{sync}","secret_id":"admin"{extra}}}"#
+        )
+    }
+
+    #[test]
+    fn the_secret_and_the_host_are_set_together_and_only_on_a_primary() {
+        let ok = config(
+            r#","api_secret":"api","api_host":"db.internal""#,
+            "primary",
+            "ANY 1 (n2)",
+        );
+        assert!(NodeConfig::from_json(&ok).is_ok());
+        assert!(NodeConfig::from_json(&config("", "primary", "ANY 1 (n2)")).is_ok());
+        for extra in [
+            r#","api_secret":"api""#,
+            r#","api_host":"db.internal""#,
+            r#","api_port":5432"#,
+            r#","api_secret":"admin","api_host":"db.internal""#,
+            r#","api_secret":"","api_host":"db.internal""#,
+            r#","api_secret":"api","api_host":"bad host""#,
+            r#","api_secret":"api","api_host":"db.internal","api_port":0"#,
+        ] {
+            assert!(
+                NodeConfig::from_json(&config(extra, "primary", "ANY 1 (n2)")).is_err(),
+                "{extra}"
+            );
+        }
+        let standby = config(
+            r#","api_secret":"api","api_host":"db.internal""#,
+            "standby",
+            "",
+        );
+        assert!(NodeConfig::from_json(&standby).is_err());
+    }
+
+    #[test]
+    fn the_role_has_a_password_and_no_power_and_owns_only_the_ledger_schema() {
+        let password = format!("pw{}", std::process::id());
+        let sql = plan::application_sql(&password);
+        assert!(sql.contains(&format!("CREATE ROLE ledger_app WITH LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION;")));
+        assert!(sql.contains("CREATE SCHEMA ledger AUTHORIZATION ledger_app;"));
+        assert!(sql.contains("REVOKE CREATE, TEMPORARY ON DATABASE postgres FROM ledger_app;"));
+        assert!(sql.contains("REVOKE TEMPORARY ON DATABASE postgres FROM PUBLIC;"));
+        assert!(
+            !sql.to_lowercase().contains("grant"),
+            "nothing is granted to it"
+        );
+        assert!(!sql.contains("ledger_admin") && !sql.contains("replicator"));
+    }
+
+    #[test]
+    fn the_connection_names_the_apis_address_and_quotes_the_password() {
+        // A quote and a backslash, with something that changes on each run.
+        let id = std::process::id();
+        let tricky = format!("p'a\\b{id}");
+        assert_eq!(
+            plan::application_connection("db.internal", 5432, &tricky),
+            format!(
+                "host=db.internal port=5432 user=ledger_app password='p\\'a\\\\b{id}' dbname=postgres sslmode=require"
+            )
+        );
+    }
+}

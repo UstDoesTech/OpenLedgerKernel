@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use node_agent::store::FileStore;
 
 const SECRET_ID: &str = "arn:test:cell/administrator";
+const API_SECRET_ID: &str = "arn:test:cell/api";
 
 fn image() -> String {
     std::env::var("LEDGER_IMAGE").unwrap_or_else(|_| "ledger-postgres:ci".to_string())
@@ -162,8 +163,15 @@ impl Run {
         ] {
             std::fs::copy(self.dir.join(from), tls.join(to)).unwrap();
         }
+        // The primary also makes the application role (K-19db), and writes its connection string
+        // into this API secret, which the test seeds first with entries it must keep.
+        let api = if role == "primary" {
+            format!(r#","api_secret":"{API_SECRET_ID}","api_host":"{primary}""#)
+        } else {
+            String::new()
+        };
         let config = format!(
-            r#"{{"tenant":"ten_test","node":"{node}","role":"{role}","postgres_version":16,"primary_address":"{primary}","synchronous_standby_names":"{sync}","secret_id":"{SECRET_ID}"}}"#
+            r#"{{"tenant":"ten_test","node":"{node}","role":"{role}","postgres_version":16,"primary_address":"{primary}","synchronous_standby_names":"{sync}","secret_id":"{SECRET_ID}"{api}}}"#
         );
         std::fs::write(dir.join("node.json"), config).unwrap();
         make_world_readable(&dir);
@@ -205,6 +213,24 @@ impl Run {
         ];
         args.extend(rest.iter().map(|s| s.to_string()));
         args
+    }
+
+    /// Puts an API secret with two entries into the node's secrets volume, as the image's user.
+    fn seed_api_secret(&self, node: &str) {
+        let name = FileStore::file_name(API_SECRET_ID);
+        docker_ok(&[
+            "run",
+            "--rm",
+            "-v",
+            &format!("{}:/secrets/out", self.volume(node, "secrets")),
+            "--entrypoint",
+            "sh",
+            &image(),
+            "-c",
+            &format!(
+                "umask 077; echo '{{\"ca.crt\":\"CA-MARKER\",\"tokens.json\":\"TOKENS-MARKER\"}}' > /secrets/out/{name}"
+            ),
+        ]);
     }
 
     fn start(&self, node: &str) {
@@ -329,6 +355,7 @@ fn three_containers_commit_with_a_quorum_and_keep_their_data() {
     run.write_node("n1", "primary", "ANY 1 (n2, n3)", &primary);
     run.write_node("n2", "standby", "", &primary);
     run.write_node("n3", "standby", "", &primary);
+    run.seed_api_secret("n1");
     run.start("n1");
     wait_for("the primary", 120, || run.ready("n1"));
     run.start("n2");
@@ -341,6 +368,43 @@ fn three_containers_commit_with_a_quorum_and_keep_their_data() {
         &format!("/secrets/out/{}", FileStore::file_name(SECRET_ID)),
     ]);
     assert_eq!(password.len(), 64, "a 256-bit password in hexadecimal");
+
+    // ---- the application role (K-19db) ----
+    let api_text = docker_ok(&[
+        "exec",
+        &primary,
+        "cat",
+        &format!("/secrets/out/{}", FileStore::file_name(API_SECRET_ID)),
+    ]);
+    let api: serde_json::Value = serde_json::from_str(&api_text).unwrap();
+    assert_eq!(api["ca.crt"], "CA-MARKER", "the other entries are kept");
+    assert_eq!(api["tokens.json"], "TOKENS-MARKER");
+    let conn = api["db.conn"].as_str().expect("db.conn was written");
+    assert!(conn.contains("user=ledger_app") && !conn.contains(&password));
+    let who = docker_ok(&[
+        "exec",
+        &primary,
+        "psql",
+        "-X",
+        "-At",
+        conn,
+        "-c",
+        "select current_user || '/' || current_schema()",
+    ]);
+    assert_eq!(who, "ledger_app/ledger", "the stored connection signs in");
+    for sql in [
+        "create table public.t (x int)",
+        "create role other",
+        "create database other",
+        "create temporary table z (x int)",
+    ] {
+        assert!(
+            !docker(&["exec", &primary, "psql", "-X", "-At", conn, "-c", sql])
+                .status
+                .success(),
+            "the role must not: {sql}"
+        );
+    }
     wait_for("two standbys in the quorum", 180, || {
         run.quorum(&password, "2")
     });

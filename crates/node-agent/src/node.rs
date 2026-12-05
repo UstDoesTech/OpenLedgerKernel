@@ -9,6 +9,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use crate::config::{NodeConfig, Role};
+use crate::entry::ApiSecret;
 use crate::plan::{self, DataState, Paths};
 use crate::store::{SecretStore, StoreError};
 
@@ -22,6 +23,8 @@ pub enum NodeError {
     Command(String, String),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error("{0}")]
+    ApiSecret(#[from] crate::entry::EntryError),
 }
 
 fn io(what: impl Into<String>) -> impl FnOnce(std::io::Error) -> NodeError {
@@ -123,6 +126,7 @@ fn bootstrap_primary(
     config: &NodeConfig,
     paths: &Paths,
     store: &dyn SecretStore,
+    api: Option<&dyn SecretStore>,
 ) -> Result<(), NodeError> {
     note("new primary: creating the database cluster");
     let result = (|| {
@@ -169,6 +173,24 @@ fn bootstrap_primary(
             let password = new_password()?;
             // The store first: if it fails, nothing has been set and the next start tries again.
             store_credential(store, &config.secret_id, &password)?;
+            // The application role's password goes to the API secret before the role exists, for
+            // the same reason: if the store fails, nothing has been set and the next start tries
+            // again from an empty directory. The store holds it nowhere else.
+            let mut sql = plan::bootstrap_sql(&password);
+            if let (Some(api), Some(id), Some(host)) = (
+                api,
+                config.api_secret.as_deref(),
+                config.api_host.as_deref(),
+            ) {
+                let app_password = new_password()?;
+                let connection = plan::application_connection(
+                    host,
+                    config.api_port.unwrap_or(config.port),
+                    &app_password,
+                );
+                set_connection(api, id, &connection)?;
+                sql.push_str(&plan::application_sql(&app_password));
+            }
             run(
                 paths,
                 "psql",
@@ -189,7 +211,7 @@ fn bootstrap_primary(
                     s("-"),
                 ],
                 &[],
-                Some(&plan::bootstrap_sql(&password)),
+                Some(&sql),
             )
         })();
         let stopped = run(
@@ -213,6 +235,20 @@ fn bootstrap_primary(
         let _ = clear(&paths.data);
     }
     result
+}
+
+/// Writes `db.conn`, trying again a few times when another writer's version took ours.
+fn set_connection(api: &dyn SecretStore, id: &str, connection: &str) -> Result<(), NodeError> {
+    let secret = ApiSecret::new(api, id);
+    let mut last = None;
+    for _ in 0..3 {
+        match secret.set("db.conn", connection) {
+            Ok(()) => return Ok(()),
+            Err(crate::entry::EntryError::Lost) => last = Some(crate::entry::EntryError::Lost),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Err(last.unwrap_or(crate::entry::EntryError::Lost).into())
 }
 
 fn clear(dir: &Path) -> std::io::Result<()> {
@@ -261,6 +297,7 @@ pub fn prepare(
     config: &NodeConfig,
     paths: &Paths,
     store: &dyn SecretStore,
+    api: Option<&dyn SecretStore>,
     clone_wait: Duration,
 ) -> Result<Command, NodeError> {
     secure_dir(&paths.run)?;
@@ -271,8 +308,17 @@ pub fn prepare(
     let state = plan::data_state(&paths.data).map_err(NodeError::Refused)?;
     plan::check_role(config, &state).map_err(NodeError::Refused)?;
     if state == DataState::Empty {
+        // A node that cannot write the API secret stops here, before it makes anything.
+        if let (Role::Primary, Some(id)) = (config.role, config.api_secret.as_deref()) {
+            let api = api.ok_or_else(|| {
+                NodeError::Refused(
+                    "the configuration names an API secret but no store opened".into(),
+                )
+            })?;
+            ApiSecret::new(api, id).check_writable()?;
+        }
         match config.role {
-            Role::Primary => bootstrap_primary(config, paths, store)?,
+            Role::Primary => bootstrap_primary(config, paths, store, api)?,
             Role::Standby => clone_primary(config, paths, clone_wait)?,
         }
     }
@@ -286,9 +332,10 @@ pub fn start(
     config: &NodeConfig,
     paths: &Paths,
     store: &dyn SecretStore,
+    api: Option<&dyn SecretStore>,
     clone_wait: Duration,
 ) -> NodeError {
-    match prepare(config, paths, store, clone_wait) {
+    match prepare(config, paths, store, api, clone_wait) {
         Ok(mut command) => {
             note(&format!("starting {} as {:?}", config.node, config.role));
             let e = command.exec();
