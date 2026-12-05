@@ -176,3 +176,21 @@ resource "google_service_account_iam_member" "administrator_token" {
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:${google_service_account.api.email}"
 }
+
+# A self-hosted cell's database machines may read this one secret and add a version to it, and
+# nothing else here (K-19dc). A managed cell has no such machines, so nothing is granted.
+resource "google_secret_manager_secret_iam_member" "database_node_reader" {
+  for_each = toset(var.node_identities)
+
+  secret_id = google_secret_manager_secret.api.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${each.value}"
+}
+
+resource "google_secret_manager_secret_iam_member" "database_node_writer" {
+  for_each = toset(var.node_identities)
+
+  secret_id = google_secret_manager_secret.api.id
+  role      = "roles/secretmanager.secretVersionAdder"
+  member    = "serviceAccount:${each.value}"
+}

@@ -15,7 +15,14 @@ locals {
   addresses = [for cidr in var.subnet_cidrs : cidrhost(cidr, 10)]
   names     = [for i in range(3) : "${var.name}-n${i + 1}"]
 
-  node_config = [for i in range(3) : jsonencode({
+  # The cell's API secret is made by the api layer, after this one, under a name both layers
+  # build the same way (tests/test_node_api_secret.py pins it). The primary writes the application
+  # role's connection into it on its first start (K-19db). Only the primary is told: a standby
+  # never makes the role, and its configuration refuses these fields.
+  api_secret = "projects/${split("/", google_secret_manager_secret.administrator.id)[1]}/secrets/${var.name}-api-api"
+  api_fields = { api_secret = local.api_secret, api_host = local.addresses[0] }
+
+  node_config = [for i in range(3) : jsonencode(merge({
     tenant                    = var.tenant
     node                      = local.names[i]
     role                      = i == 0 ? "primary" : "standby"
@@ -24,7 +31,7 @@ locals {
     synchronous_standby_names = i == 0 ? "ANY 1 (${join(", ", slice(local.names, 1, 3))})" : ""
     secret_id                 = google_secret_manager_secret.administrator.id
     secret_store              = { kind = "gcp_secret_manager" }
-  })]
+  }, i == 0 ? local.api_fields : {}))]
 
   registry = regex("^projects/(?P<project>[^/]+)/locations/(?P<location>[^/]+)/repositories/(?P<repository>[^/]+)$", var.registry_repository_id)
 }

@@ -2646,15 +2646,16 @@ tasks:
   phase: P1
   workstream: K
   size: M
-  status: todo
+  status: done
   depends_on:
   - K-19da
   decisions:
   - D-19
   deliverables:
   - infra/modules/postgres
-  - infra/modules/node-boot
-  - infra/envs/uk/cells
+  - infra/modules/api
+  - infra/envs/uk/api
+  - tests/test_node_api_secret.py
   acceptance:
   - A self-hosted cell's database machines may read and write that cell's API secret and no other, shown by a test of each cloud's module.
   - A managed cell's modules give no such right.

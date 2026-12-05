@@ -117,3 +117,9 @@ variable "lakebase" {
   type        = bool
   default     = false
 }
+
+variable "node_identities" {
+  description = "The identities of a self-hosted cell's database machines, which may read and write this cell's API secret and no other (K-19dc). The primary's first start writes the application role's connection into it. Role names. Empty for a managed cell, and then nothing is granted."
+  type        = list(string)
+  default     = []
+}

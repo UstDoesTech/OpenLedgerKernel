@@ -170,6 +170,10 @@ data "google_compute_image" "flatcar" {
 }
 
 locals {
+  # The identities of each self-hosted cell's database machines, which may write that cell's API
+  # secret (K-19dc). A managed or Lakebase cell has no nodes, so its list is empty and nothing is granted.
+  node_identities = { for cloud in ["aws", "azure", "gcp"] : cloud => [for n in try(local.cells[cloud].nodes, []) : n.identity] }
+
   # The machines are small. The proving environment holds no real traffic.
   names = {
     aws   = "${local.slug}-aws-001"
@@ -232,6 +236,7 @@ module "api_aws" {
   administrator_secret_arn  = try(local.cells["aws"].kind == "managed" ? local.cells["aws"].secret_ref : null, null)
   database_resource_id      = try(local.cells["aws"].kind == "managed" ? local.cells["aws"].database_resource_id : null, null)
   lakebase                  = try(local.cells["aws"].kind == "lakebase", false)
+  node_identities           = local.node_identities["aws"]
   tags                      = { managed_by = "opentofu", component = "api", tenant = local.tenant }
   migrate_database          = var.migrate_database
 }
@@ -249,6 +254,7 @@ module "api_azure" {
   registry_id                  = local.private_access.azure_registry_id
   key_vault_id                 = local.private_access.azure_key_vault_id
   lakebase                     = try(local.cells["azure"].kind == "lakebase", false)
+  node_identities              = local.node_identities["azure"]
   database_resource_id         = try(local.cells["azure"].kind == "managed" ? local.cells["azure"].database_resource_id : null, null)
   create_database_role         = var.create_database_role
   tenant_id                    = data.azurerm_client_config.current.tenant_id
@@ -273,6 +279,7 @@ module "api_gcp" {
   etcd_endpoints          = local.etcd_endpoints
   database_resource_id    = try(local.cells["gcp"].kind == "managed" ? local.cells["gcp"].database_resource_id : null, null)
   create_database_role    = var.create_database_role
+  node_identities         = local.node_identities["gcp"]
   administrator_email     = try(local.cells["gcp"].kind == "managed" ? trimprefix(local.cells["gcp"].secret_ref, "gcp-iam:") : null, null)
   rotation_identity_email = var.rotation_identity_email
   labels                  = { managed_by = "opentofu", component = "api", tenant = replace(local.tenant, "_", "-") }

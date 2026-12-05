@@ -133,3 +133,29 @@ resource "azurerm_postgresql_flexible_server_active_directory_administrator" "ma
   principal_name      = var.name
   principal_type      = "ServicePrincipal"
 }
+
+# A self-hosted cell's database machines may read and write this one secret, and nothing else
+# here (K-19dc). A custom role with those two actions, assigned on the one secret. A managed cell
+# has no such machines, so nothing is assigned.
+resource "azurerm_role_definition" "database_node_secret" {
+  name        = "${var.name}-api-secret-write"
+  scope       = var.key_vault_id
+  description = "Read and write one secret. Nothing else."
+
+  permissions {
+    data_actions = [
+      "Microsoft.KeyVault/vaults/secrets/getSecret/action",
+      "Microsoft.KeyVault/vaults/secrets/setSecret/action",
+    ]
+  }
+
+  assignable_scopes = [var.key_vault_id]
+}
+
+resource "azurerm_role_assignment" "database_node_secret" {
+  for_each = toset(var.node_identities)
+
+  scope              = azurerm_key_vault_secret.api.resource_versionless_id
+  role_definition_id = azurerm_role_definition.database_node_secret.role_definition_resource_id
+  principal_id       = each.value
+}
