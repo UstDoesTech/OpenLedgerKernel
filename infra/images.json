@@ -6,7 +6,21 @@
   },
   "flatcar": {
     "channel": "stable",
-    "version": "4757.2.3"
+    "version": "4757.2.3",
+    "files": {
+      "aws": {
+        "name": "flatcar_production_ami_vmdk_image.vmdk.bz2",
+        "url": "https://stable.release.flatcar-linux.net/amd64-usr/4757.2.3/flatcar_production_ami_vmdk_image.vmdk.bz2"
+      },
+      "azure": {
+        "name": "flatcar_production_azure_image.vhd.bz2",
+        "url": "https://stable.release.flatcar-linux.net/amd64-usr/4757.2.3/flatcar_production_azure_image.vhd.bz2"
+      },
+      "gcp": {
+        "name": "flatcar_production_gce.tar.gz",
+        "url": "https://stable.release.flatcar-linux.net/amd64-usr/4757.2.3/flatcar_production_gce.tar.gz"
+      }
+    }
   },
   "postgres": {
     "source": "ghcr.io/ustdoestech/openledgerkernel/postgres",

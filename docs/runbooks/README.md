@@ -15,6 +15,7 @@ Step-by-step guides for running the infrastructure from this repository. They co
 | [Moving to managed cells, and back](moving-to-managed-cells.md) | You want each cell's Postgres run by its cloud instead of by three machines, or you want to go back. Read what is ready first |
 | [Pausing for cost](pausing-for-cost.md) | You want the proving environment to stop costing money for a while |
 | [Rotating certificates and credentials](rotating-credentials.md) | You are issuing the API machines' certificates and cell credentials, or renewing them (every 7 days), or removing a cell |
+| [Pinning a Flatcar release, and keeping its files](pinning-flatcar.md) | You pin a Flatcar release for the first time, or move to a new one, or a run of `publish-images` with `flatcar` stopped |
 | [Rotating the VPN pre-shared key](rotating-vpn-key.md) | A key was shown anywhere it should not have been, or on your own schedule |
 | [Credentialed workflows](../credentialed-workflows.md) | You need the settings, trust policies and roles in full |
 
