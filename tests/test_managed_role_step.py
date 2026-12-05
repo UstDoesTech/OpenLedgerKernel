@@ -219,7 +219,7 @@ def test_the_machine_is_an_administrator_of_the_server_only_while_the_step_is_on
 def test_the_azure_fetch_script_signs_in_as_the_machine_in_memory_and_prints_nothing_secret():
     script = (BOOT / "files" / "fetch-administrator-azure.sh").read_text()
     assert "dir=/run/ledger-administrator" in script and "umask 077" in script
-    assert "ossrdbms-aad.database.windows.net" in script and "-H Metadata:true" in script
+    assert re.search(r"resource=https%3A%2F%2Fossrdbms-aad\.database\.windows\.net\"", script) and "-H Metadata:true" in script
     assert 'secrets/db.conn' in script and "> /etc/ledger-api" not in script and "write-secrets.sh" not in script
     assert "<<CONNECTION" in script and "set -x" not in script and "xtrace" not in script
     assert not re.search(r"curl[^\n]*\$password", script)
