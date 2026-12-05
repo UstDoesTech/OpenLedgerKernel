@@ -13,16 +13,6 @@ pub enum StoreError {
     Read(String),
 }
 
-impl StoreError {
-    /// What failed, as fixed words. Safe to log: it holds nothing the store returned.
-    pub fn kind(&self) -> &'static str {
-        match self {
-            StoreError::Write(_) => "a write failed",
-            StoreError::Read(_) => "a read failed",
-        }
-    }
-}
-
 /// A secret store. The cloud stores come with I-01k; the file store serves customers who mount
 /// their own.
 pub trait SecretStore {

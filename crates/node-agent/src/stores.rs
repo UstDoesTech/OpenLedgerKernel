@@ -43,11 +43,17 @@ impl<S> Retrying<S> {
                 Err(e) => {
                     // Only what failed, never the store's own words: the secret now holds the API's
                     // entries too, and nothing from it may reach a log. The last error is returned.
-                    eprintln!(
-                        "ledger-node: secret store, attempt {attempt} of {}: {}",
-                        self.attempts,
-                        e.kind()
-                    );
+                    if matches!(e, StoreError::Write(_)) {
+                        eprintln!(
+                            "ledger-node: secret store, attempt {attempt} of {}: a write failed",
+                            self.attempts
+                        );
+                    } else {
+                        eprintln!(
+                            "ledger-node: secret store, attempt {attempt} of {}: a read failed",
+                            self.attempts
+                        );
+                    }
                     last = Some(e);
                     if attempt < self.attempts {
                         std::thread::sleep(pause);
