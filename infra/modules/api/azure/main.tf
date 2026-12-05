@@ -13,12 +13,20 @@ module "boot" {
   azure_tenant_id  = var.tenant_id
   migrate_database = var.migrate_database
 
+  # The one-off role step (K-24cda). Off by default, and then there is no such unit. The machine signs
+  # in as the administrator under its own name.
+  create_database_role = var.create_database_role
+  administrator_secret = var.create_database_role ? var.name : ""
+
   # A Lakebase cell's second secret, made by lakebase-access-azure under this name in the same vault.
   databricks_secret = var.lakebase ? replace(azurerm_key_vault_secret.api.versionless_id, "/${azurerm_key_vault_secret.api.name}$/", local.databricks_secret_name) : ""
 }
 
 locals {
   databricks_secret_name = "${var.name}-databricks-client"
+
+  # The server, from its resource id, for the one grant below. Null when the cell is not managed.
+  server = var.database_resource_id == null ? null : regex("^/subscriptions/[^/]+/resourceGroups/(?P<group>[^/]+)/providers/Microsoft\\.DBforPostgreSQL/flexibleServers/(?P<name>[^/]+)$", var.database_resource_id)
 }
 
 # The secret is made with an empty placeholder and OpenTofu never sets its contents: whoever
@@ -107,4 +115,21 @@ resource "azurerm_role_assignment" "registry" {
   scope                = var.registry_id
   role_definition_name = "AcrPull"
   principal_id         = azurerm_linux_virtual_machine.api.identity[0].principal_id
+}
+
+# The machine's own identity is an administrator of the server, and only while the one-off role step is
+# on (K-24cda). A managed identity cannot make a token for another principal, so the step signs in as
+# the machine itself and uses Entra's function to make the application role for the same identity's
+# object id. A person switches the step on for one apply and off again, and this resource is then
+# removed. With the step off there is no such administrator. The server's own administrator, set by the
+# cells layer, is not touched.
+resource "azurerm_postgresql_flexible_server_active_directory_administrator" "machine" {
+  count = var.create_database_role ? 1 : 0
+
+  server_name         = local.server.name
+  resource_group_name = local.server.group
+  tenant_id           = var.tenant_id
+  object_id           = azurerm_linux_virtual_machine.api.identity[0].principal_id
+  principal_name      = var.name
+  principal_type      = "ServicePrincipal"
 }

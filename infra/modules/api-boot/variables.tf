@@ -96,18 +96,18 @@ variable "migrate_database" {
 }
 
 variable "create_database_role" {
-  description = "Makes a one-off unit run `ledger-api managed-role` before the schema step and the API start, so a managed cell's application role is made from inside the network (K-24cc). Off by default: with it off there is no such unit, no fetch of the administrator's credential and no change to the other units. AWS and Google Cloud so far (K-24cd). Switch it on for one apply and off again: a machine takes it only when it is replaced, and while it is on the machine can read the administrator's secret (AWS) or make a token for the administrator (Google Cloud). See docs/runbooks/applying-the-ledger-schema.md."
+  description = "Makes a one-off unit run `ledger-api managed-role` before the schema step and the API start, so a managed cell's application role is made from inside the network (K-24cc). Off by default: with it off there is no such unit, no fetch of the administrator's credential and no change to the other units. AWS, Google Cloud and Azure (K-24cd, K-24cda). Switch it on for one apply and off again: a machine takes it only when it is replaced, and while it is on the machine can read the administrator's secret (AWS) make a token for the administrator (Google Cloud) or is itself the administrator (Azure). See docs/runbooks/applying-the-ledger-schema.md."
   type        = bool
   default     = false
 
   validation {
-    condition     = !var.create_database_role || contains(["aws", "gcp"], var.cloud)
-    error_message = "Only an AWS or Google Cloud cell can have its application role made this way so far."
+    condition     = !var.create_database_role || contains(["aws", "gcp", "azure"], var.cloud)
+    error_message = "Only an AWS, Google Cloud or Azure cell can have its application role made this way."
   }
 }
 
 variable "administrator_secret" {
-  description = "The reference to the managed database's administrator, which the one-off unit uses with the machine's own identity: its secret on AWS, its service account's email on Google Cloud. Needed when create_database_role is on, and never given otherwise. It is a reference, not the credential."
+  description = "The reference to the managed database's administrator, which the one-off unit uses with the machine's own identity: its secret on AWS, its service account's email on Google Cloud, its own name on Azure. Needed when create_database_role is on, and never given otherwise. It is a reference, not the credential."
   type        = string
   default     = ""
 

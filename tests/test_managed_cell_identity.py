@@ -310,10 +310,14 @@ def test_the_azure_machine_is_named_as_the_one_database_principal_only_when_the_
     assert "role      = var.database_role" in block
     assert 'default     = null' in code(API_AZURE / "variables.tf").split('variable "database_resource_id"')[1]
     # The module gives the identity no database right of its own: the right to sign in is a database
-    # principal, which K-24cb makes for this object id only. Nothing here widens the machine.
+    # principal, which K-24cb makes for this object id only. The one exception is the one-off role step
+    # (K-24cda), where the machine is an administrator of the server for one apply, and only then.
     text = code(API_AZURE / "main.tf")
     assert text.count("azurerm_role_assignment") == text.count('resource "azurerm_role_assignment"') == 2
-    assert "azurerm_postgresql" not in text and "Microsoft.DBforPostgreSQL" not in text
+    assert text.count("azurerm_postgresql") == text.count('resource "azurerm_postgresql_flexible_server_active_directory_administrator" "machine"') == 1
+    admin = re.search(r'resource "azurerm_postgresql_flexible_server_active_directory_administrator" "machine" \{(.*?)\n\}', text, re.S).group(1)
+    assert "count = var.create_database_role ? 1 : 0" in admin
+    assert text.count("DBforPostgreSQL") == 1  # only the pattern that names the server
     assert "password" not in text.lower().replace("disable_password_authentication", "")
 
 

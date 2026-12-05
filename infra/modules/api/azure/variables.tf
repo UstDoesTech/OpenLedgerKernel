@@ -114,3 +114,14 @@ variable "database_role" {
   type        = string
   default     = "ledger_app"
 }
+
+variable "create_database_role" {
+  description = "Runs the one-off step that makes a managed cell's application role from this machine (K-24cda). Off by default. While it is on, the machine's own identity is an administrator of the managed database server, and that is the only time it is. Needs database_resource_id. Switch it on for one apply and off again: a machine takes the setting only when it is replaced."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.create_database_role || var.database_resource_id != null
+    error_message = "create_database_role needs the managed cell's database_resource_id."
+  }
+}

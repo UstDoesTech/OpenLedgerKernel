@@ -650,10 +650,19 @@ async fn managed_role_command() -> Result<(), String> {
     };
     let schema = std::env::var("LEDGER_SCHEMA").unwrap_or_else(|_| "ledger".to_owned());
     let plan = if tie == Tie::AzureEntra {
-        let object_id = var("LEDGER_APPLICATION_OBJECT_ID").map_err(|_| {
-            "managed-role: set LEDGER_APPLICATION_OBJECT_ID to the machine identity's Entra object id"
-                .to_owned()
-        })?;
+        // Given directly, or in a file the one-off unit writes, because the machine's identity does not
+        // exist when its boot configuration is made (K-24cda). The file's contents are never printed.
+        let object_id = match var("LEDGER_APPLICATION_OBJECT_ID") {
+            Ok(id) => id,
+            Err(_) => std::env::var("LEDGER_APPLICATION_OBJECT_ID_FILE")
+                .ok()
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .map(|text| text.trim().to_owned())
+                .ok_or_else(|| {
+                    "managed-role: set LEDGER_APPLICATION_OBJECT_ID, or LEDGER_APPLICATION_OBJECT_ID_FILE to a readable file, to the machine identity's Entra object id"
+                        .to_owned()
+                })?,
+        };
         ledger_api::application_role::Plan::azure(&role, &object_id, &database, &schema)
     } else {
         ledger_api::application_role::Plan::new(tie, &role, &database, &schema)
