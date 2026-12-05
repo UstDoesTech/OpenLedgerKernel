@@ -3284,7 +3284,7 @@ tasks:
   phase: P1
   workstream: I
   size: M
-  status: todo
+  status: done
   depends_on:
   - I-01r
   deliverables:
@@ -3292,13 +3292,33 @@ tasks:
   - infra/images.json
   - tests/test_publish_images_workflow.py
   - docs/credentialed-workflows.md
+  - docs/runbooks/pinning-flatcar.md
+  - tests/test_images_manifest.py
   acceptance:
-  - infra/images.json gains the download link and sha256 checksum of each Flatcar file for the pinned release (AWS, Azure and Google Cloud), and a test checks their form.
-  - A job in the publish workflow downloads each file, checks it against its checksum, and keeps it as an asset of a GitHub Release, one release for each Flatcar version. It stops if a checksum differs, and it never replaces an asset that is already there.
+  - infra/images.json gains the download link of each Flatcar file for the pinned release (AWS, Azure and Google Cloud), with a place for its sha256 checksum, and a test checks their form and that a checksum, once there, is a real one. A person pins the checksums in I-01sae, because an agent cannot reach the release server.
+  - A job in the publish workflow (the image `flatcar`) downloads each file, checks it against its pinned checksum, stops if one is missing, and keeps it as an asset of a GitHub Release, one release for each Flatcar version. It stops if a checksum differs, and it never replaces an asset that is already there.
   - A needs-human pull request, and tests of the job's safety properties (no cloud credential in the job, pinned actions, checksum checked before upload). Nothing is applied by an agent.
   notes: Split from I-01s, which was too wide to review as one change. The release assets come first because each cloud's import reads from them. This job needs no cloud account, only the workflow's own token to write the release.
   refs:
   - docs/credentialed-workflows.md
+- id: I-01sae
+  title: Pin the checksums of the Flatcar files
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  owner: human
+  depends_on:
+  - I-01sa
+  deliverables:
+  - infra/images.json
+  acceptance:
+  - A person has downloaded each of the three Flatcar files for the pinned release, checked its signature, and pinned its sha256 in infra/images.json, as docs/runbooks/pinning-flatcar.md says. The pull request says how each was checked.
+  - A person has run publish-images with the image flatcar, and the release flatcar-<version> holds the three files. A second run says each is already kept and matches.
+  notes: Split from I-01s. An agent cannot do this, because the release server refuses its requests, and it must never invent a checksum. The cloud imports (I-01sb to I-01sd) wait for it.
+  refs:
+  - docs/runbooks/pinning-flatcar.md
+
 - id: I-01sb
   title: Import Flatcar into AWS as an AMI
   phase: P1
@@ -3306,7 +3326,7 @@ tasks:
   size: M
   status: todo
   depends_on:
-  - I-01sa
+  - I-01sae
   deliverables:
   - .github/workflows/publish-images.yml
   - infra/envs/uk/registries
@@ -3326,7 +3346,7 @@ tasks:
   size: M
   status: todo
   depends_on:
-  - I-01sa
+  - I-01sae
   deliverables:
   - .github/workflows/publish-images.yml
   - infra/envs/uk/registries
@@ -3346,7 +3366,7 @@ tasks:
   size: M
   status: todo
   depends_on:
-  - I-01sa
+  - I-01sae
   deliverables:
   - .github/workflows/publish-images.yml
   - infra/envs/uk/registries

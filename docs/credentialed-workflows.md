@@ -273,7 +273,9 @@ When `down` finishes, a read-only job (`leftovers`, the `infra-plan` environment
 
 Do not run `infra-apply` on the same environment while this runs: they share state. One job may run for six hours at most, and the AWS session lasts four, so a very slow environment may need a second run. The first layers finished are skipped.
 
-`publish-images` copies one image (`etcd` or `postgres`) from `infra/images.json` to the three registries by digest, and fails unless each registry gives back exactly that digest. Publish `postgres` after the `cell-first` layer and `etcd` after the `registries` layer.
+`publish-images` copies one image (`etcd`, `postgres` or `api`) from `infra/images.json` to the three registries by digest, and fails unless each registry gives back exactly that digest. Publish `postgres` after the `cell-first` layer and `etcd` after the `registries` layer.
+
+With the image `flatcar` it copies nothing into a cloud. A separate job, `flatcar-release`, downloads the three files of the pinned Flatcar release, checks each against the `sha256` pinned in `infra/images.json`, and keeps them as assets of the GitHub Release `flatcar-<version>`. It needs the `infra-apply` environment's approval, but it uses none of the cloud identities: its only right is `contents: write` on this repository, to make that release. It never replaces an asset. See [Pinning a Flatcar release](runbooks/pinning-flatcar.md). The cloud imports that read the release are I-01sb to I-01sd.
 
 `rotate-credentials` is run by a person, on `main`, and waits for the approval of its environment. It prints one line of counts and nothing else, so you read nothing from its log except whether it worked. See [Rotating certificates and credentials](runbooks/rotating-credentials.md).
 

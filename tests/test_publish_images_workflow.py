@@ -38,6 +38,7 @@ def test_only_a_person_dispatching_it_starts_a_run_and_only_from_main():
     assert set(wf.get("on", wf.get(True))) == {"workflow_dispatch"}
     assert "github.ref == 'refs/heads/main'" in job()["if"]
     assert "github.actor == github.repository_owner" in job()["if"]
+    assert "inputs.image != 'flatcar'" in job()["if"], "the cloud job never runs for the Flatcar files"
 
 
 def test_it_waits_for_the_approved_environment_with_least_permissions():
@@ -111,9 +112,9 @@ def test_the_inputs_are_checked_before_anything_else_runs():
     assert order.index(named("Check the inputs")["name"]) < order.index("AWS (federated)")
 
 
-def test_it_publishes_one_of_three_named_images_and_nothing_else():
+def test_it_publishes_one_of_four_named_images_and_nothing_else():
     inputs = load().get("on", load().get(True))["workflow_dispatch"]["inputs"]
-    assert inputs["image"]["type"] == "choice" and inputs["image"]["options"] == ["etcd", "postgres", "api"]
+    assert inputs["image"]["type"] == "choice" and inputs["image"]["options"] == ["etcd", "postgres", "api", "flatcar"]
     first = named("Check the inputs")["run"]
     # The layer and the output come from the choice, never from the input text.
     assert "etcd)     layer=registries; output=etcd_repositories" in first
@@ -142,3 +143,64 @@ def test_public_log_guards_registry_addresses_are_masked_and_skopeo_is_quiet():
     for line in named("Copy the image")["run"].replace("\\\n", " ").splitlines():
         if re.match(r"\s*(printf .*\| )?skopeo (login|copy)\b", line.strip()):
             assert line.rstrip().endswith("> /dev/null"), line
+
+
+def flatcar_job():
+    return load()["jobs"]["flatcar-release"]
+
+
+def flatcar_step(prefix):
+    return next(s for s in flatcar_job()["steps"] if s.get("name", "").startswith(prefix))
+
+
+def test_the_flatcar_job_runs_only_for_its_choice_from_main_for_the_owner_after_approval():
+    j = flatcar_job()
+    assert "github.ref == 'refs/heads/main'" in j["if"]
+    assert "github.actor == github.repository_owner" in j["if"]
+    assert "inputs.image == 'flatcar'" in j["if"]
+    assert j["environment"] == "infra-apply"
+
+
+def test_the_flatcar_job_holds_no_cloud_credential_and_may_only_write_the_release():
+    j = flatcar_job()
+    assert j["permissions"] == {"contents": "write"}, "no id-token, no packages"
+    text = yaml.safe_dump(j)
+    assert "secrets." not in text
+    for bad in ("aws-actions", "azure/login", "google-github-actions", "setup-opentofu", "TOFU_BACKEND_CONFIG"):
+        assert bad not in text, bad
+    assert j["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert all("persist-credentials" not in s.get("with", {}) or s["with"]["persist-credentials"] is False
+               for s in j["steps"] if s.get("uses", "").startswith("actions/checkout"))
+
+
+def test_the_flatcar_job_stops_unless_every_file_has_a_pinned_checksum_and_a_link_for_this_release():
+    run = flatcar_step("Check the pin")["run"]
+    assert "has no sha256 pinned" in run
+    assert r"[0-9a-f]{64}" in run
+    assert 'file["url"] == base + file["name"]' in run
+    assert 'set(f["files"]) == {"aws", "azure", "gcp"}' in run
+
+
+def test_the_flatcar_job_checks_every_download_before_anything_is_kept():
+    names = [s.get("name") for s in flatcar_job()["steps"]]
+    assert names.index(flatcar_step("Download")["name"]) < names.index(flatcar_step("Keep")["name"])
+    run = flatcar_step("Download")["run"]
+    assert "--proto '=https'" in run and "--tlsv1.2" in run
+    assert "sha256sum --check --strict" in run
+    assert "does not match the sha256 pinned" in run
+    # The check is not allowed to be skipped or made to pass.
+    assert "|| true" not in run and "--ignore-missing" not in run
+
+
+def test_the_flatcar_job_never_replaces_a_kept_asset():
+    run = flatcar_step("Keep")["run"]
+    assert "--clobber" not in run and "gh release delete" not in run and "gh release edit" not in run
+    assert 'gh release upload "$RELEASE_TAG" "$name"' in run
+    assert "does not match the pinned sha256" in run, "an asset already there is compared, never overwritten"
+    assert "--latest=false" in run
+    assert 'RELEASE_TAG=flatcar-{f[\'version\']}' in flatcar_step("Check the pin")["run"]
+
+
+def test_the_flatcar_job_takes_no_input_text_into_a_command():
+    for s in flatcar_job()["steps"]:
+        assert "inputs." not in s.get("run", ""), s["name"]

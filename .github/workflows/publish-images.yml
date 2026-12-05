@@ -20,6 +20,12 @@ name: publish-images
 # - It never runs tofu apply. It reads the repositories' addresses from a layer's state (outputs
 #   only): the registries layer for etcd, the cell-first layer for postgres and api.
 #
+# The image input `flatcar` is different: it copies nothing into a cloud. A second job downloads
+# the pinned Flatcar release's three files, checks each against the sha256 pinned in
+# infra/images.json, and keeps them as assets of one GitHub Release for that version. It holds no
+# cloud credential and cannot read a cloud account, and it never replaces an asset that is there.
+# The cloud imports that read those assets are separate tasks (I-01sb to I-01sd).
+#
 # Third-party actions are pinned to a commit (the tag is in the comment).
 
 on:
@@ -34,7 +40,7 @@ on:
         description: "Which image to publish"
         required: true
         type: choice
-        options: [etcd, postgres, api]
+        options: [etcd, postgres, api, flatcar]
         default: etcd
 
 permissions:
@@ -51,7 +57,7 @@ env:
 jobs:
   publish:
     name: publish (needs approval)
-    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.image != 'flatcar'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: infra-apply
@@ -222,3 +228,75 @@ jobs:
             || echo "::warning::could not remove $RUNNER_IP from the registry's firewall. Remove it by hand."
           az acr update --name "$ACR_NAME" --public-network-enabled false --only-show-errors -o none \
             || echo "::warning::could not make the registry private again. Do it by hand."
+
+  flatcar-release:
+    name: keep the Flatcar release (needs approval)
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.image == 'flatcar'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: infra-apply
+    permissions:
+      contents: write # to make the release and add its assets, and nothing else
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the pin
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re
+          f = json.load(open("infra/images.json"))["flatcar"]
+          assert f["channel"] in ("stable", "lts"), "channel"
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", f["version"]), "version"
+          base = f"https://{f['channel']}.release.flatcar-linux.net/amd64-usr/{f['version']}/"
+          assert set(f["files"]) == {"aws", "azure", "gcp"}, "one file for each cloud"
+          lines = []
+          for cloud, file in sorted(f["files"].items()):
+              assert re.fullmatch(r"flatcar_production_[a-z0-9_]+\.[a-z0-9.]+", file["name"]), "name"
+              assert file["url"] == base + file["name"], "the link must be the release server's, for this version"
+              if not re.fullmatch(r"[0-9a-f]{64}", file.get("sha256", "")):
+                  raise SystemExit(f"::error::the {cloud} file has no sha256 pinned in infra/images.json. See docs/runbooks/pinning-flatcar.md.")
+              lines.append(f"{file['sha256']}  {file['name']}")
+          open(os.environ["RUNNER_TEMP"] + "/SHA256SUMS", "w").write("\n".join(lines) + "\n")
+          urls = [file["url"] for _, file in sorted(f["files"].items())]
+          open(os.environ["RUNNER_TEMP"] + "/urls", "w").write("\n".join(urls) + "\n")
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              out.write(f"RELEASE_TAG=flatcar-{f['version']}\n")
+          PY
+      - name: Download every file and check it against its pinned checksum
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/flatcar"
+          cd "$RUNNER_TEMP/flatcar"
+          while read -r url; do
+            curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --max-time 1500 -O "$url"
+          done < "$RUNNER_TEMP/urls"
+          # Nothing is kept unless every file matches.
+          sha256sum --check --strict "$RUNNER_TEMP/SHA256SUMS" > /dev/null || { echo "::error::a downloaded file does not match the sha256 pinned in infra/images.json"; exit 1; }
+          echo "All files match their pinned checksums"
+      - name: Keep the files as assets of one release, and never replace one
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/flatcar"
+          if ! gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+              --title "Flatcar ${RELEASE_TAG#flatcar-}" \
+              --notes "The Flatcar release pinned in infra/images.json, kept so each cloud's image is imported from files checked against their pinned sha256. See docs/runbooks/pinning-flatcar.md." > /dev/null
+          fi
+          while read -r sum name; do
+            if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx "$name"; then
+              # Already kept: it must be the same file. It is never replaced.
+              mkdir -p "$RUNNER_TEMP/kept"
+              gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$RUNNER_TEMP/kept" > /dev/null 2>&1 \
+                || { echo "::error::could not read the kept $name"; exit 1; }
+              have=$(sha256sum "$RUNNER_TEMP/kept/$name" | cut -d' ' -f1)
+              [ "$have" = "$sum" ] || { echo "::error::the kept $name does not match the pinned sha256. Assets cannot change; bump the version in infra/images.json."; exit 1; }
+              echo "$name is already kept and matches"
+            else
+              gh release upload "$RELEASE_TAG" "$name" --repo "$GITHUB_REPOSITORY" > /dev/null
+              echo "$name kept"
+            fi
+          done < "$RUNNER_TEMP/SHA256SUMS"
