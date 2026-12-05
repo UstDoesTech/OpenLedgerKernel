@@ -316,7 +316,7 @@ def test_the_node_certificate_secrets_get_a_write_and_nothing_else_on_exactly_th
     layer = hcl(LAYER)
     # They come from the cells layer's nodes, never written by hand, and only for that cloud.
     assert 'node_secret_arns          = [for n in try(local.cells["aws"].nodes, []) : n.secret_ref]' in layer
-    assert 'node_secret_ids         = [for n in try(local.cells["gcp"].nodes, []) : n.secret_ref]' in layer
+    assert 'node_secret_ids        = [for n in try(local.cells["gcp"].nodes, []) : n.secret_ref]' in layer
     gcp = hcl(MODULES / "gcp")
     assert "local.gcp.node_secret_roles" in gcp and "var.node_secret_ids" in gcp
     # Azure's roles on the vault already cover its machines' secrets, so nothing is added there.
@@ -348,7 +348,7 @@ def test_the_layer_takes_the_members_secrets_and_key_from_the_control_plane_and_
     layer = hcl(LAYER)
     assert 'count   = var.control_plane ? 1 : 0' in layer
     assert 'member_secret_arns        = [for m in local.members : local.member_secrets[m.name] if m.cloud == "aws"]' in layer
-    assert 'member_secret_ids       = [for m in local.members : local.member_secrets[m.name] if m.cloud == "gcp"]' in layer
+    assert 'member_secret_ids      = [for m in local.members : local.member_secrets[m.name] if m.cloud == "gcp"]' in layer
     assert 'try(data.terraform_remote_state.control_plane[0].outputs.aws_kms_key_arn, "")' in layer
     variable = re.search(r'variable "control_plane" \{(.*?)\n\}', layer, re.S).group(1)
     assert "type        = bool" in variable and "default     = true" in variable
