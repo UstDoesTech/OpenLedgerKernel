@@ -611,14 +611,17 @@ async fn managed_role_command() -> Result<(), String> {
     let tie = match sign_in_word()?.as_deref() {
         Some("aws_iam") => ledger_api::application_role::Tie::AwsIam,
         Some("lakebase_oauth") => ledger_api::application_role::Tie::Lakebase,
+        Some("azure_entra") => ledger_api::application_role::Tie::AzureEntra,
+        Some("gcp_iam") => ledger_api::application_role::Tie::GcpIam,
         _ => {
             return Err(
-                "managed-role: only a cell that signs in as aws_iam or lakebase_oauth is supported"
+                "managed-role: only a cell that signs in as aws_iam, azure_entra, gcp_iam or lakebase_oauth is supported"
                     .to_owned(),
             );
         }
     };
-    let lakebase = tie == ledger_api::application_role::Tie::Lakebase;
+    use ledger_api::application_role::Tie;
+    let lakebase = tie == Tie::Lakebase;
     let conn = file("LEDGER_ADMIN_DB_FILE")?;
     let config: tokio_postgres::Config = conn
         .parse()
@@ -627,7 +630,8 @@ async fn managed_role_command() -> Result<(), String> {
         .get_dbname()
         .ok_or_else(|| "LEDGER_ADMIN_DB_FILE: names no database".to_owned())?
         .to_owned();
-    // A Lakebase role is named by the service principal's application id, so it has no default.
+    // A Lakebase role is named by the service principal's application id, and a Google Cloud role
+    // by the IAM user the infrastructure made, so neither has a default.
     let role = match std::env::var("LEDGER_APPLICATION_ROLE") {
         Ok(role) => role,
         Err(_) if lakebase => {
@@ -636,11 +640,25 @@ async fn managed_role_command() -> Result<(), String> {
                     .to_owned(),
             );
         }
+        Err(_) if tie == Tie::GcpIam => {
+            return Err(
+                "managed-role: set LEDGER_APPLICATION_ROLE to the IAM user (name@project.iam)"
+                    .to_owned(),
+            );
+        }
         Err(_) => "ledger_app".to_owned(),
     };
     let schema = std::env::var("LEDGER_SCHEMA").unwrap_or_else(|_| "ledger".to_owned());
-    let plan = ledger_api::application_role::Plan::new(tie, &role, &database, &schema)
-        .map_err(|e| e.to_string())?;
+    let plan = if tie == Tie::AzureEntra {
+        let object_id = var("LEDGER_APPLICATION_OBJECT_ID").map_err(|_| {
+            "managed-role: set LEDGER_APPLICATION_OBJECT_ID to the machine identity's Entra object id"
+                .to_owned()
+        })?;
+        ledger_api::application_role::Plan::azure(&role, &object_id, &database, &schema)
+    } else {
+        ledger_api::application_role::Plan::new(tie, &role, &database, &schema)
+    }
+    .map_err(|e| e.to_string())?;
     let tls = std::env::var("LEDGER_DB_TLS")
         .map(|v| v != "off")
         .unwrap_or(true);

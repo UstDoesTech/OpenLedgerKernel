@@ -40,3 +40,31 @@ def test_the_doc_describes_it_in_the_files_that_exist():
     assert "managed role: statements run: 10, failed: 0" in section
     for secret in ("db.conn", "tokens.json"):
         assert secret not in section
+
+
+# K-24cb: Azure and Google Cloud.
+
+def test_azure_and_google_cloud_have_a_tie_and_no_other_difference_in_the_limits():
+    body = code(SRC)
+    assert "pgaadauth_create_principal_with_oid" in body and "'service', false, false" in body
+    assert "AzureEntra" in body and "GcpIam" in body
+    # A Google Cloud IAM user is made by the Cloud SQL API only, so the step finds it and never makes it.
+    gcp = body.split("Tie::GcpIam => (", 1)[1].split("Tie::Lakebase", 1)[0]
+    assert "raise exception" in gcp and "create role" not in gcp and "password" not in gcp
+    azure = body.split("Tie::AzureEntra => (", 1)[1].split("Tie::GcpIam", 1)[0]
+    assert "create role" not in azure and "password" not in azure and "admin" not in azure.replace("false, false", "")
+
+
+def test_the_two_commands_take_the_clouds_and_what_ties_each_role():
+    api = (ROOT / "crates" / "api" / "src" / "main.rs").read_text()
+    assert 'Some("azure_entra") => ledger_api::application_role::Tie::AzureEntra' in api
+    assert 'Some("gcp_iam") => ledger_api::application_role::Tie::GcpIam' in api
+    assert "LEDGER_APPLICATION_OBJECT_ID" in api
+    assert '"--object-id"' in MAIN and "--cloud aws|azure|gcp" in MAIN
+
+
+def test_the_doc_says_what_each_cloud_ties_the_role_to_and_what_is_still_by_hand():
+    section = DOC.split("### 7. The application role of a managed cell", 1)[1].split("\n## ", 1)[0]
+    for word in ("`--cloud aws`, `azure` or `gcp`", "`--object-id`", "`--role`", "short-lived access token", "ten on AWS, eight on Azure and Google Cloud"):
+        assert word in section, word
+    assert "Lakebase is made by `ledger-api managed-role`" in section
