@@ -31,8 +31,6 @@ pub struct Database {
     pub host: String,
     pub port: u16,
     pub kind: DatabaseKind,
-    /// The reference to the secret that holds the administrator's credential. Never the credential.
-    pub credential_secret: String,
     /// A self-hosted cell's machines, each with the secret its certificates go in. Left out for a
     /// cell someone else runs, and then no certificate is issued for it.
     #[serde(default)]
@@ -119,7 +117,7 @@ pub struct CellEntry {
     /// trusts it. It is public. Left out, the secret keeps whatever it already holds.
     #[serde(default)]
     pub db_ca: Option<String>,
-    /// This cell's own database. Needed only for a proving environment.
+    /// This cell's own database: where it is, how the service signs in, and for a self-hosted cell its machines.
     #[serde(default)]
     pub database: Option<Database>,
 }
@@ -200,22 +198,15 @@ impl Manifest {
             if c.name.is_empty() || c.secret.is_empty() {
                 return Err(PkiError::Manifest("a cell has a name and a secret"));
             }
-            if self.proving {
-                let Some(d) = &c.database else {
-                    return Err(PkiError::Manifest(
-                        "a proving environment gives each cell's database",
-                    ));
-                };
+            if let Some(d) = &c.database {
                 let plain = |s: &str| {
                     !s.is_empty()
                         && s.chars().all(|ch| {
                             ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | ':' | '_')
                         })
                 };
-                if !plain(&d.host) || d.credential_secret.is_empty() {
-                    return Err(PkiError::Manifest(
-                        "a cell's database has a plain host and a credential secret",
-                    ));
+                if !plain(&d.host) {
+                    return Err(PkiError::Manifest("a cell's database has a plain host"));
                 }
             }
             if let Some(d) = &c.database

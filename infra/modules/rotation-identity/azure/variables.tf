@@ -23,12 +23,6 @@ variable "vault_id" {
   type        = string
 }
 
-variable "administrator_vault_id" {
-  description = "The Key Vault that holds the Azure cell's administrator credential, if it is not the vault above, for a proving run. Empty otherwise."
-  type        = string
-  default     = ""
-}
-
 variable "tags" {
   description = "Tags for the resource group."
   type        = map(string)

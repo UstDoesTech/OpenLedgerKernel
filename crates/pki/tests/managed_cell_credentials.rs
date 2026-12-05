@@ -7,8 +7,7 @@ use std::time::Duration;
 
 use ledger_pki::manifest::{Authority, CellEntry, Database, DatabaseKind, SignIn};
 use ledger_pki::{
-    AdministratorCopy, Cloud, Kind, Manifest, MemorySigner, MemoryStore, PkiError, Rotation,
-    SecretStore, Signer,
+    Cloud, Kind, Manifest, MemorySigner, MemoryStore, PkiError, Rotation, SecretStore, Signer,
 };
 use serde_json::Value;
 use time::OffsetDateTime;
@@ -48,7 +47,6 @@ fn cell(name: &str, cloud: Cloud, sign_in: Option<SignIn>) -> CellEntry {
             } else {
                 DatabaseKind::SelfHosted
             },
-            credential_secret: format!("administrator-of-{name}"),
             nodes: vec![],
             sign_in,
             // A Google Cloud cell signs in as the IAM user the infrastructure made (K-24ce).
@@ -77,7 +75,6 @@ fn run(m: &Manifest, store: &Watching, kind: Kind) -> String {
 }
 
 fn run_with(m: &Manifest, store: &Watching, kind: Kind, signer: Arc<dyn Signer>) -> String {
-    let copy = AdministratorCopy::new(store);
     Rotation {
         manifest: m,
         signer,
@@ -85,7 +82,6 @@ fn run_with(m: &Manifest, store: &Watching, kind: Kind, signer: Arc<dyn Signer>)
         now: OffsetDateTime::now_utc(),
         settle: Duration::ZERO,
         sleep: &|_| {},
-        database: Some(&copy),
     }
     .run(kind)
     .unwrap()
@@ -100,7 +96,7 @@ fn store_for(m: &Manifest, held: &str) -> Watching {
         // The administrator's secret holds something that must never be copied or read.
         inner.put(
             c.cloud,
-            &c.database.as_ref().unwrap().credential_secret,
+            &format!("administrator-of-{}", c.name),
             "ADMIN-PASSWORD-MARKER",
         );
     }
@@ -232,11 +228,8 @@ fn json(cell_database: &str, ca: &str) -> String {
 #[test]
 fn the_manifest_refuses_a_managed_cell_with_no_ca_or_no_sign_in_and_other_mistakes() {
     let ca = format!(r#","db_ca":{}"#, serde_json::to_string(CA).unwrap());
-    let db = |extra: &str| {
-        format!(
-            r#"{{"host":"h.internal","port":5432,"kind":"managed","credential_secret":"x"{extra}}}"#
-        )
-    };
+    let db =
+        |extra: &str| format!(r#"{{"host":"h.internal","port":5432,"kind":"managed"{extra}}}"#);
     // Good.
     assert!(Manifest::parse(&json(&db(r#","sign_in":"aws_iam""#), &ca)).is_ok());
     // No sign-in.
@@ -248,7 +241,7 @@ fn the_manifest_refuses_a_managed_cell_with_no_ca_or_no_sign_in_and_other_mistak
     // An unknown sign-in word.
     assert!(Manifest::parse(&json(&db(r#","sign_in":"password""#), &ca)).is_err());
     // A sign-in on a self-hosted cell.
-    let own = r#"{"host":"h.internal","port":5432,"kind":"self_hosted","credential_secret":"x","sign_in":"aws_iam"}"#;
+    let own = r#"{"host":"h.internal","port":5432,"kind":"self_hosted","sign_in":"aws_iam"}"#;
     assert!(Manifest::parse(&json(own, &ca)).is_err());
 }
 
@@ -277,16 +270,17 @@ fn a_self_hosted_cell_loses_the_sign_in_word_and_the_passwordless_connection() {
 }
 
 #[test]
-fn a_proving_run_then_fills_a_new_connection_from_the_source() {
+fn a_proving_run_drops_the_old_passwordless_connection_and_makes_no_new_one() {
+    // The node agent writes a self-hosted cell's connection (K-19db). A run does not, because it
+    // would have to read the administrator's credential to do it (K-19dd).
     let m = manifest(vec![cell("alpha", Cloud::Aws, None)], true);
     let store = store_for(&m, LEFTOVERS);
     run(&m, &store, Kind::All);
     let e = entries(&store, &m.cells[0]);
     assert!(!e.contains_key("db-sign-in"));
-    let conn = e["db.conn"].as_str().unwrap();
     assert!(
-        !conn.contains("ledger_app"),
-        "the old passwordless connection is not kept: {conn}"
+        !e.contains_key("db.conn"),
+        "the old passwordless connection is gone and none is made: {e:?}"
     );
 }
 
@@ -322,11 +316,8 @@ fn a_certificates_only_run_leaves_a_self_hosted_cells_entries_alone() {
 #[test]
 fn a_google_cloud_cell_signs_in_as_its_iam_user_and_an_azure_cell_as_a_plain_role() {
     let ca = format!(r#","db_ca":{}"#, serde_json::to_string(CA).unwrap());
-    let db = |extra: &str| {
-        format!(
-            r#"{{"host":"h.internal","port":5432,"kind":"managed","credential_secret":"x"{extra}}}"#
-        )
-    };
+    let db =
+        |extra: &str| format!(r#"{{"host":"h.internal","port":5432,"kind":"managed"{extra}}}"#);
     let parse = |extra: &str| Manifest::parse(&json(&db(extra), &ca));
     let gcp = |role: &str| format!(r#","sign_in":"gcp_iam"{role}"#);
     // The IAM user is the role, and with none there is no name to guess.

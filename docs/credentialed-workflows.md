@@ -156,15 +156,7 @@ One central certificate authority signs every cell's certificates (decision D-17
 | Azure | On the vault only: `Key Vault Secrets Officer`, so it can read and write the Azure API secret, and `Key Vault Contributor`, so the run can open the vault's firewall to its own address and close it again. Nothing else. |
 | Google Cloud | `roles/secretmanager.secretVersionAdder`, `roles/secretmanager.secretAccessor` and `roles/secretmanager.viewer` on the Google Cloud API secret only. With a managed Google Cloud cell, `roles/cloudsql.viewer` on that one instance only, by a condition (K-24gb). Nothing else. |
 
-A run with `proving` on (decision D-19) may also read each cell's administrator credential, only to fill a database connection that is missing. It needs, besides the table:
-
-| Cloud | The extra rights for a proving run |
-| --- | --- |
-| AWS | `secretsmanager:GetSecretValue` and `secretsmanager:ListSecretVersionIds` on the AWS cell's administrator secret only. |
-| Azure | `Key Vault Secrets Officer` already reads a secret. If the Azure cell's administrator secret is in another vault, `Key Vault Secrets User` and `Key Vault Contributor` on that vault (reading, and opening its firewall the same way). |
-| Google Cloud | `roles/secretmanager.secretAccessor` and `roles/secretmanager.viewer` on the Google Cloud cell's administrator secret only. |
-
-Leave these off an environment that holds real money or customer data. K-19dd replaces the copy: the node agent writes a dedicated role's connection string itself, so no run reads the administrator credential, and these rights go.
+No run reads a database administrator's credential, proving or not (K-19dd, decision D-19). The node agent on each self-hosted primary makes a dedicated application role and writes its connection string into the cell's API secret itself, so these identities hold no right to an administrator's secret.
 
 #### Managed cells (K-24d)
 
@@ -189,7 +181,7 @@ The identities may do these things, and nothing else. For AWS the actions are, i
 | --- | --- |
 | Signing | `kms:GetPublicKey`, `kms:Sign` |
 | Secrets | `secretsmanager:GetSecretValue`, `secretsmanager:ListSecretVersionIds`, `secretsmanager:PutSecretValue` |
-| The AWS cell's secrets' key, if it is not the account's default (`TF_VAR_encryption_arn`). It must be the tenant's key when the API secret, the administrator credential or the database machines' certificates use it | `kms:Decrypt`, `kms:GenerateDataKey` |
+| The AWS cell's secrets' key, if it is not the account's default (`TF_VAR_encryption_arn`). It must be the tenant's key when the API secret or the database machines' certificates use it | `kms:Decrypt`, `kms:GenerateDataKey` |
 | The state bucket's key, if it is not the bucket's default (`TF_VAR_state_encryption_arn`) | `kms:Decrypt` on that key only |
 | The plan store's key, if it is not the bucket's default (`TF_VAR_plan_store_encryption_arn`) | `kms:GenerateDataKey` on that key only |
 | The etcd members' key, which the control-plane layer makes and outputs as `aws_kms_key_arn` (never set by hand) | `kms:Decrypt`, `kms:GenerateDataKey` on that key only |
@@ -198,7 +190,7 @@ The identities may do these things, and nothing else. For AWS the actions are, i
 | The etcd members' certificates | `secretsmanager:PutSecretValue` on each of the control plane's AWS etcd members' secrets only |
 | Logs | `s3:PutObject` on the plan store's prefix only |
 
-For Azure the roles are `Key Vault Contributor` and `Key Vault Secrets Officer`, on the API vault only (Secrets Officer also writes the database machines' and the etcd members' certificates, which are in the same vault), and, with `proving` on, `Key Vault Secrets User` on the vault of the administrator credential. For Google Cloud they are `roles/cloudsql.viewer` on a managed cell's one instance only, `roles/secretmanager.secretAccessor`, `roles/secretmanager.secretVersionAdder` and `roles/secretmanager.viewer` on the API secret only, `roles/secretmanager.secretVersionAdder` on each of the Google Cloud cell's database machines' secrets only and on each of the control plane's Google Cloud etcd members' secrets only, and, with `proving` on, `roles/secretmanager.secretAccessor` and `roles/secretmanager.viewer` on the administrator secret only. Tests over the OpenTofu fail if a policy grants an action that is not in the list, grants an action on every resource, gives a role on a subscription or project, or lets an identity change any identity or permission.
+For Azure the roles are `Key Vault Contributor` and `Key Vault Secrets Officer`, on the API vault only (Secrets Officer also writes the database machines' and the etcd members' certificates, which are in the same vault). For Google Cloud they are `roles/cloudsql.viewer` on a managed cell's one instance only, `roles/secretmanager.secretAccessor`, `roles/secretmanager.secretVersionAdder` and `roles/secretmanager.viewer` on the API secret only, `roles/secretmanager.secretVersionAdder` on each of the Google Cloud cell's database machines' secrets only and on each of the control plane's Google Cloud etcd members' secrets only. Tests over the OpenTofu fail if a policy grants an action that is not in the list, grants an action on every resource, gives a role on a subscription or project, or lets an identity change any identity or permission.
 
 #### What the infra-apply identities need to make them
 
@@ -217,7 +209,7 @@ Two steps stay by hand, because nothing in OpenTofu can do them safely:
 1. GitHub: the `rotate-credentials` environment, limited to `main`, with you as the required reviewer. Enter the four identifiers above, and `PLAN_STORE`, `TOFU_BACKEND_CONFIG`, `AZURE_SUBSCRIPTION_ID` and `GCP_WORKLOAD_IDENTITY_PROVIDER`, exactly as in step 1. Also set `AZURE_KEY_VAULT_NAME` and `AZURE_KEY_VAULT_RESOURCE_GROUP` (the `private-access` layer's outputs). Without them the run never opens the vault's firewall, and reading the Azure secret fails with `az, blocked by a firewall`. The run warns when `AZURE_CLIENT_ID` is set and the vault name is not.
 2. Google Cloud: widen the provider's attribute condition to `assertion.repository == 'UstDoesTech/OpenLedgerKernel' && assertion.environment in ['infra-plan','infra-apply','rotate-credentials']`. The provider is made by hand, as in step 5.
 
-Then apply the `authority` layer, the `api` layer and the `identities` layer with `infra-apply`, in that order. The layer's inputs are `TF_VAR_` secrets like the other layers': `TF_VAR_azure_subscription_id`, `TF_VAR_state_bucket`, `TF_VAR_plan_store`, `TF_VAR_workload_identity_pool` and, only for a proving environment, `TF_VAR_proving` set to `true`. The first rotation makes the authority's certificate and keeps it in the layer's secret. The runbook is [Rotating certificates and credentials](runbooks/rotating-credentials.md).
+Then apply the `authority` layer, the `api` layer and the `identities` layer with `infra-apply`, in that order. The layer's inputs are `TF_VAR_` secrets like the other layers': `TF_VAR_azure_subscription_id`, `TF_VAR_state_bucket`, `TF_VAR_plan_store` and `TF_VAR_workload_identity_pool`. The first rotation makes the authority's certificate and keeps it in the layer's secret. The runbook is [Rotating certificates and credentials](runbooks/rotating-credentials.md).
 
 ### 7. The application role of a managed cell (`ledger-pki managed-role`, K-24ca)
 
