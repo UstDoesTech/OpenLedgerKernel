@@ -142,17 +142,17 @@ async fn connect() -> Client {
 }
 
 /// A fresh schema with the given accounts: `(id, unit code, may go below zero)`.
-async fn book(schema: &str, accounts: &[(&str, &str, bool)]) -> Client {
+async fn book(schema: &str, spec: &[(&str, &str, bool)]) -> Client {
     let mut c = connect().await;
     c.batch_execute(&format!("drop schema if exists {schema} cascade"))
         .await
         .unwrap();
     migrate(&mut c, schema).await.unwrap();
-    for (id, unit, below_zero) in accounts {
+    for (name, unit, below_zero) in spec {
         c.batch_execute(&format!(
             "insert into {schema}.account (tenant_id, id, kind, currency, normal_side, allow_negative, overdraft_limit)
-               values ('{TENANT}', '{id}', 'internal', '{unit}', 'credit', {below_zero}, 0);
-             insert into {schema}.epoch_fence (tenant_id, account_id, epoch, home) values ('{TENANT}', '{id}', 1, 'aws-lon-01')"
+               values ('{TENANT}', '{name}', 'internal', '{unit}', 'credit', {below_zero}, 0);
+             insert into {schema}.epoch_fence (tenant_id, account_id, epoch, home) values ('{TENANT}', '{name}', 1, 'aws-lon-01')"
         ))
         .await
         .unwrap();
