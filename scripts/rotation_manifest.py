@@ -28,6 +28,8 @@ def value(outputs: dict, name: str):
 KINDS = {"self_hosted", "managed"}
 SIGN_IN = {"aws": "aws_iam", "azure": "azure_entra", "gcp": "gcp_iam"}
 PLAIN = re.compile(r"[A-Za-z0-9._:-]+")
+# A Cloud SQL IAM database user: a service account's name, then @, then the project and .iam.
+IAM_USER = re.compile(r"[a-z][a-z0-9_-]*@[a-z0-9_.-]+\.iam")
 
 
 def databases(cells_outputs: dict) -> dict:
@@ -123,6 +125,14 @@ def build(api: dict, authority: dict, cells_outputs: dict | None = None, proving
             if cloud not in dbs:
                 raise SystemExit("the cells layer has no database for a cell the api layer lists")
             entry["database"] = dbs[cloud]
+            if cloud == "gcp" and dbs[cloud]["kind"] == "managed":
+                # The service signs in as the IAM user the api layer made, and no other name works on
+                # Cloud SQL, so the manifest carries it (K-24ce). Azure's role is the plain default,
+                # which the application role step also defaults to.
+                user = a.get("database_user")
+                if not (isinstance(user, str) and len(user) <= 63 and IAM_USER.fullmatch(user)):
+                    raise SystemExit("a managed Google Cloud cell's api entry gives no database_user that is an IAM user")
+                entry["database"]["role"] = user
             # The cloud's public CA bundle for a managed database. Public, so it goes in the manifest.
             if dbs[cloud]["kind"] == "managed" and db_ca and cloud in db_ca:
                 entry["db_ca"] = db_ca[cloud]

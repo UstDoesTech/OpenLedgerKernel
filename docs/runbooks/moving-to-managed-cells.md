@@ -70,7 +70,7 @@ The `api` layer reads the new cells' outputs. Dispatch **`infra-apply`** with `l
 Dispatch **`rotate-credentials`** with `env` = `uk` and `kind` = `credentials`. Leave `proving` off: a managed cell's `db.conn` has no password, and the run never reads the managed database's administrator secret. Approve it. The run:
 
 - fetches each managed cell's public CA bundle and puts it in the cell's secret as `db-ca.crt`;
-- writes `db.conn` (a host, a port, the role `ledger_app` and no password) and `db-sign-in` (the word the service signs in by) into the secret of each managed cell, whatever was there before.
+- writes `db.conn` (a host, a port, the role `ledger_app` and no password; on Google Cloud the role is the IAM user, `name@project.iam`, that the api layer's `apis` output gives as `database_user`, because Cloud SQL lets the service sign in as no other name) and `db-sign-in` (the word the service signs in by) into the secret of each managed cell, whatever was there before.
 
 Read its counts line. `database node certificates issued` is `0` for a managed cell, because no machine is its own. `database connections made` is the number of managed cells. `cells still missing a file` should be `0`.
 

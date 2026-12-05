@@ -1513,20 +1513,21 @@ tasks:
   phase: P1
   workstream: K
   size: S
-  status: todo
+  status: done
   depends_on:
   - K-24cb
   decisions: []
   deliverables:
   - crates/pki/src/manifest.rs
   - crates/pki/tests
-  - .github/workflows/rotate-credentials.yml
+  - scripts/rotation_manifest.py
+  - infra/envs/uk/api/outputs.tf
   - docs/runbooks/moving-to-managed-cells.md
   acceptance:
   - For a managed Google Cloud cell the manifest's role is the IAM user (`name@project.iam`) that the api layer's `database_user` output gives, and `db.conn` signs in as that user. A role that is not an IAM user is refused for that cell, shown by tests.
   - For a managed Azure cell the role stays a plain name, and the manifest and the application role step agree on it, shown by a test that reads both.
   - A cell that is not managed, and AWS and Lakebase cells, are unchanged, shown by the existing tests.
-  notes: Found while doing K-24cb. The manifest defaults the sign-in user to `ledger_app`, which a Cloud SQL IAM user cannot be. Until this lands a managed Google Cloud cell cannot sign in. It edits a workflow and a pinned test, so it needs a person's review.
+  notes: Found while doing K-24cb. The manifest defaults the sign-in user to `ledger_app`, which a Cloud SQL IAM user cannot be. Until this lands a managed Google Cloud cell cannot sign in. It edits a pinned test, so it needs a person's review. No workflow changes, because the run already passes the api layer's outputs to the manifest builder.
   refs:
   - docs/credentialed-workflows.md
 - id: K-24cb

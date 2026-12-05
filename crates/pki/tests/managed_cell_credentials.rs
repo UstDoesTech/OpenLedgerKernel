@@ -51,7 +51,9 @@ fn cell(name: &str, cloud: Cloud, sign_in: Option<SignIn>) -> CellEntry {
             credential_secret: format!("administrator-of-{name}"),
             nodes: vec![],
             sign_in,
-            role: None,
+            // A Google Cloud cell signs in as the IAM user the infrastructure made (K-24ce).
+            role: (sign_in == Some(SignIn::GcpIam))
+                .then(|| "ledger-api@my-project-1.iam".to_owned()),
             name: None,
         }),
     }
@@ -131,10 +133,16 @@ fn a_managed_cell_gets_a_connection_with_no_password_and_a_sign_in_word() {
     for (c, word) in m.cells.iter().zip(["aws_iam", "azure_entra", "gcp_iam"]) {
         let e = entries(&store, c);
         let conn = e["db.conn"].as_str().unwrap();
+        // Google Cloud signs in as its IAM user, and every other cloud as the default role.
+        let user = if word == "gcp_iam" {
+            "ledger-api@my-project-1.iam"
+        } else {
+            "ledger_app"
+        };
         assert_eq!(
             conn,
             format!(
-                "host=db-of-{}.example.internal port=5432 user=ledger_app dbname=postgres sslmode=require",
+                "host=db-of-{}.example.internal port=5432 user={user} dbname=postgres sslmode=require",
                 c.name
             )
         );
@@ -309,4 +317,40 @@ fn a_certificates_only_run_leaves_a_self_hosted_cells_entries_alone() {
     run(&m, &store, Kind::Certificates);
     let e = entries(&store, &m.cells[0]);
     assert!(e.contains_key("db-sign-in") && e.contains_key("db.conn"));
+}
+
+#[test]
+fn a_google_cloud_cell_signs_in_as_its_iam_user_and_an_azure_cell_as_a_plain_role() {
+    let ca = format!(r#","db_ca":{}"#, serde_json::to_string(CA).unwrap());
+    let db = |extra: &str| {
+        format!(
+            r#"{{"host":"h.internal","port":5432,"kind":"managed","credential_secret":"x"{extra}}}"#
+        )
+    };
+    let parse = |extra: &str| Manifest::parse(&json(&db(extra), &ca));
+    let gcp = |role: &str| format!(r#","sign_in":"gcp_iam"{role}"#);
+    // The IAM user is the role, and with none there is no name to guess.
+    assert!(parse(&gcp(r#","role":"ledger-api@my-project-1.iam""#)).is_ok());
+    assert!(parse(&gcp("")).is_err(), "no default for Google Cloud");
+    for bad in [
+        "ledger_app",
+        "ledger-api@my-project-1",
+        "Ledger@p.iam",
+        "a@b.iam\\\";drop",
+        "@p.iam",
+        "a@.iam",
+        "a@b@c.iam",
+        "../a@p.iam",
+    ] {
+        assert!(
+            parse(&gcp(&format!(r#","role":"{bad}""#))).is_err(),
+            "{bad}"
+        );
+    }
+    // An IAM user is not a role on any other cloud, and Azure keeps its plain default.
+    let azure = |role: &str| format!(r#","sign_in":"azure_entra"{role}"#);
+    assert!(parse(&azure("")).is_ok());
+    assert!(parse(&azure(r#","role":"ledger_app""#)).is_ok());
+    assert!(parse(&azure(r#","role":"ledger-api@my-project-1.iam""#)).is_err());
+    assert!(parse(r#","sign_in":"aws_iam","role":"ledger-api@my-project-1.iam""#).is_err());
 }
