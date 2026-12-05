@@ -44,8 +44,10 @@ fn main() -> ExitCode {
     {
         None => None,
         Some(Ok(store)) => Some(store),
-        Some(Err(e)) => {
-            eprintln!("ledger-node: {e}");
+        Some(Err(_)) => {
+            // The reference was checked with the configuration, so this is not expected. Say
+            // nothing of it: it names a secret.
+            eprintln!("ledger-node: the API secret's store could not be opened");
             return ExitCode::from(2);
         }
     };

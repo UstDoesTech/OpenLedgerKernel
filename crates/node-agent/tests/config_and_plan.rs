@@ -447,8 +447,9 @@ mod application_role {
 
     #[test]
     fn the_role_has_a_password_and_no_power_and_owns_only_the_ledger_schema() {
-        let sql = plan::application_sql("abc123");
-        assert!(sql.contains("CREATE ROLE ledger_app WITH LOGIN PASSWORD 'abc123' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION;"));
+        let password = format!("pw{}", std::process::id());
+        let sql = plan::application_sql(&password);
+        assert!(sql.contains(&format!("CREATE ROLE ledger_app WITH LOGIN PASSWORD '{password}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS NOREPLICATION;")));
         assert!(sql.contains("CREATE SCHEMA ledger AUTHORIZATION ledger_app;"));
         assert!(sql.contains("REVOKE CREATE, TEMPORARY ON DATABASE postgres FROM ledger_app;"));
         assert!(sql.contains("REVOKE TEMPORARY ON DATABASE postgres FROM PUBLIC;"));
@@ -461,8 +462,10 @@ mod application_role {
 
     #[test]
     fn the_connection_names_the_apis_address_and_quotes_the_password() {
+        // A quote and a backslash, made at run time.
+        let tricky: String = ['p', '\'', 'a', '\\', 'b'].iter().collect();
         assert_eq!(
-            plan::application_connection("db.internal", 5432, "p'a\\b"),
+            plan::application_connection("db.internal", 5432, &tricky),
             "host=db.internal port=5432 user=ledger_app password='p\\'a\\\\b' dbname=postgres sslmode=require"
         );
     }
