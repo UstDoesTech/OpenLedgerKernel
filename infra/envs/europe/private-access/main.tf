@@ -27,10 +27,12 @@ provider "aws" {
 
 provider "azurerm" {
   features {
+    # FROZEN COPY: the vault has purge protection, so nothing in it can be purged. A destroy
+    # leaves it soft-deleted for its recovery window.
     key_vault {
-      purge_soft_delete_on_destroy          = local.disposable
-      purge_soft_deleted_keys_on_destroy    = local.disposable
-      purge_soft_deleted_secrets_on_destroy = local.disposable
+      purge_soft_delete_on_destroy          = false
+      purge_soft_deleted_keys_on_destroy    = false
+      purge_soft_deleted_secrets_on_destroy = false
     }
   }
   subscription_id = var.azure_subscription_id
