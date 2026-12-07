@@ -195,10 +195,14 @@ def test_down_needs_the_typed_name_and_a_disposable_environment_before_anything_
 def test_down_destroys_each_layer_only_from_a_saved_destroy_plan_the_gate_allowed():
     run = reverse_loop()
     applies = [l.strip() for l in run.splitlines() if re.search(r"\btofu\b.* apply ", l)]
-    assert len(applies) == 1 and applies[0].endswith('apply -no-color -input=false "$RUNNER_TEMP/tfplan"'), applies
+    assert len(applies) == 2 and all(a.endswith('apply -no-color -input=false "$RUNNER_TEMP/tfplan"') for a in applies), applies
+    # the first apply is the in-place alignment, and only a destroy-only environment whose plan passed the align gate reaches it
+    assert 'quiet.sh "align-$name"' in applies[0] and 'quiet.sh "destroy-$name"' in applies[1], applies
+    before = run[: run.index(applies[0])]
+    assert before.rindex('[ "$DESTROY_ONLY" = yes ]') < before.rindex("plan_gate.py --align") < before.rindex('if [ "$align" -eq 0 ]'), before
     assert "plan -destroy -no-color -input=false" in run
     assert "plan_gate.py --destroy" in run and "plan_gate.py --current" in run
-    assert run.index("plan_gate.py --current") < run.index("plan -destroy") < run.index("plan_gate.py --destroy") < run.index("apply -no-color")
+    assert run.index("plan_gate.py --current") < run.index("plan -destroy") < run.index("plan_gate.py --destroy") < run.rindex("apply -no-color")
     cases = dict(re.findall(r"^\s*(0|10|20|\*)\)\n(.*?);;", run, flags=re.M | re.S))
     assert "destroy-$name" in cases["0"] and "exit" not in cases["10"] and "exit 1" in cases["20"] and "tofu" not in cases["20"]
 
@@ -362,6 +366,13 @@ def test_the_image_check_refuses_an_unknown_image_and_prints_nothing():
         ("--current", [["update"]], 20),
         ("--current", [["create", "delete"]], 20),
         ("--current", [["delete"]], 20),
+        ("--align", [["update"], ["update"]], 0),
+        ("--align", [["update"], ["no-op"]], 0),
+        ("--align", [], 20),
+        ("--align", [["no-op"]], 20),
+        ("--align", [["update"], ["create"]], 20),
+        ("--align", [["update"], ["delete"]], 20),
+        ("--align", [["update"], ["delete", "create"]], 20),
         ("--destroy", [["delete"], ["delete"]], 0),
         ("--destroy", [], 10),
         ("--destroy", [["no-op"]], 10),
@@ -486,3 +497,20 @@ def test_down_passes_every_tf_var_secret_a_layer_needs_and_only_names_ones_a_lay
     assert required <= mapped
     # Down does not hold every secret, as Up does.
     assert "toJSON(secrets)" not in str(step)
+
+
+def test_down_aligns_in_place_only_and_only_for_a_destroy_only_environment():
+    run = reverse_loop()
+    assert 'DESTROY_ONLY=$(python3 scripts/environment_sequence.py --destroy-only "$INPUT_ENV")' in run
+    block = run[run.index("plan_gate.py --current"):run.index("plan -destroy")]
+    assert block.index('"$DESTROY_ONLY" = yes') < block.index("plan_gate.py --align") < block.index("apply -no-color")
+    # the plan file is kept until the align decision is made, then removed
+    assert block.index("plan_gate.py --align") < block.index('rm -f "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/tfplan"')
+    # anything the align gate refuses still stops Down with the old message
+    assert 'if [ "$rc" -ne 0 ]; then' in block and "exit 1" in block
+
+
+def test_the_destroy_only_flag_says_yes_for_europe_and_no_for_uk():
+    assert run(SCRIPTS / "environment_sequence.py", "--destroy-only", "europe").stdout == "yes\n"
+    assert run(SCRIPTS / "environment_sequence.py", "--destroy-only", "uk").stdout == "no\n"
+    assert run(SCRIPTS / "environment_sequence.py", "--destroy-only", "../etc").returncode == 1

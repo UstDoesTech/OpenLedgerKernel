@@ -13,14 +13,14 @@ The code that made it has changed a lot since. So `infra/envs/europe` is a **fro
 ## Take it down
 
 1. Run **`infra-environment`** with `env` set to `europe`, `action` set to `down` and `confirm` set to `europe`. A first job lists the layers in reverse order in its summary and needs no approval. Check the list, then approve `infra-apply` when the second job waits. (`up` and `list` with `up` are refused for this environment, on purpose.)
-2. For each layer, last first, it plans, refuses anything that would add, change or replace, and destroys. Run it again after any stop. Finished layers are skipped.
+2. For each layer, last first, it plans. A plan that only changes things in place is applied first (the summary says "brought into line first"). Anything that would add or replace stops it. Then it destroys. Run it again after any stop. Finished layers are skipped.
 3. When it finishes, the read-only `leftovers` job counts what each cloud still holds under `ledger_environment=europe`. It should say nothing is left, apart from the two things it counts apart (AWS keys waiting out their 7 days, and Google Cloud key rings and keys, which Google never deletes).
 
 ## If it stops
 
 | It says | What it means |
 | --- | --- |
-| `Layer <name> does not match its code, so Down stopped` | The layer was applied by older code than the frozen copy, or a protection is still on. Normally you would run `up`, which is refused here. Read the plan with `infra-apply` for that layer (it still works for this environment, and shows the plan to a person first), apply it only if it changes protections and nothing else, then run `down` again. |
+| `Layer <name> does not match its code, so Down stopped` | The plan for that layer adds, replaces or deletes something, not only changes it in place. Down already applies a plan that only changes things in place (tags, policies, protections) before it destroys the layer, and says so in the summary. Read the plan with `infra-apply` for that layer (it still works for this environment, and shows the plan to a person first), and do not approve one that adds or replaces anything. Then run `down` again. |
 | `would destroy or replace something` on a plan that is not a destroy | Same cause. Do not approve a plan that adds or replaces anything. |
 | A cloud error naming a missing image or resource | Something was already deleted by hand. Remove it from state with `tofu state rm` by hand, with your own sign-in, then run `down` again. An agent never runs that. |
 | Nothing is left in the clouds but the layer will not finish | Check the leftovers job's counts first. Do not delete the state until the clouds are empty. |

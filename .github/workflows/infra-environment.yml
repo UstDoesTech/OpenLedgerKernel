@@ -422,6 +422,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/environment_sequence.py --down "$INPUT_ENV" > "$RUNNER_TEMP/sequence.txt"
+          DESTROY_ONLY=$(python3 scripts/environment_sequence.py --destroy-only "$INPUT_ENV")
           printf '%s\n' "$BACKEND_CONFIG" > "$RUNNER_TEMP/base.hcl"
           {
             echo "## Down for \`$INPUT_ENV\`"
@@ -440,6 +441,22 @@ jobs:
             counts=$(python3 scripts/plan_gate.py --current "$RUNNER_TEMP/plan.json")
             rc=$?
             set -e
+            if [ "$rc" -ne 0 ] && [ "$DESTROY_ONLY" = yes ]; then
+              # A frozen copy has no Up to bring a layer into line. When the plan only changes things in
+              # place (tags, policies, protections), apply that saved plan, so the destroy that follows
+              # is planned from a layer that matches its code. Anything that adds, replaces or deletes
+              # still stops here.
+              set +e
+              python3 scripts/plan_gate.py --align "$RUNNER_TEMP/plan.json" > /dev/null
+              align=$?
+              set -e
+              if [ "$align" -eq 0 ]; then
+                scripts/quiet.sh "align-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
+                echo "- layer \`$name\`: brought into line first, in place only. $counts" >> "$GITHUB_STEP_SUMMARY"
+                echo "Layer $name was brought into line first, in place only. $counts"
+                rc=0
+              fi
+            fi
             rm -f "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/tfplan"
             if [ "$rc" -ne 0 ]; then
               echo "- layer \`$name\`: **stopped.** Its state does not match its code. $counts" >> "$GITHUB_STEP_SUMMARY"
