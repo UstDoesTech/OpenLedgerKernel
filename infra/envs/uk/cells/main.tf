@@ -145,7 +145,9 @@ data "azurerm_image" "flatcar" {
   resource_group_name = "ledger-${local.geo}-images"
 }
 
+# Flatcar in Google Cloud: the image this project made from the pinned release file (I-01sd), found
+# by its own name. Made by running publish-images with flatcar-gcp after the registries layer is
+# applied. It is in this layer's own project, so there is no project to name.
 data "google_compute_image" "flatcar" {
-  project = "kinvolk-public"
-  name    = "flatcar-${local.flatcar.channel}-${local.flatcar_dashed}"
+  name = "ledger-flatcar-${local.flatcar.channel}-${local.flatcar_dashed}"
 }

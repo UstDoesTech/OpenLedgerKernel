@@ -44,3 +44,11 @@ output "flatcar_import_azure" {
     location        = azurerm_resource_group.flatcar_images.location
   }
 }
+
+output "flatcar_import_gcp" {
+  description = "Where the Flatcar disk file is put for Compute Engine to make an image from (I-01sd), and its region. The bucket's name holds the project id, so nothing prints it."
+  value = {
+    bucket   = google_storage_bucket.flatcar_import.name
+    location = google_storage_bucket.flatcar_import.location
+  }
+}

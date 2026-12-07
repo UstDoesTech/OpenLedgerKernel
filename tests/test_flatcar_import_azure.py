@@ -96,7 +96,7 @@ def test_the_job_runs_only_for_its_choice_from_main_for_the_owner_after_approval
     assert j["environment"] == "infra-apply"
     wf = yaml.safe_load(WORKFLOW.read_text())
     assert "inputs.image != 'flatcar-azure'" in wf["jobs"]["publish"]["if"], "the registry job never runs for it"
-    assert wf.get("on", wf.get(True))["workflow_dispatch"]["inputs"]["image"]["options"][-1] == "flatcar-azure"
+    assert "flatcar-azure" in wf.get("on", wf.get(True))["workflow_dispatch"]["inputs"]["image"]["options"]
 
 
 def test_the_job_signs_in_to_azure_only_and_holds_no_package_aws_or_google_right():

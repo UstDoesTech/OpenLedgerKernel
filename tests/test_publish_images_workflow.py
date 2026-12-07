@@ -114,7 +114,7 @@ def test_the_inputs_are_checked_before_anything_else_runs():
 
 def test_it_publishes_one_of_five_named_images_and_nothing_else():
     inputs = load().get("on", load().get(True))["workflow_dispatch"]["inputs"]
-    assert inputs["image"]["type"] == "choice" and inputs["image"]["options"] == ["etcd", "postgres", "api", "flatcar", "flatcar-aws", "flatcar-azure"]
+    assert inputs["image"]["type"] == "choice" and inputs["image"]["options"] == ["etcd", "postgres", "api", "flatcar", "flatcar-aws", "flatcar-azure", "flatcar-gcp"]
     first = named("Check the inputs")["run"]
     # The layer and the output come from the choice, never from the input text.
     assert "etcd)     layer=registries; output=etcd_repositories" in first

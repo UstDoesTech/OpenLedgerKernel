@@ -94,7 +94,7 @@ locals {
 
 # Flatcar's images, for the release pinned in the manifest. AWS: the AMI this account imported from
 # the pinned release's disk file (I-01sb), so it is found by owner "self" and its own name. Run
-# `publish-images` with `flatcar-aws` first. Google Cloud: published in the kinvolk-public project.
+# `publish-images` with `flatcar-aws` first. Azure and Google Cloud: the image this subscription or project imported (I-01sc, I-01sd).
 data "aws_ami" "flatcar" {
   owners      = ["self"]
   most_recent = true
@@ -118,11 +118,11 @@ data "azurerm_image" "flatcar" {
   resource_group_name = "ledger-${local.geo}-images"
 }
 
-# Fetched by its exact name, which a person without permission to list the project can do:
-# flatcar-<channel>-<version with dashes>, for example flatcar-stable-4757-2-3.
+# Flatcar in Google Cloud: the image this project made from the pinned release file (I-01sd), found
+# by its own name. Made by running publish-images with flatcar-gcp after the registries layer is
+# applied. It is in this layer's own project, so there is no project to name.
 data "google_compute_image" "flatcar" {
-  project = "kinvolk-public"
-  name    = "flatcar-${local.flatcar.channel}-${local.flatcar_dashed}"
+  name = "ledger-flatcar-${local.flatcar.channel}-${local.flatcar_dashed}"
 }
 
 locals {

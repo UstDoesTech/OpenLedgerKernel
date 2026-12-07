@@ -69,6 +69,26 @@ Azure machines start from a managed image this subscription makes from the kept 
 | `the image ... was not made from the pinned file` | An image of that name exists with another file's checksum. Images are never replaced: bump the version in `infra/images.json`. |
 | `could not delete the temporary managed disk` (a warning) | Delete the disk named `ledger-flatcar-<version>-import-<run id>` in the group by hand. |
 
+## Import it into Google Cloud
+
+Google Cloud machines start from a Compute Engine image this project makes from the kept file, and not from an image in the Flatcar project (I-01sd). Do this once for each pinned version, after the `registries` layer is applied.
+
+1. Apply the `registries` layer for the environment. It makes the import bucket.
+2. Dispatch `publish-images` from `main` with `env` `uk` and `image` `flatcar-gcp`, and approve `infra-apply`. The log says only which step it is on, never the bucket's name.
+3. When it finishes, the project holds an image named `ledger-flatcar-<channel>-<version with dashes>`, for example `ledger-flatcar-stable-4757-2-3`. Run it again to prove it is safe: it says the image is already there and was made from the pinned file.
+4. Apply `control-plane`, `api` and `cells`. Each finds the image by that name in its own project. Until it exists their plan stops with a "not found" error. If your organisation restricts image projects, you no longer need to allow `kinvolk-public`.
+
+| The log says | What it means |
+| --- | --- |
+| `could not tell which project the sign-in is for` | The sign-in names no project and the service account's address does not end in `<project id>.iam.gserviceaccount.com`. Use a service account of the project. |
+| `the bucket is not there` | Apply the `registries` layer. |
+| `this is not the import bucket`, `does not use uniform access`, `does not prevent public access` or `is not in the UK region` | The bucket is not the one the layer made, or someone changed it. The job will not put the file in it. Apply the layer again. |
+| `the kept file does not match the sha256 pinned` or `the release has no <file>` | Run `publish-images` with `flatcar` first, and check the pin. |
+| `could not upload the disk file` or `could not make the image` | The `infra-apply` service account lacks a right in the table in [Credentialed workflows](../credentialed-workflows.md), or Compute Engine refused the file. Run the step by hand to see Google's message. |
+| `the image ... was not made from the pinned file` | An image of that name exists with another file's checksum. Images are never replaced: bump the version in `infra/images.json`. |
+
+The image stays when an environment is torn down. Delete it by hand if you want it gone.
+
 ## Move to a new Flatcar release
 
 A kept asset is never replaced, so a new version is a new release.
@@ -76,7 +96,7 @@ A kept asset is never replaced, so a new version is a new release.
 1. Change `flatcar.version` and each file's `url` in `infra/images.json`, and remove the old `sha256` values.
 2. Pin the new checksums as above.
 3. Dispatch `publish-images` with `flatcar` again. It makes a new release `flatcar-<new version>`. The old release stays.
-4. Dispatch it with `flatcar-aws` and `flatcar-azure` to import the new files. Do that before you apply the layers, because they look up the new version's AMI and image.
+4. Dispatch it with `flatcar-aws`, `flatcar-azure` and `flatcar-gcp` to import the new files. Do that before you apply the layers, because they look up the new version's AMI and images.
 
 ## If it fails
 
