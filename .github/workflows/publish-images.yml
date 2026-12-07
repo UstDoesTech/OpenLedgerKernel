@@ -29,13 +29,19 @@ name: publish-images
 # account as a snapshot and registers an AMI from it, which the AWS layers then use. Its job holds
 # the AWS sign-in and nothing else: no Azure, no Google Cloud, no packages. It checks the file's
 # sha256 before it puts anything in the bucket, never replaces an AMI that is there, and never
-# runs tofu apply. The Google Cloud import is I-01sd.
+# runs tofu apply.
 #
 # The image input `flatcar-azure` (I-01sc) does the same for Azure: it puts the VHD from that
 # release in a private container, makes a managed disk and then a managed image from it, and
 # removes the disk and the file. Its job holds the Azure sign-in and nothing else. It works out the
 # storage account's name from the subscription (the registries layer uses the same rule), so it
 # needs no state and no AWS sign-in, and it refuses an account that is not private.
+#
+# The image input `flatcar-gcp` (I-01sd) does the same for Google Cloud: it puts the kept disk file
+# in a private bucket, makes a Compute Engine image from it in the UK region, and removes the file.
+# Its job holds the Google Cloud sign-in and nothing else. It works out the bucket's name from the
+# project the sign-in names, so it needs no state and no AWS sign-in, and it refuses a bucket that
+# is not private or not in the UK.
 #
 # Third-party actions are pinned to a commit (the tag is in the comment).
 
@@ -51,7 +57,7 @@ on:
         description: "Which image to publish"
         required: true
         type: choice
-        options: [etcd, postgres, api, flatcar, flatcar-aws, flatcar-azure]
+        options: [etcd, postgres, api, flatcar, flatcar-aws, flatcar-azure, flatcar-gcp]
         default: etcd
 
 permissions:
@@ -68,7 +74,7 @@ env:
 jobs:
   publish:
     name: publish (needs approval)
-    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.image != 'flatcar' && inputs.image != 'flatcar-aws' && inputs.image != 'flatcar-azure'
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.image != 'flatcar' && inputs.image != 'flatcar-aws' && inputs.image != 'flatcar-azure' && inputs.image != 'flatcar-gcp'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: infra-apply
@@ -600,3 +606,122 @@ jobs:
             az storage blob delete --auth-mode login --account-name "$ACCOUNT" --container-name flatcar --name "$BLOB" -o none > /dev/null 2>&1 \
               || echo "::warning::could not delete the VHD from the container. Delete it by hand."
           fi
+
+  flatcar-gcp-image:
+    name: import Flatcar into Google Cloud (needs approval)
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.image == 'flatcar-gcp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: infra-apply
+    permissions:
+      contents: read
+      id-token: write # to ask GitHub for the identity token Google Cloud trusts
+    env:
+      INPUT_ENV: ${{ inputs.env }}
+      SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the inputs and the pin
+        run: |
+          set -euo pipefail
+          re='^[a-z][a-z0-9-]{0,30}$'
+          [[ "$INPUT_ENV" =~ $re ]] || { echo "::error::env must match $re"; exit 1; }
+          [ -d "infra/envs/$INPUT_ENV/registries" ] || { echo "::error::infra/envs/$INPUT_ENV/registries does not exist"; exit 1; }
+          python3 - <<'PY'
+          import json, os, re
+          f = json.load(open("infra/images.json"))["flatcar"]
+          assert f["channel"] in ("stable", "lts"), "channel"
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", f["version"]), "version"
+          file = f["files"]["gcp"]
+          assert re.fullmatch(r"flatcar_production_gce\.tar\.gz", file["name"]), "name"
+          if not re.fullmatch(r"[0-9a-f]{64}", file.get("sha256", "")):
+              raise SystemExit("::error::the gcp file has no sha256 pinned in infra/images.json. See docs/runbooks/pinning-flatcar.md.")
+          geo = json.load(open(f"infra/envs/{os.environ['INPUT_ENV']}/deployment.json"))["geo"]
+          assert re.fullmatch(r"[a-z][a-z0-9-]{0,30}", geo), "geo"
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              out.write(f"RELEASE_TAG=flatcar-{f['version']}\n")
+              out.write(f"ASSET={file['name']}\nSHA256={file['sha256']}\n")
+              out.write(f"IMAGE_NAME=ledger-flatcar-{f['channel']}-{f['version'].replace('.', '-')}\n")
+              out.write(f"FLATCAR_VERSION={f['version']}\nGEO={geo}\n")
+          PY
+      - name: Google Cloud (federated)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      - name: Find the bucket and check it is private and in the UK
+        run: |
+          set -euo pipefail
+          project=$(gcloud config get-value project 2> /dev/null) || project=""
+          if [ -z "$project" ] || [ "$project" = "(unset)" ]; then
+            # The service account's address ends in <project id>.iam.gserviceaccount.com.
+            project=${SERVICE_ACCOUNT#*@}
+            project=${project%.iam.gserviceaccount.com}
+          fi
+          [[ "$project" =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || { echo "::error::could not tell which project the sign-in is for"; exit 1; }
+          # The registries layer names the bucket ledger-<geo>-flatcar-import-<project id>. The
+          # project id is an account identifier, so mask it and the bucket before anything can print them.
+          bucket="ledger-$GEO-flatcar-import-$project"
+          echo "::add-mask::$project"
+          echo "::add-mask::$bucket"
+          echo "BUCKET=$bucket" >> "$GITHUB_ENV"
+          gcloud storage buckets describe "gs://$bucket" --format=json > "$RUNNER_TEMP/bucket.json" 2> /dev/null \
+            || { echo "::error::the bucket is not there. Apply the registries layer first."; exit 1; }
+          python3 - <<'PY'
+          import json, os
+          b = json.load(open(os.environ["RUNNER_TEMP"] + "/bucket.json"))
+          assert b.get("labels", {}).get("component") == "flatcar-import", "this is not the import bucket"
+          assert b.get("uniform_bucket_level_access") is True, "the bucket does not use uniform access"
+          assert str(b.get("public_access_prevention", "")).lower() == "enforced", "the bucket does not prevent public access"
+          assert str(b.get("location", "")).upper() == "EUROPE-WEST2", "the bucket is not in the UK region"
+          PY
+      - name: Stop if the image is already there
+        run: |
+          set -euo pipefail
+          found=$(gcloud compute images list --no-standard-images --filter="name=$IMAGE_NAME" --format='value(description)' 2> /dev/null) \
+            || { echo "::error::could not list this project's images"; exit 1; }
+          if [ -n "$found" ]; then
+            case "$found" in
+              *"sha256=$SHA256"*) echo "The image $IMAGE_NAME is already there and was made from the pinned file"; echo "DONE=true" >> "$GITHUB_ENV" ;;
+              *) echo "::error::the image $IMAGE_NAME is there but was not made from the pinned file. Images are never replaced; bump the version in infra/images.json."; exit 1 ;;
+            esac
+          fi
+      - name: Download the disk file and check it
+        if: env.DONE != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/flatcar"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET" --dir "$RUNNER_TEMP/flatcar" > /dev/null 2>&1 \
+            || { echo "::error::the release $RELEASE_TAG has no $ASSET. Run publish-images with flatcar first."; exit 1; }
+          printf '%s  %s\n' "$SHA256" "$ASSET" > "$RUNNER_TEMP/SHA256SUMS"
+          (cd "$RUNNER_TEMP/flatcar" && sha256sum --check --strict "$RUNNER_TEMP/SHA256SUMS" > /dev/null) \
+            || { echo "::error::the kept file does not match the sha256 pinned in infra/images.json"; exit 1; }
+          # Compute Engine reads this file as it is: a gzipped tar that holds disk.raw.
+          echo "DISK=$RUNNER_TEMP/flatcar/$ASSET" >> "$GITHUB_ENV"
+      - name: Put the disk file in the bucket
+        if: env.DONE != 'true'
+        run: |
+          set -euo pipefail
+          key="flatcar/$FLATCAR_VERSION/$SHA256/$ASSET"
+          echo "KEY=$key" >> "$GITHUB_ENV"
+          gcloud storage cp "$DISK" "gs://$BUCKET/$key" > /dev/null 2>&1 || { echo "::error::could not upload the disk file"; exit 1; }
+      - name: Make the Compute Engine image
+        if: env.DONE != 'true'
+        run: |
+          set -euo pipefail
+          # UEFI_COMPATIBLE is what the machines' vTPM and integrity monitoring need. The image is
+          # kept in the bucket's own region, so it stays in the UK.
+          gcloud compute images create "$IMAGE_NAME" --source-uri "gs://$BUCKET/$KEY" --storage-location europe-west2 \
+            --guest-os-features UEFI_COMPATIBLE,VIRTIO_SCSI_MULTIQUEUE,GVNIC \
+            --description "Flatcar $FLATCAR_VERSION, imported from the pinned release file, sha256=$SHA256" \
+            --labels "flatcar_version=${FLATCAR_VERSION//./-},managed_by=publish-images" > /dev/null 2>&1 \
+            || { echo "::error::could not make the image"; exit 1; }
+          echo "The image $IMAGE_NAME is made"
+      - name: Take the disk file out of the bucket again
+        if: always() && env.DONE != 'true' && env.KEY != ''
+        run: |
+          gcloud storage rm "gs://$BUCKET/$KEY" > /dev/null 2>&1 \
+            || echo "::warning::could not remove the disk file from the bucket. It expires after 7 days."
