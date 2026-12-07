@@ -99,3 +99,14 @@ def test_the_frozen_google_keys_keep_the_old_names_and_have_no_protection_so_the
 def test_no_frozen_layer_protects_anything_from_destroy():
     for tf in list(EUROPE.rglob("*.tf")) + list(FROZEN.rglob("*.tf")):
         assert "prevent_destroy = true" not in tf.read_text(), tf
+
+
+def test_the_frozen_key_vault_matches_the_old_estate_and_is_never_purged():
+    tf = (EUROPE / "private-access" / "registries.tf").read_text()
+    vault = tf[tf.index('resource "azurerm_key_vault" "this"'):]
+    assert re.search(r"purge_protection_enabled\s+= true\n", vault)
+    assert re.search(r"soft_delete_retention_days\s+= 90\n", vault)
+    assert "local.disposable" not in vault
+    main = (EUROPE / "private-access" / "main.tf").read_text()
+    features = main[main.index("key_vault {"):main.index("subscription_id")]
+    assert features.count("= false") == 3 and "local.disposable" not in features
