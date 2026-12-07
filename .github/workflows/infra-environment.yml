@@ -433,6 +433,20 @@ jobs:
             cp "$RUNNER_TEMP/base.hcl" "$RUNNER_TEMP/backend.hcl"
             printf '%s = "%s/%s"\n' "$STATE_KEY_NAME" "$INPUT_ENV" "$name" >> "$RUNNER_TEMP/backend.hcl"
             scripts/quiet.sh "init-$name" tofu -chdir="$ROOT" init -no-color -input=false -reconfigure -backend-config="$RUNNER_TEMP/backend.hcl"
+            # A layer Down already destroyed has an empty state. Planning it again would read the outputs
+            # of layers that are gone too, and fail, so a layer with nothing left is skipped here.
+            scripts/quiet.sh "state-$name" bash -c 'tofu -chdir="$ROOT" show -json > "$RUNNER_TEMP/state.json"'
+            set +e
+            python3 scripts/state_resources.py "$RUNNER_TEMP/state.json" > /dev/null
+            has=$?
+            set -e
+            rm -f "$RUNNER_TEMP/state.json"
+            if [ "$has" -eq 10 ]; then
+              echo "- layer \`$name\`: nothing left to destroy." >> "$GITHUB_STEP_SUMMARY"
+              echo "Layer $name has nothing left to destroy."
+              continue
+            fi
+            [ "$has" -eq 0 ] || exit 1
             # First check that the state matches the code. A protection that is still on (it was made
             # before the environment was marked disposable) would block the destroy half way.
             scripts/quiet.sh "current-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan"
