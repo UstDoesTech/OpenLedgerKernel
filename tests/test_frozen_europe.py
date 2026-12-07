@@ -84,3 +84,18 @@ def test_infra_apply_is_left_open_for_bringing_protections_into_line_and_is_not_
 def test_the_region_guard_passes_for_the_frozen_environment():
     r = subprocess.run([sys.executable, str(SCRIPTS / "check_uk_regions.py"), "infra/envs/europe"], capture_output=True, text=True, cwd=ROOT)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_the_frozen_google_keys_keep_the_old_names_and_have_no_protection_so_the_destroy_can_run():
+    for layer in ("cell-first", "control-plane"):
+        text = (EUROPE / layer / "keys.tf").read_text()
+        assert "prevent_destroy" not in text, layer
+        assert re.search(r"locals \{\n  gcp_disposable = false\n\}", text), layer
+        google = text[text.index("gcp_disposable = false"):text.index("gcp_key_id")]
+        assert "local.disposable" not in google, layer
+        assert "local.gcp_disposable ? 0 : 1" in text and "local.gcp_disposable ? 1 : 0" in text, layer
+
+
+def test_no_frozen_layer_protects_anything_from_destroy():
+    for tf in list(EUROPE.rglob("*.tf")) + list(FROZEN.rglob("*.tf")):
+        assert "prevent_destroy = true" not in tf.read_text(), tf
