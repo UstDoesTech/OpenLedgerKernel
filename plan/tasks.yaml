@@ -3306,7 +3306,7 @@ tasks:
   phase: P1
   workstream: I
   size: S
-  status: todo
+  status: done
   owner: human
   depends_on:
   - I-01sa
