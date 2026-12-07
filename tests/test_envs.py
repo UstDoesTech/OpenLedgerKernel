@@ -192,6 +192,7 @@ HISTORY_AND_GUARDS = {
     "tests/test_lakebase_regions.py",  # tests of the Lakebase rule in that guard
     "tests/test_cell_kinds.py",  # the same rule, in the cell-kinds module, over the real regions
     "tests/test_envs.py",
+    "infra/frozen-europe/geos.json",  # the old geo list, kept with the frozen copy that tears down the old estate
 }
 EUROPE_ONLY = ("eu-north-1", "northeurope", "europe-north1")
 
@@ -206,9 +207,17 @@ def test_every_environment_names_a_geo_that_exists():
         assert geo in GEO_REGIONS, env.name
 
 
-def test_the_proving_environment_is_in_the_uk_geo_and_europe_holds_none():
+def test_the_proving_environment_is_in_the_uk_geo_and_europe_is_only_a_frozen_way_to_tear_down_the_old_one():
     assert json.loads((ENVS / "uk" / "deployment.json").read_text()) == {"geo": "uk"}
-    assert not (ENVS / "europe").exists()
+    # The old Europe estate is torn down with a frozen copy of the code that made it. It can only be
+    # destroyed, never planned or applied, and nothing live reads it.
+    life = json.loads((ENVS / "europe" / "lifecycle.json").read_text())
+    assert life["destroy_only"] is True and life["disposable"] is True
+    assert not json.loads((ENVS / "uk" / "lifecycle.json").read_text()).get("destroy_only")
+    for tf in (ENVS / "uk").rglob("*.tf"):
+        assert "frozen-europe" not in tf.read_text() and "envs/europe" not in tf.read_text(), tf
+    for tf in (ROOT / "infra" / "modules").rglob("*.tf"):
+        assert "frozen-europe" not in tf.read_text(), tf
 
 
 def test_no_file_in_an_environment_names_a_region_of_another_geo():

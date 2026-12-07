@@ -38,6 +38,8 @@ def load(env: str) -> tuple[dict, dict]:
 
 def sequence(life: dict, images: dict) -> list[tuple]:
     """Each layer, then the steps that sit after it, in the file's order."""
+    if life.get("destroy_only") is True:
+        raise ValueError("this environment can only be torn down. Its code is a frozen copy, kept to destroy what it made")
     out = []
     for layer in life["layers"]:
         out.append(("layer", layer))
