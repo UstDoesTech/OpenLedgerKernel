@@ -57,7 +57,7 @@ locals {
     key_vault_id                 = local.private_access.azure_key_vault_id
     administrator_ssh_public_key = var.administrator_ssh_public_key
     image                        = terraform_data.image.output.azure
-    operating_system_image_id    = var.azure_flatcar_image_id
+    operating_system_image_id    = data.azurerm_image.flatcar.id
     registry_id                  = local.private_access.azure_registry_id
     virtual_network_id           = local.network.azure.network_id
     tenant_id                    = data.azurerm_client_config.current.tenant_id

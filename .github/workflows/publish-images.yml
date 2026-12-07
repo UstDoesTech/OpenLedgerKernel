@@ -29,7 +29,13 @@ name: publish-images
 # account as a snapshot and registers an AMI from it, which the AWS layers then use. Its job holds
 # the AWS sign-in and nothing else: no Azure, no Google Cloud, no packages. It checks the file's
 # sha256 before it puts anything in the bucket, never replaces an AMI that is there, and never
-# runs tofu apply. The Azure and Google Cloud imports are I-01sc and I-01sd.
+# runs tofu apply. The Google Cloud import is I-01sd.
+#
+# The image input `flatcar-azure` (I-01sc) does the same for Azure: it puts the VHD from that
+# release in a private container, makes a managed disk and then a managed image from it, and
+# removes the disk and the file. Its job holds the Azure sign-in and nothing else. It works out the
+# storage account's name from the subscription (the registries layer uses the same rule), so it
+# needs no state and no AWS sign-in, and it refuses an account that is not private.
 #
 # Third-party actions are pinned to a commit (the tag is in the comment).
 
@@ -45,7 +51,7 @@ on:
         description: "Which image to publish"
         required: true
         type: choice
-        options: [etcd, postgres, api, flatcar, flatcar-aws]
+        options: [etcd, postgres, api, flatcar, flatcar-aws, flatcar-azure]
         default: etcd
 
 permissions:
@@ -62,7 +68,7 @@ env:
 jobs:
   publish:
     name: publish (needs approval)
-    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.image != 'flatcar' && inputs.image != 'flatcar-aws'
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.image != 'flatcar' && inputs.image != 'flatcar-aws' && inputs.image != 'flatcar-azure'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: infra-apply
@@ -451,3 +457,146 @@ jobs:
         run: |
           aws s3 rm "s3://$BUCKET/$KEY" --region "$BUCKET_REGION" > /dev/null 2>&1 \
             || echo "::warning::could not remove the disk file from the bucket. It expires after 7 days."
+
+  flatcar-azure-image:
+    name: import Flatcar into Azure (needs approval)
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.image == 'flatcar-azure'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: infra-apply
+    permissions:
+      contents: read
+      id-token: write # to ask GitHub for the identity token Azure trusts
+    env:
+      INPUT_ENV: ${{ inputs.env }}
+      SUBSCRIPTION: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the inputs and the pin
+        run: |
+          set -euo pipefail
+          re='^[a-z][a-z0-9-]{0,30}$'
+          [[ "$INPUT_ENV" =~ $re ]] || { echo "::error::env must match $re"; exit 1; }
+          [ -d "infra/envs/$INPUT_ENV/registries" ] || { echo "::error::infra/envs/$INPUT_ENV/registries does not exist"; exit 1; }
+          [ -n "$SUBSCRIPTION" ] || { echo "::error::the secret AZURE_SUBSCRIPTION_ID is not set on this environment"; exit 1; }
+          echo "::add-mask::$SUBSCRIPTION"
+          python3 - <<'PY'
+          import json, os, re
+          f = json.load(open("infra/images.json"))["flatcar"]
+          assert f["channel"] in ("stable", "lts"), "channel"
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", f["version"]), "version"
+          file = f["files"]["azure"]
+          assert re.fullmatch(r"flatcar_production_azure_image\.vhd\.bz2", file["name"]), "name"
+          if not re.fullmatch(r"[0-9a-f]{64}", file.get("sha256", "")):
+              raise SystemExit("::error::the azure file has no sha256 pinned in infra/images.json. See docs/runbooks/pinning-flatcar.md.")
+          geo = json.load(open(f"infra/envs/{os.environ['INPUT_ENV']}/deployment.json"))["geo"]
+          assert re.fullmatch(r"[a-z][a-z0-9-]{0,30}", geo), "geo"
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              out.write(f"RELEASE_TAG=flatcar-{f['version']}\n")
+              out.write(f"ASSET={file['name']}\nSHA256={file['sha256']}\n")
+              out.write(f"IMAGE_NAME=ledger-flatcar-{f['channel']}-{f['version']}\n")
+              out.write(f"FLATCAR_VERSION={f['version']}\n")
+              out.write(f"GROUP=ledger-{geo}-images\n")
+          PY
+      - name: Azure (federated)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Find the storage account and check it is private
+        run: |
+          set -euo pipefail
+          # The registries layer names the account lgflatcar plus the first ten hex digits of the
+          # sha256 of the subscription id. The name holds no account number, but mask it anyway.
+          account="lgflatcar$(printf '%s' "$SUBSCRIPTION" | sha256sum | cut -c1-10)"
+          echo "::add-mask::$account"
+          echo "ACCOUNT=$account" >> "$GITHUB_ENV"
+          az storage account show --resource-group "$GROUP" --name "$account" --query '{pub:allowBlobPublicAccess,key:allowSharedKeyAccess,tls:minimumTlsVersion,https:enableHttpsTrafficOnly,tag:tags.component}' -o json > "$RUNNER_TEMP/account.json" 2> /dev/null \
+            || { echo "::error::the storage account is not there. Apply the registries layer first."; exit 1; }
+          python3 - <<'PY'
+          import json, os
+          a = json.load(open(os.environ["RUNNER_TEMP"] + "/account.json"))
+          assert a["tag"] == "flatcar-import", "this is not the import account"
+          assert a["pub"] is False, "the account allows anonymous reads"
+          assert a["key"] is False, "the account allows shared keys"
+          assert a["https"] is True and a["tls"] == "TLS1_2", "the account does not insist on TLS 1.2"
+          PY
+          loc=$(az group show --name "$GROUP" --query location -o tsv 2> /dev/null) || { echo "::error::the resource group is not there. Apply the registries layer first."; exit 1; }
+          [[ "$loc" =~ ^uk[a-z]+$ ]] || { echo "::error::the resource group is not in a UK region"; exit 1; }
+          echo "LOCATION=$loc" >> "$GITHUB_ENV"
+      - name: Stop if the image is already there
+        run: |
+          set -euo pipefail
+          have=$(az image list --resource-group "$GROUP" --query "[?name=='$IMAGE_NAME'].tags.flatcar_sha256 | [0]" -o tsv 2> /dev/null) \
+            || { echo "::error::could not list the images"; exit 1; }
+          if [ -n "$have" ] && [ "$have" != "None" ]; then
+            [ "$have" = "$SHA256" ] || { echo "::error::the image $IMAGE_NAME is there but was not made from the pinned file. Images are never replaced; bump the version in infra/images.json."; exit 1; }
+            echo "The image $IMAGE_NAME is already there and was made from the pinned file"
+            echo "DONE=true" >> "$GITHUB_ENV"
+          fi
+      - name: Download the VHD and check it
+        if: env.DONE != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/flatcar"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET" --dir "$RUNNER_TEMP/flatcar" > /dev/null 2>&1 \
+            || { echo "::error::the release $RELEASE_TAG has no $ASSET. Run publish-images with flatcar first."; exit 1; }
+          printf '%s  %s\n' "$SHA256" "$ASSET" > "$RUNNER_TEMP/SHA256SUMS"
+          (cd "$RUNNER_TEMP/flatcar" && sha256sum --check --strict "$RUNNER_TEMP/SHA256SUMS" > /dev/null) \
+            || { echo "::error::the kept file does not match the sha256 pinned in infra/images.json"; exit 1; }
+          # Azure wants a fixed VHD, which is a whole number of 512-byte sectors.
+          bzip2 -dk "$RUNNER_TEMP/flatcar/$ASSET"
+          vhd="$RUNNER_TEMP/flatcar/${ASSET%.bz2}"
+          bytes=$(stat -c %s "$vhd")
+          [ $((bytes % 512)) -eq 0 ] || { echo "::error::the VHD is not a whole number of 512-byte sectors"; exit 1; }
+          echo "DISK=$vhd" >> "$GITHUB_ENV"
+          echo "DISK_GB=$(( (bytes + 1073741823) / 1073741824 ))" >> "$GITHUB_ENV"
+      - name: Put the VHD in the container
+        if: env.DONE != 'true'
+        run: |
+          set -euo pipefail
+          blob="$FLATCAR_VERSION/$SHA256/${DISK##*/}"
+          echo "BLOB=$blob" >> "$GITHUB_ENV"
+          # A page blob, as a managed disk needs. Sign-in is Microsoft Entra only: the account has no keys.
+          az storage blob upload --auth-mode login --account-name "$ACCOUNT" --container-name flatcar --name "$blob" \
+            --file "$DISK" --type page --max-connections 8 --overwrite true --no-progress -o none > /dev/null 2>&1 \
+            || { echo "::error::could not upload the VHD"; exit 1; }
+      - name: Make a managed disk from it
+        if: env.DONE != 'true'
+        run: |
+          set -euo pipefail
+          expiry=$(date -u -d '+3 hours' '+%Y-%m-%dT%H:%MZ')
+          url=$(az storage blob generate-sas --auth-mode login --as-user --account-name "$ACCOUNT" --container-name flatcar --name "$BLOB" \
+            --permissions r --expiry "$expiry" --https-only --full-uri -o tsv 2> /dev/null) || { echo "::error::could not make a read-only link to the VHD"; exit 1; }
+          # The link is a credential for three hours. Mask it before anything can print it.
+          echo "::add-mask::$url"
+          disk="ledger-flatcar-$FLATCAR_VERSION-import-$GITHUB_RUN_ID"
+          echo "TEMP_DISK=$disk" >> "$GITHUB_ENV"
+          az disk create --resource-group "$GROUP" --name "$disk" --location "$LOCATION" --os-type Linux --hyper-v-generation V1 \
+            --sku Standard_LRS --size-gb "$DISK_GB" --source "$url" -o none > /dev/null 2>&1 \
+            || { echo "::error::could not make the managed disk"; exit 1; }
+      - name: Make the managed image
+        if: env.DONE != 'true'
+        run: |
+          set -euo pipefail
+          disk_id=$(az disk show --resource-group "$GROUP" --name "$TEMP_DISK" --query id -o tsv 2> /dev/null) || { echo "::error::the managed disk is not there"; exit 1; }
+          az image create --resource-group "$GROUP" --name "$IMAGE_NAME" --location "$LOCATION" --os-type Linux --hyper-v-generation V1 \
+            --source "$disk_id" --storage-sku Standard_LRS \
+            --tags "flatcar_version=$FLATCAR_VERSION" "flatcar_sha256=$SHA256" "managed_by=publish-images" -o none > /dev/null 2>&1 \
+            || { echo "::error::could not make the managed image"; exit 1; }
+          echo "The image $IMAGE_NAME is made"
+      - name: Take the disk and the file away again
+        if: always() && env.DONE != 'true'
+        run: |
+          if [ -n "${TEMP_DISK:-}" ]; then
+            az disk delete --resource-group "$GROUP" --name "$TEMP_DISK" --yes -o none > /dev/null 2>&1 \
+              || echo "::warning::could not delete the temporary managed disk. Delete it by hand."
+          fi
+          if [ -n "${BLOB:-}" ]; then
+            az storage blob delete --auth-mode login --account-name "$ACCOUNT" --container-name flatcar --name "$BLOB" -o none > /dev/null 2>&1 \
+              || echo "::warning::could not delete the VHD from the container. Delete it by hand."
+          fi

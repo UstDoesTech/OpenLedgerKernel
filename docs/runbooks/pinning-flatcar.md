@@ -50,6 +50,25 @@ AWS machines start from an AMI this account makes from the kept file, and not fr
 
 The AMI and snapshot stay when an environment is torn down. Deregister the AMI and delete its snapshot by hand if you want them gone.
 
+## Import it into Azure
+
+Azure machines start from a managed image this subscription makes from the kept file, and not from an image you made by hand (I-01sc). Do this once for each pinned version, after the `registries` layer is applied.
+
+1. Apply the `registries` layer for the environment. It needs the `azure_subscription_id` secret now. It makes the resource group `ledger-<geo>-images` and the private storage account.
+2. Dispatch `publish-images` from `main` with `env` `uk` and `image` `flatcar-azure`, and approve `infra-apply`. The upload of the disk is most of the time. The log says only which step it is on.
+3. When it finishes, the resource group holds a managed image named `ledger-flatcar-<channel>-<version>`. Run it again to prove it is safe: it says the image is already there and was made from the pinned file.
+4. Apply `control-plane`, `api` and `cells`. Each finds the image by that name. You no longer set `TF_VAR_azure_flatcar_image_id`; delete that secret.
+
+| The log says | What it means |
+| --- | --- |
+| `the storage account is not there` or `the resource group is not there` | Apply the `registries` layer. If you did, the secret `AZURE_SUBSCRIPTION_ID` may differ from the `TF_VAR_azure_subscription_id` the layer used, because the account's name comes from it. |
+| `this is not the import account`, `allows anonymous reads`, `allows shared keys` or `does not insist on TLS 1.2` | The account is not the one the layer made, or someone changed it. The job will not put the file in it. Apply the layer again. |
+| `the resource group is not in a UK region` | The group has been moved or made by hand. Apply the layer. |
+| `the kept file does not match the sha256 pinned` or `the release has no <file>` | Run `publish-images` with `flatcar` first, and check the pin. |
+| `could not upload the VHD`, `could not make the managed disk` or `could not make the managed image` | The `infra-apply` identity lacks a right in the table in [Credentialed workflows](../credentialed-workflows.md), or Azure refused the file. Run the step by hand to see Azure's message. |
+| `the image ... was not made from the pinned file` | An image of that name exists with another file's checksum. Images are never replaced: bump the version in `infra/images.json`. |
+| `could not delete the temporary managed disk` (a warning) | Delete the disk named `ledger-flatcar-<version>-import-<run id>` in the group by hand. |
+
 ## Move to a new Flatcar release
 
 A kept asset is never replaced, so a new version is a new release.
@@ -57,7 +76,7 @@ A kept asset is never replaced, so a new version is a new release.
 1. Change `flatcar.version` and each file's `url` in `infra/images.json`, and remove the old `sha256` values.
 2. Pin the new checksums as above.
 3. Dispatch `publish-images` with `flatcar` again. It makes a new release `flatcar-<new version>`. The old release stays.
-4. Dispatch it with `flatcar-aws` to import the new file. Do that before you apply the layers, because they look up the new version's AMI.
+4. Dispatch it with `flatcar-aws` and `flatcar-azure` to import the new files. Do that before you apply the layers, because they look up the new version's AMI and image.
 
 ## If it fails
 

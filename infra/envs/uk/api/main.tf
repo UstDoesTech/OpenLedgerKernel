@@ -164,6 +164,14 @@ data "aws_ami" "flatcar" {
   }
 }
 
+# Flatcar in Azure: the managed image this subscription made from the pinned release file (I-01sc),
+# found by the name and group the registries layer fixes. Made by running publish-images with
+# flatcar-azure after the registries layer is applied.
+data "azurerm_image" "flatcar" {
+  name                = "ledger-flatcar-${local.flatcar.channel}-${local.flatcar.version}"
+  resource_group_name = "ledger-${local.geo}-images"
+}
+
 data "google_compute_image" "flatcar" {
   project = "kinvolk-public"
   name    = "flatcar-${local.flatcar.channel}-${local.flatcar_dashed}"
@@ -247,7 +255,7 @@ module "api_azure" {
   name                         = "${local.names.azure}-api"
   cell                         = local.names.azure
   image                        = terraform_data.image.output.azure
-  operating_system_image_id    = var.azure_flatcar_image_id
+  operating_system_image_id    = data.azurerm_image.flatcar.id
   location                     = module.regions.azure[0]
   resource_group_name          = local.network.azure.resource_group_name
   subnet_id                    = local.network.azure.subnet_ids["api"][0]

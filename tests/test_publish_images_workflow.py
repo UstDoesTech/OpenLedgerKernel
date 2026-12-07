@@ -114,7 +114,7 @@ def test_the_inputs_are_checked_before_anything_else_runs():
 
 def test_it_publishes_one_of_five_named_images_and_nothing_else():
     inputs = load().get("on", load().get(True))["workflow_dispatch"]["inputs"]
-    assert inputs["image"]["type"] == "choice" and inputs["image"]["options"] == ["etcd", "postgres", "api", "flatcar", "flatcar-aws"]
+    assert inputs["image"]["type"] == "choice" and inputs["image"]["options"] == ["etcd", "postgres", "api", "flatcar", "flatcar-aws", "flatcar-azure"]
     first = named("Check the inputs")["run"]
     # The layer and the output come from the choice, never from the input text.
     assert "etcd)     layer=registries; output=etcd_repositories" in first
@@ -225,7 +225,7 @@ def test_the_aws_image_job_runs_only_for_its_choice_from_main_for_the_owner_afte
     assert "inputs.image == 'flatcar-aws'" in j["if"]
     assert j["environment"] == "infra-apply"
     assert "inputs.image != 'flatcar-aws'" in job()["if"], "the registry job never runs for it"
-    assert load().get("on", load().get(True))["workflow_dispatch"]["inputs"]["image"]["options"][-1] == "flatcar-aws"
+    assert "flatcar-aws" in load().get("on", load().get(True))["workflow_dispatch"]["inputs"]["image"]["options"]
 
 
 def test_the_aws_image_job_signs_in_to_aws_only_and_holds_no_package_or_other_cloud_right():
