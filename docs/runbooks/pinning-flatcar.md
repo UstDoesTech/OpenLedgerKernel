@@ -9,9 +9,19 @@ Use this when you pin a Flatcar release for the first time, or move to a new one
 An agent cannot do this step: the release server refuses its requests. Do it by hand, on your own machine.
 
 1. Find the version in `infra/images.json` (`flatcar.version`) and its channel (`flatcar.channel`).
-2. Download each of the three files named in `flatcar.files` from its `url`, with `curl -fsSLO`.
-3. Check the signature of each, with the `.sig` file beside it and Flatcar's published image-signing key (see Flatcar's page on installing from a VMDK image). A file that fails its signature is not pinned.
-4. Work out each file's checksum with `sha256sum`. If you want a second source, the release server's `.DIGESTS` file for each file lists the same sha256. They must agree.
+2. Download each of the three files named in `flatcar.files` from its `url`, with its `.DIGESTS` and `.sig` files beside it. The release server redirects to a mirror, so follow redirects (`-L`). For example:
+
+   ```
+   v=<the version>
+   for f in <the three names>; do
+     for s in "" .DIGESTS .sig; do
+       curl -fsSLO "https://stable.release.flatcar-linux.net/amd64-usr/$v/$f$s"
+     done
+   done
+   ```
+
+3. Check the signature of each file with its `.sig` and Flatcar's published image-signing key (see Flatcar's page on installing from a VMDK image). A file that fails its signature is not pinned.
+4. Work out each file's checksum with `sha256sum`. The `.DIGESTS` files list MD5, SHA1 and SHA512 and no SHA256, so the sha256 is the one you work out yourself. Use the SHA512 in `.DIGESTS` as a second check that the file is whole: `sha512sum <file>` must give the same value as the SHA512 line.
 5. In `infra/images.json`, add `"sha256": "<64 lower-case hex digits>"` to each of the three files, beside its `name` and `url`. Change nothing else.
 6. Open a pull request. A test checks the form of each value. It cannot check that the value is the right one, so say in the pull request how you checked it.
 
