@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
 ENVS = ROOT / "infra" / "envs"
@@ -76,7 +77,15 @@ def test_each_step_sits_after_a_real_layer_and_names_a_real_workflow_and_image(e
         if step["by"] == "workflow":
             assert (ROOT / ".github" / "workflows" / f"{step['workflow']}.yml").is_file(), step
             image = step["inputs"].get("image")
-            assert image in images, f"{step['id']} names an image that images.json lacks"
+            # A container image is in images.json with a digest. A Flatcar file is imported by an image
+            # input of publish-images that names its cloud, and the manifest pins that cloud's file.
+            if image in {"flatcar", "flatcar-aws", "flatcar-azure", "flatcar-gcp"}:
+                assert "flatcar" in images, f"{step['id']} names an image that images.json lacks"
+            else:
+                assert image in images, f"{step['id']} names an image that images.json lacks"
+            wf = yaml.safe_load((ROOT / ".github" / "workflows" / f"{step['workflow']}.yml").read_text())
+            options = wf.get("on", wf.get(True))["workflow_dispatch"]["inputs"]["image"]["options"]
+            assert image in options, f"{step['id']} names an image the workflow cannot publish"
         else:
             assert step.get("what"), f"{step['id']} says nothing about what it does"
 
@@ -93,6 +102,11 @@ def test_a_step_that_needs_an_earlier_layer_comes_after_it(env):
     assert after["publish-postgres"] < layers.index("cells")
     assert after["publish-api"] >= layers.index("cell-first")
     assert after["publish-api"] < layers.index("api")
+    # Flatcar: the release, then the three imports, once the registries layer has made what they need
+    # and before any layer that starts a machine looks the image up.
+    for step_id in ("publish-flatcar", "import-flatcar-aws", "import-flatcar-azure", "import-flatcar-gcp"):
+        assert after[step_id] >= layers.index("registries"), step_id
+        assert after[step_id] < layers.index("control-plane"), step_id
 
 
 @pytest.mark.parametrize("env", ENV_DIRS, ids=ids)

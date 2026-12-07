@@ -350,7 +350,7 @@ def test_the_sequence_refuses_a_bad_name_and_a_missing_digest(tmp_path, monkeypa
 
 
 def test_the_image_check_refuses_an_unknown_image_and_prints_nothing():
-    r = subprocess.run([str(SCRIPTS / "image_published.sh"), "flatcar"], capture_output=True, text=True, env={"ROOT": "x", "PATH": "/usr/bin:/bin"}, cwd=ROOT)
+    r = subprocess.run([str(SCRIPTS / "image_published.sh"), "no-such-image"], capture_output=True, text=True, env={"ROOT": "x", "PATH": "/usr/bin:/bin"}, cwd=ROOT)
     assert r.returncode == 2 and r.stdout == "" and r.stderr == ""
 
 
