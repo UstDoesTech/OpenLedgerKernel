@@ -70,7 +70,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-146 of 153 tasks done.
+146 of 154 tasks done.
 
 ```mermaid
 flowchart LR
@@ -215,6 +215,7 @@ flowchart LR
   I_01sb["I-01sb<br/>Import Flatcar into AWS as an AMI"]
   I_01sc["I-01sc<br/>Import Flatcar into Azure as a managed image"]
   I_01sd["I-01sd<br/>Import Flatcar into Google Cloud as a Compute Engine image"]
+  I_01se["I-01se<br/>Make the environment sequence import Flatcar before the layers that need it"]
   I_01t["I-01t<br/>Build and publish the Postgres node image to GitHub Container Registry"]
   I_01u["I-01u<br/>Publish the Postgres node image to each tenant repository"]
   I_01va["I-01va<br/>Europe cells layer, self-hosted cells for the first tenant"]
@@ -433,6 +434,7 @@ flowchart LR
   I_01sae --> I_01sb
   I_01sae --> I_01sc
   I_01sae --> I_01sd
+  I_01sd --> I_01se
   I_01i --> I_01t
   I_01r --> I_01t
   I_01t --> I_01u
@@ -609,6 +611,7 @@ flowchart LR
 | **I-01sb** Import Flatcar into AWS as an AMI | Infrastructure | I-01sae | None | M | Agent | Done |
 | **I-01sc** Import Flatcar into Azure as a managed image | Infrastructure | I-01sae | None | M | Agent | Done |
 | **I-01sd** Import Flatcar into Google Cloud as a Compute Engine image | Infrastructure | I-01sae | None | M | Agent | Done |
+| **I-01se** Make the environment sequence import Flatcar before the layers that need it | Infrastructure | I-01sd | None | M | Agent | To do |
 | **I-01t** Build and publish the Postgres node image to GitHub Container Registry | Infrastructure | I-01i, I-01r | None | M | Agent | Done |
 | **I-01u** Publish the Postgres node image to each tenant repository | Infrastructure | I-01t, I-01occ | None | M | Agent | Done |
 | **I-01va** Europe cells layer, self-hosted cells for the first tenant | Infrastructure | I-01u, I-01kb | None | M | Agent | Done |

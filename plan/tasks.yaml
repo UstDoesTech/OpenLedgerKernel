@@ -3379,6 +3379,28 @@ tasks:
   notes: Split from I-01s. Needs the release assets from I-01sa.
   refs:
   - docs/credentialed-workflows.md
+- id: I-01se
+  title: Make the environment sequence import Flatcar before the layers that need it
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-01sd
+  deliverables:
+  - infra/envs/uk/lifecycle.json
+  - .github/workflows/infra-environment.yml
+  - docs/infrastructure.md
+  - tests/test_infra_environment_workflow.py
+  - tests/test_environment_lifecycle.py
+  acceptance:
+  - The environment's sequence has steps that run publish-images with flatcar, flatcar-aws, flatcar-azure and flatcar-gcp, after the registries layer and before control-plane.
+  - A run that reaches control-plane, api or cells without the AWS AMI, the Azure image or the Google Cloud image stops with a plain message that names the missing image and the step that makes it, and not with the cloud's own "not found" error.
+  - A needs-human pull request, because it edits a workflow. Nothing is applied by an agent.
+  notes: Follow-up from I-01sb, I-01sc and I-01sd. Each import is run by hand today, and the layers' plans stop with the cloud's own error if one was missed.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/runbooks/pinning-flatcar.md
 - id: I-01t
   title: Build and publish the Postgres node image to GitHub Container Registry
   phase: P1
