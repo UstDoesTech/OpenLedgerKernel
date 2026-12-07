@@ -373,6 +373,12 @@ def test_the_image_check_refuses_an_unknown_image_and_prints_nothing():
         ("--align", [["update"], ["create"]], 20),
         ("--align", [["update"], ["delete"]], 20),
         ("--align", [["update"], ["delete", "create"]], 20),
+        ("--skip", [["create"], ["update"]], 0),
+        ("--skip", [["create"]], 0),
+        ("--skip", [["update"]], 20),
+        ("--skip", [], 20),
+        ("--skip", [["create"], ["delete"]], 20),
+        ("--skip", [["create"], ["delete", "create"]], 20),
         ("--destroy", [["delete"], ["delete"]], 0),
         ("--destroy", [], 10),
         ("--destroy", [["no-op"]], 10),
@@ -514,3 +520,12 @@ def test_the_destroy_only_flag_says_yes_for_europe_and_no_for_uk():
     assert run(SCRIPTS / "environment_sequence.py", "--destroy-only", "europe").stdout == "yes\n"
     assert run(SCRIPTS / "environment_sequence.py", "--destroy-only", "uk").stdout == "no\n"
     assert run(SCRIPTS / "environment_sequence.py", "--destroy-only", "../etc").returncode == 1
+
+
+def test_down_leaves_a_layer_alone_when_something_was_deleted_outside_and_never_applies_that_plan():
+    run = reverse_loop()
+    block = run[run.index("plan_gate.py --current"):run.index("plan -destroy")]
+    skip = block[block.index("plan_gate.py --skip"):]
+    assert block.index('"$DESTROY_ONLY" = yes') < block.index("plan_gate.py --align") < block.index("plan_gate.py --skip")
+    assert "tofu" not in skip.split('rm -f "$RUNNER_TEMP/plan.json"')[0], skip
+    assert 'if [ "$skip" -eq 0 ]' in skip and "rc=0" in skip

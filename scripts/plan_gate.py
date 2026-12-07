@@ -10,6 +10,9 @@ of four whole numbers and sets the exit status. Any other problem exits 1 with a
   plan_gate.py --align <plan.json>     Down, a destroy-only environment whose layer does not match its code. 0 the
                                        plan only changes things in place (tags, policies, protections), so it may be
                                        applied first, 20 refuse: it would add, replace or delete something.
+  plan_gate.py --skip <plan.json>      Down, a destroy-only environment, after --align refused. 0 the plan adds
+                                       something (a thing deleted outside OpenTofu) and replaces and deletes
+                                       nothing, so Down leaves the layer as it is and plans the destroy, 20 refuse.
   plan_gate.py --destroy <plan.json>   Down, the destroy plan. 0 destroy it, 10 nothing is left in the
                                        state, 20 refuse: it would add, change or replace something.
 """
@@ -28,6 +31,8 @@ def decide(mode: str, c: dict) -> int:
         return 0 if c["add"] or c["change"] else 10
     if mode == "current":
         return 20 if c["change"] or c["replace"] or c["destroy"] else 0
+    if mode == "skip":
+        return 0 if c["add"] and not (c["replace"] or c["destroy"]) else 20
     if mode == "align":
         return 0 if c["change"] and not (c["add"] or c["replace"] or c["destroy"]) else 20
     if c["add"] or c["change"] or c["replace"]:
@@ -38,10 +43,10 @@ def decide(mode: str, c: dict) -> int:
 def main(argv: list) -> int:
     args = argv[1:]
     mode = "up"
-    if args[:1] in (["--current"], ["--align"], ["--destroy"]):
+    if args[:1] in (["--current"], ["--align"], ["--skip"], ["--destroy"]):
         mode, args = args[0][2:], args[1:]
     if len(args) != 1:
-        print("usage: plan_gate.py [--current|--align|--destroy] <plan.json>", file=sys.stderr)
+        print("usage: plan_gate.py [--current|--align|--skip|--destroy] <plan.json>", file=sys.stderr)
         return 2
     try:
         c = counts(json.loads(Path(args[0]).read_text(encoding="utf-8")))

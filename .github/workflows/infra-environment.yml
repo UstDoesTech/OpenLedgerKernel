@@ -455,6 +455,19 @@ jobs:
                 echo "- layer \`$name\`: brought into line first, in place only. $counts" >> "$GITHUB_STEP_SUMMARY"
                 echo "Layer $name was brought into line first, in place only. $counts"
                 rc=0
+              else
+                # The plan adds something. That is a thing deleted outside OpenTofu, and it is not made again
+                # only to be destroyed. Nothing is applied. The destroy plan below is the only plan that is,
+                # and its own gate refuses anything but deletes.
+                set +e
+                python3 scripts/plan_gate.py --skip "$RUNNER_TEMP/plan.json" > /dev/null
+                skip=$?
+                set -e
+                if [ "$skip" -eq 0 ]; then
+                  echo "- layer \`$name\`: left as it is, because something in it was deleted outside OpenTofu. $counts" >> "$GITHUB_STEP_SUMMARY"
+                  echo "Layer $name was left as it is, because something in it was deleted outside OpenTofu. $counts"
+                  rc=0
+                fi
               fi
             fi
             rm -f "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/tfplan"
