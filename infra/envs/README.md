@@ -98,9 +98,10 @@ change a version, change the file in a pull request.
   <repository>:<tag>`, and check that `crane digest <repository>:<tag>` gives the manifest's
   digest in each. The `publish-images` workflow does this (see `docs/infrastructure.md`):
   run it from `main` after `uk/registries` is applied.
-- **Flatcar on AWS and Google Cloud.** The layer looks up Flatcar's own published images by the
-  release in the manifest: in AWS the Flatcar account's AMI named
-  `Flatcar-<channel>-<version>-hvm`, and in Google Cloud the image in the `kinvolk-public`
+- **Flatcar on AWS and Google Cloud.** The layer looks up Flatcar's images by the
+  release in the manifest: in AWS the AMI this account imported from the pinned release file
+  (I-01sb), owned by `self` and named `ledger-flatcar-<channel>-<version>`, made by running
+  `publish-images` with `flatcar-aws` after the `registries` layer is applied; and in Google Cloud the image in the `kinvolk-public`
   project named `flatcar-<channel>-<version with dashes>` (for example `flatcar-stable-4757-2-3`),
   fetched by that exact name because listing the project needs a permission most accounts lack. If your organisation
   restricts image projects, allow `kinvolk-public`.

@@ -121,14 +121,14 @@ resource "terraform_data" "image" {
   }
 }
 
-# Flatcar's own images, looked up by the release pinned in the manifest (as the control plane does).
+# Flatcar's images, for the release pinned in the manifest: AWS from this account's own import (I-01sb), as the control plane does.
 data "aws_ami" "flatcar" {
-  owners      = ["075585003325"]
+  owners      = ["self"]
   most_recent = true
 
   filter {
     name   = "name"
-    values = ["Flatcar-${local.flatcar.channel}-${local.flatcar.version}-hvm"]
+    values = ["ledger-flatcar-${local.flatcar.channel}-${local.flatcar.version}"]
   }
 
   filter {

@@ -92,15 +92,16 @@ locals {
   flatcar_dashed = replace(local.flatcar.version, ".", "-")
 }
 
-# Flatcar's own images, looked up by the release pinned in the manifest. AWS: published by the
-# Flatcar account. Google Cloud: published in the kinvolk-public project.
+# Flatcar's images, for the release pinned in the manifest. AWS: the AMI this account imported from
+# the pinned release's disk file (I-01sb), so it is found by owner "self" and its own name. Run
+# `publish-images` with `flatcar-aws` first. Google Cloud: published in the kinvolk-public project.
 data "aws_ami" "flatcar" {
-  owners      = ["075585003325"]
+  owners      = ["self"]
   most_recent = true
 
   filter {
     name   = "name"
-    values = ["Flatcar-${local.flatcar.channel}-${local.flatcar.version}-hvm"]
+    values = ["ledger-flatcar-${local.flatcar.channel}-${local.flatcar.version}"]
   }
 
   filter {
