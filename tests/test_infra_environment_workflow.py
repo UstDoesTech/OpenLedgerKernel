@@ -529,3 +529,39 @@ def test_down_leaves_a_layer_alone_when_something_was_deleted_outside_and_never_
     assert block.index('"$DESTROY_ONLY" = yes') < block.index("plan_gate.py --align") < block.index("plan_gate.py --skip")
     assert "tofu" not in skip.split('rm -f "$RUNNER_TEMP/plan.json"')[0], skip
     assert 'if [ "$skip" -eq 0 ]' in skip and "rc=0" in skip
+
+
+def test_down_skips_a_layer_whose_state_is_empty_before_it_plans_anything():
+    run = reverse_loop()
+    assert run.index('"state-$name"') < run.index("state_resources.py") < run.index('"$has" -eq 10') < run.index("plan_gate.py --current")
+    assert run.index("continue") < run.index("plan_gate.py --current") and "-reconfigure" in run
+    assert run.index("-reconfigure") < run.index('"state-$name"')
+    assert 'rm -f "$RUNNER_TEMP/state.json"' in run
+
+
+def state(tmp_path, values):
+    f = tmp_path / "state.json"
+    f.write_text(json.dumps(values))
+    return f
+
+
+@pytest.mark.parametrize(
+    "doc, code",
+    [
+        ({"format_version": "1.0"}, 10),
+        ({"values": {"root_module": {"resources": [{"mode": "data", "address": "data.x.y"}]}}}, 10),
+        ({"values": {"root_module": {"resources": [{"mode": "managed"}]}}}, 0),
+        ({"values": {"root_module": {"resources": [{"mode": "data"}], "child_modules": [{"resources": [], "child_modules": [{"resources": [{"mode": "managed"}]}]}]}}}, 0),
+    ],
+)
+def test_the_state_gate_counts_only_managed_resources_and_prints_only_a_count(tmp_path, doc, code):
+    r = run(SCRIPTS / "state_resources.py", state(tmp_path, doc))
+    assert r.returncode == code
+    assert re.fullmatch(r"State: \d+ managed resources\.\n", r.stdout) and "data.x.y" not in r.stdout + r.stderr
+
+
+def test_the_state_gate_never_echoes_a_file_it_cannot_read(tmp_path):
+    f = tmp_path / "state.json"
+    f.write_text('{"password": "hunter2", "values": 3}')
+    r = run(SCRIPTS / "state_resources.py", f)
+    assert r.returncode == 1 and "hunter2" not in r.stdout + r.stderr
