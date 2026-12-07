@@ -350,6 +350,18 @@ jobs:
           # The vault's firewall stays on Deny. This run's own address is added for the run
           # and taken away again at the end (the last step), even if the run fails. The commands
           # print the vault's settings, so their output is dropped (-o none).
+          # Down destroys the vault in the private-access layer, and runs on after it. Once the
+          # vault is gone there is no firewall to open, so a vault that is not found is not an
+          # error. Any other failure still stops the run. The message is fixed, because Azure's
+          # own text holds the vault's name.
+          if ! looked=$(az keyvault show --name "$VAULT" --resource-group "$VAULT_GROUP" --only-show-errors -o none 2>&1); then
+            if grep -q "ResourceNotFound" <<< "$looked"; then
+              echo "::notice::The Key Vault is already gone, so there is no firewall to open."
+              exit 0
+            fi
+            echo "::error::could not look up the Key Vault"
+            exit 1
+          fi
           ip=$(curl -fsS --max-time 20 https://api.ipify.org)
           [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "::error::could not find this runner's address"; exit 1; }
           echo "ip=$ip" >> "$GITHUB_OUTPUT"
