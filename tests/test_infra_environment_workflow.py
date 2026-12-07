@@ -459,3 +459,30 @@ def test_the_regions_to_ask_come_from_the_geography():
 def test_the_listing_script_refuses_a_bad_name_and_prints_nothing():
     r = subprocess.run([str(SCRIPTS / "leftover_listing.sh"), "../x"], capture_output=True, text=True, env={"OUT": "/tmp/x", "PATH": "/usr/bin:/bin"}, cwd=ROOT)
     assert r.returncode == 2 and r.stdout == "" and r.stderr == ""
+
+
+def _layer_variables():
+    """Every variable of every layer of every environment: name -> (has a default, text of its block)."""
+    found = {}
+    for path in (ROOT / "infra" / "envs").glob("*/*/variables.tf"):
+        text = path.read_text()
+        for m in re.finditer(r'(?ms)^variable "(\w+)" \{(.*?)^\}', text):
+            found.setdefault(m.group(1), []).append(bool(re.search(r"^\s*default\s*=", m.group(2), re.M)))
+    return found
+
+
+def test_down_passes_every_tf_var_secret_a_layer_needs_and_only_names_ones_a_layer_takes():
+    """Down once mapped one placeholder name, so it gave OpenTofu no variables and the first layer
+    stopped with 'No value for required variable'. It names its secrets, not all of them."""
+    step = next(s for s in steps("down") if s.get("name") == "Pass the TF_VAR_ secrets to OpenTofu")
+    mapped = {k[len("TF_VAR_"):] for k in step["env"]}
+    assert "EXAMPLE" not in mapped
+    for key, value in step["env"].items():
+        assert value == "${{ secrets." + key + " }}", key
+    variables = _layer_variables()
+    # Down passes what Up passes: every variable of every layer, by name, so a plan is the same in both.
+    assert mapped == set(variables), (sorted(set(variables) - mapped), sorted(mapped - set(variables)))
+    required = {name for name, defaults in variables.items() if not all(defaults)}
+    assert required <= mapped
+    # Down does not hold every secret, as Up does.
+    assert "toJSON(secrets)" not in str(step)
