@@ -1790,6 +1790,29 @@ tasks:
   refs:
   - docs/lakebase-fit.md
   - docs/api-design.md
+- id: K-24bn
+  title: Write the runbook for proving a Lakebase cell on a real project by hand
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-24bj
+  - K-24bl
+  - K-24bm
+  decisions: []
+  deliverables:
+  - docs/runbooks/proving-lakebase.md
+  - tests/test_proving_lakebase_runbook.py
+  acceptance:
+  - The page gives, in order, what a person does against one throwaway Lakebase project, with its own administrator service principal and the API's service principal: the two sign-in files, `ledger-api managed-role`, `ledger-api migrate`, a first entry, and the failover check. Every setting it names is one the code reads, shown by a test.
+  - It says what each step must print and what a failure looks like, and none of it shows a host, a role, a token or a secret.
+  - It says how to check that the role is made by the Databricks function, is not in the Databricks superuser group and owns only the ledger's schema, and that a second run changes nothing.
+  - It names what is still not proven after the by-hand run: no boot unit makes the role from inside the network for a Lakebase cell, and federation is checked on a real account.
+  notes: Found finishing K-24bj, whose code is merged and whose last line (the creating role may call the Databricks function) needs a person on a real project. A Lakebase project in a workspace with Private Link can be reached only from inside the network, so the by-hand run uses a throwaway project with its own public endpoint, and a person deletes it afterwards. The step that makes the role from inside the network, for a Lakebase cell, is a later task, decided by what this run shows.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
 - id: K-24bk
   title: Prove the API recovers when a Lakebase connection ends
   phase: P1

@@ -70,7 +70,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-147 of 154 tasks done.
+147 of 155 tasks done.
 
 ```mermaid
 flowchart LR
@@ -147,6 +147,7 @@ flowchart LR
   I_01vd["I-01vd<br/>Runbook for moving the proving environment to managed cells, and back"]
   I_01vf["I-01vf<br/>Refuse a Lakebase cell in a region where Lakebase is not offered"]
   K_24bj["K-24bj<br/>Make a Lakebase cell's application role and give it only the ledger's schema"]
+  K_24bn["K-24bn<br/>Write the runbook for proving a Lakebase cell on a real project by hand"]
   K_24bk["K-24bk<br/>Prove the API recovers when a Lakebase connection ends"]
   K_24bl["K-24bl<br/>Let the API sign in to Lakebase by federation of its own identity, with no client secret"]
   K_24bm["K-24bm<br/>Write a Lakebase cell's db.conn and db-sign-in when rotate-credentials runs"]
@@ -335,6 +336,9 @@ flowchart LR
   I_01vb --> I_01vf
   K_24bd --> K_24bj
   K_24ca --> K_24bj
+  K_24bj --> K_24bn
+  K_24bl --> K_24bn
+  K_24bm --> K_24bn
   K_24a --> K_24bk
   K_24bd --> K_24bl
   K_24bd --> K_24bm
@@ -543,6 +547,7 @@ flowchart LR
 | **I-01vd** Runbook for moving the proving environment to managed cells, and back | Infrastructure | K-24d, K-24e, K-24f, K-24cc | None | S | Agent | Done |
 | **I-01vf** Refuse a Lakebase cell in a region where Lakebase is not offered | Infrastructure | I-01vb | D-25 | S | Agent | Done |
 | **K-24bj** Make a Lakebase cell's application role and give it only the ledger's schema | Ledger kernel | K-24bd, K-24ca | D-24 | M | Agent | In progress |
+| **K-24bn** Write the runbook for proving a Lakebase cell on a real project by hand | Ledger kernel | K-24bj, K-24bl, K-24bm | None | S | Agent | To do |
 | **K-24bk** Prove the API recovers when a Lakebase connection ends | Ledger kernel | K-24a | None | S | Agent | Done |
 | **K-24bl** Let the API sign in to Lakebase by federation of its own identity, with no client secret | Ledger kernel | K-24bd | D-28 | M | Agent | Done |
 | **K-24bm** Write a Lakebase cell's db.conn and db-sign-in when rotate-credentials runs | Ledger kernel | K-24bd | None | S | Agent | Done |
