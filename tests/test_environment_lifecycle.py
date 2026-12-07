@@ -60,7 +60,10 @@ def test_no_layer_reads_the_state_of_one_that_comes_after_it(env):
 @pytest.mark.parametrize("env", ENV_DIRS, ids=ids)
 def test_destroy_order_is_not_written_down(env):
     data = load(env)
-    assert set(data) == {"disposable", "layers", "steps"}, "unknown key (destroy order is the reverse of layers)"
+    # destroy_only marks a frozen environment that can only be torn down. It is the one optional key.
+    optional = {"destroy_only"} if "destroy_only" in data else set()
+    assert set(data) == {"disposable", "layers", "steps"} | optional, "unknown key (destroy order is the reverse of layers)"
+    assert all(data[k] is True for k in optional), "destroy_only is true or absent"
     assert isinstance(data["disposable"], bool)
 
 
@@ -94,6 +97,8 @@ def test_each_step_sits_after_a_real_layer_and_names_a_real_workflow_and_image(e
 def test_a_step_that_needs_an_earlier_layer_comes_after_it(env):
     """The images are published after the layer that makes the registry and before the layer that pulls."""
     data = load(env)
+    if data.get("destroy_only"):
+        pytest.skip("a frozen environment is only torn down, so its steps are never run")
     layers = data["layers"]
     after = {s["id"]: layers.index(s["after"]) for s in data["steps"]}
     assert after["publish-etcd"] >= layers.index("registries")
@@ -111,6 +116,8 @@ def test_a_step_that_needs_an_earlier_layer_comes_after_it(env):
 
 @pytest.mark.parametrize("env", ENV_DIRS, ids=ids)
 def test_the_readme_and_the_infrastructure_guide_give_the_same_order(env):
+    if load(env).get("destroy_only"):
+        pytest.skip("the guides give the live environment's order, not a frozen one's")
     layers = load(env)["layers"]
     readme = (ENVS / "README.md").read_text()
     line = next((l for l in readme.splitlines() if l.startswith("Apply order:")), None)

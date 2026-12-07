@@ -186,3 +186,6 @@ Google Cloud cannot be `lakebase`, and a region not in `infra/lakebase_regions.j
 
 To move one cloud from one kind to another, change that cloud's entry in `cell_kinds` and apply the layers in order. Only that cloud's cell is replaced: the old kind is destroyed and the new one made, with no data carried across, so move a cloud that holds data only after taking a copy. Moving to `lakebase` makes the workspace, project and principal first, then the cells layer drops the old cell. Moving away from `lakebase` makes the new cell and leaves the Databricks layers to be destroyed with the environment or by hand. The test `tests/test_cell_kinds.py` goes through all 27 mixtures. Nothing here is applied by a test.
 
+## The frozen `europe` environment
+
+`infra/envs/europe` is not a live environment. It is a copy of the layers as they were before the proving environment moved to the UK geography (I-01wa), with the modules and data files they read in `infra/frozen-europe`. Its state keys are the old ones, `europe/<layer>`. It exists so the old estate can be taken down with the code that made it, and `lifecycle.json` marks it `destroy_only`: `infra-environment` refuses `up` for it. Nothing live reads it. See [Tearing down the old Europe estate](../../docs/runbooks/tearing-down-europe.md).

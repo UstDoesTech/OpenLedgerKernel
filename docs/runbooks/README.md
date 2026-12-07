@@ -13,6 +13,7 @@ Step-by-step guides for running the infrastructure from this repository. They co
 | [Applying the ledger schema](applying-the-ledger-schema.md) | An API machine stops with "migrate it first" because the cell's database was built empty |
 | [Putting the AWS API and page on the internet](exposing-the-api-in-aws.md) | You want to reach the page and the API of the AWS cell from a browser without a VPN, or you want to take that away again |
 | [Moving to managed cells, and back](moving-to-managed-cells.md) | You want each cell's Postgres run by its cloud instead of by three machines, or you want to go back. Read what is ready first |
+| [Tearing down the old Europe estate](tearing-down-europe.md) | The proving environment from before the move to the UK geography is still running and you want it gone |
 | [Pausing for cost](pausing-for-cost.md) | You want the proving environment to stop costing money for a while |
 | [Rotating certificates and credentials](rotating-credentials.md) | You are issuing the API machines' certificates and cell credentials, or renewing them (every 7 days), or removing a cell |
 | [Pinning a Flatcar release, and keeping its files](pinning-flatcar.md) | You pin a Flatcar release for the first time, or move to a new one, or a run of `publish-images` with `flatcar` stopped |
