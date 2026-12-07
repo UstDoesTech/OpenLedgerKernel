@@ -565,3 +565,16 @@ def test_the_state_gate_never_echoes_a_file_it_cannot_read(tmp_path):
     f.write_text('{"password": "hunter2", "values": 3}')
     r = run(SCRIPTS / "state_resources.py", f)
     assert r.returncode == 1 and "hunter2" not in r.stdout + r.stderr
+
+
+def test_down_carries_on_when_the_key_vault_is_already_gone_but_up_does_not():
+    # Down destroys the vault (private-access) and may run again after it, so a vault that is not
+    # found is not an error there. Any other failure stops, and nothing is opened or added.
+    def opener(job):
+        return next(s for s in steps(job) if s.get("name") == "Open the Azure Key Vault to this run")["run"]
+    down = opener("down")
+    assert 'az keyvault show --name "$VAULT"' in down
+    assert 'grep -q "ResourceNotFound"' in down
+    assert down.index("ResourceNotFound") < down.index("api.ipify.org") < down.index("network-rule add")
+    assert 'echo "::error::could not look up the Key Vault"' in down and "exit 1" in down
+    assert "az keyvault show" not in opener("up")
