@@ -19,6 +19,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+# The Flatcar images are files, not container images. Each is checked against the sha256 pinned for it.
+FLATCAR = {"flatcar": ("aws", "azure", "gcp"), "flatcar-aws": ("aws",), "flatcar-azure": ("azure",), "flatcar-gcp": ("gcp",)}
 
 
 def load(env: str) -> tuple[dict, dict]:
@@ -43,7 +46,11 @@ def sequence(life: dict, images: dict) -> list[tuple]:
                 continue
             if step["by"] == "workflow":
                 image = step["inputs"]["image"]
-                if not DIGEST.fullmatch(images.get(image, {}).get("digest", "")):
+                if image in FLATCAR:
+                    files = images.get("flatcar", {}).get("files", {})
+                    if not all(SHA256.fullmatch(files.get(cloud, {}).get("sha256", "")) for cloud in FLATCAR[image]):
+                        raise ValueError(f"image {image} has no sha256 pinned in infra/images.json on main. Merge the pull request that pins it")
+                elif not DIGEST.fullmatch(images.get(image, {}).get("digest", "")):
                     raise ValueError(f"image {image} has no digest in infra/images.json on main. Merge the pull request that adds it")
                 out.append(("step", step["id"], "workflow", image))
             else:

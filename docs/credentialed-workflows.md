@@ -315,6 +315,8 @@ What the Google Cloud import needs, which a person grants and no agent applies:
 
 The image carries the labels `flatcar_version` and `managed_by`. It is in no layer's state, so `down` leaves it and the bucket's apply does not delete it. Delete the image by hand if you want it gone.
 
+`infra-environment` (Up) checks the Flatcar images for you (I-01se). Its sequence has four steps after the `registries` layer and before `control-plane`: `publish-flatcar`, `import-flatcar-aws`, `import-flatcar-azure` and `import-flatcar-gcp`. Each names a `publish-images` input. Up does not run them, as it does not run the etcd step: it checks that the result is there, and if it is not it stops with `The <image> image is not there yet. Run the publish-images workflow with image=<image>, then run this workflow again.` Up checks the kept release for `flatcar`, the AMI for `flatcar-aws`, the managed image for `flatcar-azure` and the Compute Engine image for `flatcar-gcp`, and in each case that it was made from the file pinned in `infra/images.json`. A first run therefore stops at `flatcar`, and you run the four in that order, with a run of Up in between or at the end: it carries on from where it stopped. Up needs `contents: read` on this repository for the release check, which it already has.
+
 `rotate-credentials` is run by a person, on `main`, and waits for the approval of its environment. It prints one line of counts and nothing else, so you read nothing from its log except whether it worked. See [Rotating certificates and credentials](runbooks/rotating-credentials.md).
 
 ## Revoking access

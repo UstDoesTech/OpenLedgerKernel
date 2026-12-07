@@ -18,6 +18,9 @@ name: infra-environment
 #   failure. Run it again to carry on: finished layers have nothing to change.
 # - It stops at an image that is not published, and says which one. A person runs publish-images
 #   for it, and merges the pull request first if the digest in infra/images.json is not on main.
+#   That includes Flatcar: the release and the AWS, Azure and Google Cloud images made from it are
+#   steps after the registries layer, so a run cannot reach a layer that starts a machine without
+#   them (I-01se).
 # - Every tofu command's output goes to a log file (scripts/quiet.sh), never to the job's log.
 #   The files are kept in the private plan store under this run's id (scripts/keep_logs.sh). The
 #   job's log and summary hold layer names, counts and nothing else.
@@ -127,6 +130,7 @@ jobs:
       HAS_AZURE: ${{ secrets.AZURE_CLIENT_ID != '' }}
       HAS_GCP: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER != '' }}
       HAS_VAULT: ${{ secrets.AZURE_KEY_VAULT_NAME != '' }}
+      GH_TOKEN: ${{ github.token }} # to read this repository's releases, for the Flatcar check
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -252,7 +256,7 @@ jobs:
             elif [ "$by" = "workflow" ]; then
               if ! scripts/quiet.sh "published-$arg" scripts/image_published.sh "$arg"; then
                 echo "- image \`$arg\`: **not published yet.**" >> "$GITHUB_STEP_SUMMARY"
-                echo "::error::The $arg image is not in the registry yet. Run the publish-images workflow with image=$arg, then run this workflow again. If its digest in infra/images.json is new, merge that pull request first."
+                echo "::error::The $arg image is not there yet. Run the publish-images workflow with image=$arg, then run this workflow again. If its digest in infra/images.json is new, merge that pull request first."
                 exit 1
               fi
               echo "- image \`$arg\`: published." >> "$GITHUB_STEP_SUMMARY"

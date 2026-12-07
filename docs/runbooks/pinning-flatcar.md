@@ -89,6 +89,10 @@ Google Cloud machines start from a Compute Engine image this project makes from 
 
 The image stays when an environment is torn down. Delete it by hand if you want it gone.
 
+## Let Up check it
+
+`infra-environment` with `up` checks each of these before it applies the layers that start machines (I-01se). If one is missing it stops and names it: `The flatcar-aws image is not there yet. Run the publish-images workflow with image=flatcar-aws, then run this workflow again.` Run `publish-images` with that input, then run Up again. It carries on where it stopped. The checks need the pins: if a file has no `sha256` in `infra/images.json` on `main`, Up says so before it starts.
+
 ## Move to a new Flatcar release
 
 A kept asset is never replaced, so a new version is a new release.
