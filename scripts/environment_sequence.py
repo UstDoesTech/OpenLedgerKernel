@@ -10,6 +10,7 @@ Usage:
   environment_sequence.py --summary <env>        the same as a Markdown list, for the job summary
   environment_sequence.py --down <env>           the layers in reverse, for Down (refused unless disposable)
   environment_sequence.py --down --summary <env> the same as a Markdown list
+  environment_sequence.py --destroy-only <env>   "yes" if the environment can only be torn down, otherwise "no"
 """
 import json
 import re
@@ -73,12 +74,16 @@ def main(argv: list) -> int:
     args = argv[1:]
     summary = "--summary" in args
     down = "--down" in args
-    args = [a for a in args if a not in ("--summary", "--down")]
+    flag = "--destroy-only" in args
+    args = [a for a in args if a not in ("--summary", "--down", "--destroy-only")]
     if len(args) != 1:
-        print("usage: environment_sequence.py [--down] [--summary] <env>", file=sys.stderr)
+        print("usage: environment_sequence.py [--down] [--summary] [--destroy-only] <env>", file=sys.stderr)
         return 2
     try:
         life, images = load(args[0])
+        if flag:
+            print("yes" if life.get("destroy_only") is True else "no")
+            return 0
         items = teardown(life) if down else sequence(life, images)
     except Exception as why:  # a short, fixed kind of message, never the file's contents
         text = str(why) if isinstance(why, ValueError) else "could not read the lifecycle file"
