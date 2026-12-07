@@ -32,6 +32,24 @@ An agent cannot do this step: the release server refuses its requests. Do it by 
 3. The log prints file names and one line for each step. Nothing in it is private.
 4. Open the repository's releases. You should see `flatcar-<version>` with three assets. Run the workflow again to prove it is safe to repeat: it says each asset is already kept and matches.
 
+## Import it into AWS
+
+AWS machines start from an AMI this account makes from the kept file, and not from an image in the Flatcar project's account (I-01sb). Do this once for each pinned version, after the `registries` layer is applied.
+
+1. Apply the `registries` layer for the environment, as usual. It makes the import bucket and the `vmimport` role.
+2. Dispatch `publish-images` from `main` with `env` `uk` and `image` `flatcar-aws`, and approve `infra-apply`. It takes about half an hour, most of it EC2 reading the disk. The log says only which step it is on, never the bucket's name.
+3. When it finishes, the account holds an AMI named `ledger-flatcar-<channel>-<version>` and its snapshot. Run it again to prove it is safe: it says the AMI is already there and was made from the pinned file.
+4. Apply `control-plane`, `api` and `cells` as usual. Each finds the AMI by that name, owned by the account. Until the AMI exists their plan stops with "no matching EC2 AMI found".
+
+| The log says | What it means |
+| --- | --- |
+| `could not read flatcar_import from the registries layer` | The `registries` layer has not been applied since this change. Apply it. |
+| `the kept file does not match the sha256 pinned` or `the release has no <file>` | Run `publish-images` with `flatcar` first, and check the pin. |
+| `could not start the import` | The `infra-apply` role may not call `ec2:ImportSnapshot`, or the `vmimport` role is missing. See the table in [Credentialed workflows](../credentialed-workflows.md). |
+| `the AMI ... was not made from the pinned file` | An AMI of that name exists with another file's checksum. AMIs cannot change: bump the version in `infra/images.json`. |
+
+The AMI and snapshot stay when an environment is torn down. Deregister the AMI and delete its snapshot by hand if you want them gone.
+
 ## Move to a new Flatcar release
 
 A kept asset is never replaced, so a new version is a new release.
@@ -39,6 +57,7 @@ A kept asset is never replaced, so a new version is a new release.
 1. Change `flatcar.version` and each file's `url` in `infra/images.json`, and remove the old `sha256` values.
 2. Pin the new checksums as above.
 3. Dispatch `publish-images` with `flatcar` again. It makes a new release `flatcar-<new version>`. The old release stays.
+4. Dispatch it with `flatcar-aws` to import the new file. Do that before you apply the layers, because they look up the new version's AMI.
 
 ## If it fails
 

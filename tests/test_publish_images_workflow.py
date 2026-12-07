@@ -112,9 +112,9 @@ def test_the_inputs_are_checked_before_anything_else_runs():
     assert order.index(named("Check the inputs")["name"]) < order.index("AWS (federated)")
 
 
-def test_it_publishes_one_of_four_named_images_and_nothing_else():
+def test_it_publishes_one_of_five_named_images_and_nothing_else():
     inputs = load().get("on", load().get(True))["workflow_dispatch"]["inputs"]
-    assert inputs["image"]["type"] == "choice" and inputs["image"]["options"] == ["etcd", "postgres", "api", "flatcar"]
+    assert inputs["image"]["type"] == "choice" and inputs["image"]["options"] == ["etcd", "postgres", "api", "flatcar", "flatcar-aws"]
     first = named("Check the inputs")["run"]
     # The layer and the output come from the choice, never from the input text.
     assert "etcd)     layer=registries; output=etcd_repositories" in first
@@ -204,3 +204,79 @@ def test_the_flatcar_job_never_replaces_a_kept_asset():
 def test_the_flatcar_job_takes_no_input_text_into_a_command():
     for s in flatcar_job()["steps"]:
         assert "inputs." not in s.get("run", ""), s["name"]
+
+
+def aws_job():
+    return load()["jobs"]["flatcar-aws-image"]
+
+
+def aws_step(prefix):
+    return next(s for s in aws_job()["steps"] if s.get("name", "").startswith(prefix))
+
+
+def aws_names():
+    return [s.get("name") for s in aws_job()["steps"]]
+
+
+def test_the_aws_image_job_runs_only_for_its_choice_from_main_for_the_owner_after_approval():
+    j = aws_job()
+    assert "github.ref == 'refs/heads/main'" in j["if"]
+    assert "github.actor == github.repository_owner" in j["if"]
+    assert "inputs.image == 'flatcar-aws'" in j["if"]
+    assert j["environment"] == "infra-apply"
+    assert "inputs.image != 'flatcar-aws'" in job()["if"], "the registry job never runs for it"
+    assert load().get("on", load().get(True))["workflow_dispatch"]["inputs"]["image"]["options"][-1] == "flatcar-aws"
+
+
+def test_the_aws_image_job_signs_in_to_aws_only_and_holds_no_package_or_other_cloud_right():
+    j = aws_job()
+    assert j["permissions"] == {"contents": "read", "id-token": "write"}
+    text = yaml.safe_dump(j)
+    for bad in ("azure/login", "google-github-actions", "AZURE_", "GCP_", "packages", "docker login", "skopeo"):
+        assert bad not in text, bad
+    assert set(re.findall(r"secrets\.(\w+)", text)) == {"AWS_ROLE_ARN", "TOFU_BACKEND_CONFIG"}
+
+
+def test_the_aws_image_job_never_applies_replaces_or_deletes_anything_that_is_kept():
+    run = "\n".join(s.get("run", "") for s in aws_job()["steps"])
+    assert not re.search(r"\b(tofu|terraform)\s+(apply|destroy|import|refresh)\b", run)
+    for bad in ("deregister-image", "delete-snapshot", "delete-bucket", "--clobber", "s3 rb", "put-bucket-policy"):
+        assert bad not in run, bad
+    # The only thing it removes is the one disk file it put in the bucket.
+    assert re.findall(r"aws s3 rm \S+", run) == ['aws s3 rm "s3://$BUCKET/$KEY"']
+
+
+def test_the_aws_image_job_checks_the_file_against_the_pin_before_anything_leaves_the_runner():
+    names = aws_names()
+    assert names.index(aws_step("Download")["name"]) < names.index(aws_step("Put the disk")["name"])
+    assert names.index(aws_step("Put the disk")["name"]) < names.index(aws_step("Import")["name"])
+    assert names.index(aws_step("Import")["name"]) < names.index(aws_step("Register")["name"])
+    dl = aws_step("Download")["run"]
+    assert "sha256sum --check --strict" in dl and "does not match the sha256 pinned" in dl
+    assert "gh release download" in dl
+    pin = aws_step("Check the inputs")["run"]
+    assert r"[0-9a-f]{64}" in pin and "has no sha256 pinned" in pin
+
+
+def test_the_aws_image_job_stops_if_the_ami_is_there_and_only_trusts_one_made_from_the_pinned_file():
+    run = aws_step("Stop if the AMI")["run"]
+    assert "flatcar_sha256" in run and 'have" = "$SHA256"' in run
+    assert "was not made from the pinned file" in run
+    assert "DONE=true" in run
+    for step in ("Download", "Put the disk", "Import", "Register"):
+        assert aws_step(step)["if"] == "env.DONE != 'true'"
+    assert aws_step("Register")["run"].count("register-image") == 1
+    assert "--imds-support v2.0" in aws_step("Register")["run"]
+
+
+def test_the_aws_image_job_masks_the_bucket_and_keeps_aws_and_tofu_output_out_of_the_log():
+    find = aws_step("Find the bucket")["run"]
+    assert "::add-mask::" in find
+    assert "> /dev/null 2>&1" in find and "2> /dev/null" in find
+    for step in aws_job()["steps"]:
+        for line in step.get("run", "").replace("\\\n", " ").splitlines():
+            line = line.strip()
+            if re.match(r"(aws s3 cp|aws s3 rm)\b", line):
+                assert "> /dev/null" in line, line
+    assert "${{" not in aws_step("Find the bucket")["run"]
+    assert "inputs." not in "\n".join(s.get("run", "") for s in aws_job()["steps"])

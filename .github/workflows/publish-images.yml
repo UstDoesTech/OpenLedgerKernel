@@ -24,7 +24,12 @@ name: publish-images
 # the pinned Flatcar release's three files, checks each against the sha256 pinned in
 # infra/images.json, and keeps them as assets of one GitHub Release for that version. It holds no
 # cloud credential and cannot read a cloud account, and it never replaces an asset that is there.
-# The cloud imports that read those assets are separate tasks (I-01sb to I-01sd).
+#
+# The image input `flatcar-aws` (I-01sb) imports the AWS file from that release into the AWS
+# account as a snapshot and registers an AMI from it, which the AWS layers then use. Its job holds
+# the AWS sign-in and nothing else: no Azure, no Google Cloud, no packages. It checks the file's
+# sha256 before it puts anything in the bucket, never replaces an AMI that is there, and never
+# runs tofu apply. The Azure and Google Cloud imports are I-01sc and I-01sd.
 #
 # Third-party actions are pinned to a commit (the tag is in the comment).
 
@@ -40,7 +45,7 @@ on:
         description: "Which image to publish"
         required: true
         type: choice
-        options: [etcd, postgres, api, flatcar]
+        options: [etcd, postgres, api, flatcar, flatcar-aws]
         default: etcd
 
 permissions:
@@ -57,7 +62,7 @@ env:
 jobs:
   publish:
     name: publish (needs approval)
-    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.image != 'flatcar'
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.image != 'flatcar' && inputs.image != 'flatcar-aws'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: infra-apply
@@ -300,3 +305,149 @@ jobs:
               echo "$name kept"
             fi
           done < "$RUNNER_TEMP/SHA256SUMS"
+
+  flatcar-aws-image:
+    name: import Flatcar into AWS (needs approval)
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner && inputs.image == 'flatcar-aws'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: infra-apply
+    permissions:
+      contents: read
+      id-token: write # to ask GitHub for the identity token AWS trusts
+    env:
+      INPUT_ENV: ${{ inputs.env }}
+      STATE_KEY_NAME: ${{ vars.TOFU_STATE_KEY_NAME || 'key' }}
+      BACKEND_CONFIG: ${{ secrets.TOFU_BACKEND_CONFIG }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the inputs and the pin
+        run: |
+          set -euo pipefail
+          re='^[a-z][a-z0-9-]{0,30}$'
+          [[ "$INPUT_ENV" =~ $re ]] || { echo "::error::env must match $re"; exit 1; }
+          [ -d "infra/envs/$INPUT_ENV/registries" ] || { echo "::error::infra/envs/$INPUT_ENV/registries does not exist"; exit 1; }
+          [ -n "$BACKEND_CONFIG" ] || { echo "::error::the variable TOFU_BACKEND_CONFIG is not set on this environment"; exit 1; }
+          python3 - <<'PY'
+          import json, os, re
+          f = json.load(open("infra/images.json"))["flatcar"]
+          assert f["channel"] in ("stable", "lts"), "channel"
+          assert re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", f["version"]), "version"
+          file = f["files"]["aws"]
+          assert re.fullmatch(r"flatcar_production_ami_vmdk_image\.vmdk\.bz2", file["name"]), "name"
+          if not re.fullmatch(r"[0-9a-f]{64}", file.get("sha256", "")):
+              raise SystemExit("::error::the aws file has no sha256 pinned in infra/images.json. See docs/runbooks/pinning-flatcar.md.")
+          with open(os.environ["GITHUB_ENV"], "a") as out:
+              out.write(f"RELEASE_TAG=flatcar-{f['version']}\n")
+              out.write(f"ASSET={file['name']}\nSHA256={file['sha256']}\n")
+              out.write(f"AMI_NAME=ledger-flatcar-{f['channel']}-{f['version']}\n")
+              out.write(f"FLATCAR_VERSION={f['version']}\n")
+          PY
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2.0.2
+        with:
+          tofu_version: ${{ env.TOFU_VERSION }}
+          tofu_wrapper: false
+      - name: AWS (federated)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 7200
+      - name: Find the bucket
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$BACKEND_CONFIG" > "$RUNNER_TEMP/backend.hcl"
+          printf '%s = "%s/%s"\n' "$STATE_KEY_NAME" "$INPUT_ENV" registries >> "$RUNNER_TEMP/backend.hcl"
+          # Nothing tofu says reaches this log: it would show state paths and addresses.
+          tofu -chdir="infra/envs/$INPUT_ENV/registries" init -no-color -input=false -backend-config="$RUNNER_TEMP/backend.hcl" > /dev/null 2>&1 \
+            || { echo "::error::tofu init failed. Run it by hand to see why."; exit 1; }
+          tofu -chdir="infra/envs/$INPUT_ENV/registries" output -json flatcar_import > "$RUNNER_TEMP/import.json" 2> /dev/null \
+            || { echo "::error::could not read flatcar_import from the registries layer. Apply that layer first."; exit 1; }
+          python3 - <<'PY'
+          import json, os, re
+          out = json.load(open(os.environ["RUNNER_TEMP"] + "/import.json"))
+          assert re.fullmatch(r"ledger-[a-z0-9-]+-flatcar-import-[0-9]{12}", out["bucket"]), "bucket"
+          assert re.fullmatch(r"[a-z]{2}-[a-z]+-[0-9]", out["region"]), "region"
+          # The bucket's name holds the account number, so mask it before anything can print it.
+          print("::add-mask::" + out["bucket"])
+          print("::add-mask::" + out["bucket"].rsplit("-", 1)[1])
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"BUCKET={out['bucket']}\nBUCKET_REGION={out['region']}\n")
+          PY
+      - name: Stop if the AMI is already there
+        run: |
+          set -euo pipefail
+          found=$(aws ec2 describe-images --region "$BUCKET_REGION" --owners self --filters "Name=name,Values=$AMI_NAME" --query 'Images[].ImageId' --output text 2> /dev/null) \
+            || { echo "::error::could not list this account's images"; exit 1; }
+          if [ -n "$found" ]; then
+            have=$(aws ec2 describe-images --region "$BUCKET_REGION" --owners self --filters "Name=name,Values=$AMI_NAME" --query 'Images[0].Tags[?Key==`flatcar_sha256`].Value | [0]' --output text 2> /dev/null)
+            [ "$have" = "$SHA256" ] || { echo "::error::the AMI $AMI_NAME is there but was not made from the pinned file. AMIs cannot change; bump the version in infra/images.json."; exit 1; }
+            echo "The AMI $AMI_NAME is already there and was made from the pinned file"
+            echo "DONE=true" >> "$GITHUB_ENV"
+          fi
+      - name: Download the disk file and check it
+        if: env.DONE != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/flatcar"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$ASSET" --dir "$RUNNER_TEMP/flatcar" > /dev/null 2>&1 \
+            || { echo "::error::the release $RELEASE_TAG has no $ASSET. Run publish-images with flatcar first."; exit 1; }
+          printf '%s  %s\n' "$SHA256" "$ASSET" > "$RUNNER_TEMP/SHA256SUMS"
+          (cd "$RUNNER_TEMP/flatcar" && sha256sum --check --strict "$RUNNER_TEMP/SHA256SUMS" > /dev/null) \
+            || { echo "::error::the kept file does not match the sha256 pinned in infra/images.json"; exit 1; }
+          # EC2 imports an uncompressed disk.
+          bzip2 -dk "$RUNNER_TEMP/flatcar/$ASSET"
+          echo "DISK=$RUNNER_TEMP/flatcar/${ASSET%.bz2}" >> "$GITHUB_ENV"
+      - name: Put the disk in the bucket
+        if: env.DONE != 'true'
+        run: |
+          set -euo pipefail
+          key="flatcar/$FLATCAR_VERSION/$SHA256/${DISK##*/}"
+          echo "KEY=$key" >> "$GITHUB_ENV"
+          if aws s3api head-object --region "$BUCKET_REGION" --bucket "$BUCKET" --key "$key" > /dev/null 2>&1; then
+            echo "The disk is already in the bucket"
+          else
+            aws s3 cp "$DISK" "s3://$BUCKET/$key" --region "$BUCKET_REGION" --sse AES256 --no-progress > /dev/null
+          fi
+      - name: Import it as a snapshot
+        if: env.DONE != 'true'
+        run: |
+          set -euo pipefail
+          task=$(aws ec2 import-snapshot --region "$BUCKET_REGION" --description "Flatcar $FLATCAR_VERSION" \
+            --disk-container "Format=VMDK,UserBucket={S3Bucket=$BUCKET,S3Key=$KEY}" \
+            --tag-specifications "ResourceType=import-snapshot-task,Tags=[{Key=flatcar_version,Value=$FLATCAR_VERSION},{Key=flatcar_sha256,Value=$SHA256}]" \
+            --query ImportTaskId --output text 2> /dev/null) || { echo "::error::could not start the import"; exit 1; }
+          echo "IMPORT_TASK=$task" >> "$GITHUB_ENV"
+          for _ in $(seq 1 180); do
+            status=$(aws ec2 describe-import-snapshot-tasks --region "$BUCKET_REGION" --import-task-ids "$task" --query 'ImportSnapshotTasks[0].SnapshotTaskDetail.Status' --output text 2> /dev/null || echo unknown)
+            case "$status" in
+              completed) break ;;
+              deleted|deleting) echo "::error::the import was cancelled"; exit 1 ;;
+            esac
+            sleep 30
+          done
+          [ "$status" = completed ] || { echo "::error::the import did not finish in 90 minutes (status $status)"; exit 1; }
+          snapshot=$(aws ec2 describe-import-snapshot-tasks --region "$BUCKET_REGION" --import-task-ids "$task" --query 'ImportSnapshotTasks[0].SnapshotTaskDetail.SnapshotId' --output text 2> /dev/null)
+          [[ "$snapshot" =~ ^snap-[0-9a-f]+$ ]] || { echo "::error::the import gave no snapshot"; exit 1; }
+          echo "SNAPSHOT=$snapshot" >> "$GITHUB_ENV"
+      - name: Register the AMI
+        if: env.DONE != 'true'
+        run: |
+          set -euo pipefail
+          ami=$(aws ec2 register-image --region "$BUCKET_REGION" --name "$AMI_NAME" \
+            --description "Flatcar $FLATCAR_VERSION, imported from the pinned release file" \
+            --architecture x86_64 --virtualization-type hvm --ena-support --imds-support v2.0 \
+            --root-device-name /dev/xvda \
+            --block-device-mappings "DeviceName=/dev/xvda,Ebs={SnapshotId=$SNAPSHOT,DeleteOnTermination=true,VolumeType=gp3}" \
+            --tag-specifications "ResourceType=image,Tags=[{Key=flatcar_version,Value=$FLATCAR_VERSION},{Key=flatcar_sha256,Value=$SHA256},{Key=managed_by,Value=publish-images}]" \
+            --query ImageId --output text 2> /dev/null) || { echo "::error::could not register the AMI"; exit 1; }
+          [[ "$ami" =~ ^ami-[0-9a-f]+$ ]] || { echo "::error::registering gave no AMI"; exit 1; }
+          echo "The AMI $AMI_NAME is registered"
+      - name: Take the disk out of the bucket again
+        if: always() && env.DONE != 'true' && env.KEY != ''
+        run: |
+          aws s3 rm "s3://$BUCKET/$KEY" --region "$BUCKET_REGION" > /dev/null 2>&1 \
+            || echo "::warning::could not remove the disk file from the bucket. It expires after 7 days."

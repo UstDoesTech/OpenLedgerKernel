@@ -26,3 +26,11 @@ output "etcd_repositories" {
     gcp   = "${module.regions.gcp[0]}-docker.pkg.dev/${data.google_project.current.project_id}/${google_artifact_registry_repository.etcd.repository_id}/etcd"
   }
 }
+
+output "flatcar_import" {
+  description = "Where the Flatcar disk file is put for EC2 to import (I-01sb), and the region it is in. The bucket's name holds the account number, so nothing prints it."
+  value = {
+    bucket = aws_s3_bucket.flatcar_import.bucket
+    region = module.regions.aws[0]
+  }
+}
