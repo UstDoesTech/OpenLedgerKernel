@@ -10,15 +10,18 @@
     "files": {
       "aws": {
         "name": "flatcar_production_ami_vmdk_image.vmdk.bz2",
-        "url": "https://stable.release.flatcar-linux.net/amd64-usr/4757.2.3/flatcar_production_ami_vmdk_image.vmdk.bz2"
+        "url": "https://stable.release.flatcar-linux.net/amd64-usr/4757.2.3/flatcar_production_ami_vmdk_image.vmdk.bz2",
+        "sha256": "066aa2e3bbcc1c3cea9615617f1d1f7bbf8cf9e120d4f4f7e8a60e265bf04289"
       },
       "azure": {
         "name": "flatcar_production_azure_image.vhd.bz2",
-        "url": "https://stable.release.flatcar-linux.net/amd64-usr/4757.2.3/flatcar_production_azure_image.vhd.bz2"
+        "url": "https://stable.release.flatcar-linux.net/amd64-usr/4757.2.3/flatcar_production_azure_image.vhd.bz2",
+        "sha256": "549a8104b576c26359deffcc76dff859c19c8e13239f80054a028e1ffbacb638"
       },
       "gcp": {
         "name": "flatcar_production_gce.tar.gz",
-        "url": "https://stable.release.flatcar-linux.net/amd64-usr/4757.2.3/flatcar_production_gce.tar.gz"
+        "url": "https://stable.release.flatcar-linux.net/amd64-usr/4757.2.3/flatcar_production_gce.tar.gz",
+        "sha256": "3cbb6989550bb9b757ebdb42b18a10d854f84fbee79b6744f9810207650f71ec"
       }
     }
   },
