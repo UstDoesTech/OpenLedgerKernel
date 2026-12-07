@@ -20,15 +20,15 @@ Secrets and identifiers a layer takes:
 | Layer | Variable | Set as | Notes |
 | --- | --- | --- | --- |
 | `uk/network`, `uk/private-access`, `uk/interconnect` | `azure_subscription_id` | `TF_VAR_azure_subscription_id` secret | The Azure provider needs the subscription named. It is an account identifier, not a credential. |
+| `uk/registries` | `azure_subscription_id`, `state_bucket` | as above | The Azure provider makes the Flatcar import's storage account and resource group (I-01sc). |
 | `uk/private-access`, `uk/interconnect` | `state_bucket` | `TF_VAR_state_bucket` secret | The bucket that holds the state, to read the networks layer. It names a bucket, it is not a credential. |
 | `uk/control-plane` | `azure_subscription_id`, `state_bucket` | as above | |
-| `uk/control-plane` | `azure_flatcar_image_id` | `TF_VAR_azure_flatcar_image_id` secret | A resource id of a managed or gallery image in `uksouth`. |
 | `uk/control-plane` | `administrator_ssh_public_key` | `TF_VAR_administrator_ssh_public_key` secret | A public key for the Azure members' administrator. |
 | `uk/cell-first` | `azure_subscription_id`, `state_bucket` | as above | |
 | `uk/cell-first` | `postgres_image_digest` | `TF_VAR_postgres_image_digest` secret | The PostgreSQL node image's digest, `sha256:` and 64 hex digits. No tags. |
 | `uk/cell-first` | `azure_administrator_object_id`, `azure_administrator_name` | `TF_VAR_azure_administrator_object_id`, `TF_VAR_azure_administrator_name` secrets | The Entra group that administers the tenant's PostgreSQL servers. A person makes it (`docs/infrastructure.md`). A group's id and name are not credentials. |
-| `uk/cells` | `azure_subscription_id`, `state_bucket`, `azure_flatcar_image_id`, `administrator_ssh_public_key` | as for the control plane | The same secrets as the control plane. |
-| `uk/api` | `azure_subscription_id`, `state_bucket`, `azure_flatcar_image_id`, `administrator_ssh_public_key` | as for the control plane | The same secrets as the cells. |
+| `uk/cells` | `azure_subscription_id`, `state_bucket`, `administrator_ssh_public_key` | as for the control plane | The same secrets as the control plane. |
+| `uk/api` | `azure_subscription_id`, `state_bucket`, `administrator_ssh_public_key` | as for the control plane | The same secrets as the cells. |
 | `uk/api` | `client_cidrs` | a variable, not a secret | Private ranges that may call the API's public port, 8443. None by default. |
 | `uk/interconnect` | `preshared_keys` | `TF_VAR_preshared_keys` secret | The one real secret. A JSON map of tunnel name to key, below. |
 
@@ -105,8 +105,10 @@ change a version, change the file in a pull request.
   project named `flatcar-<channel>-<version with dashes>` (for example `flatcar-stable-4757-2-3`),
   fetched by that exact name because listing the project needs a permission most accounts lack. If your organisation
   restricts image projects, allow `kinvolk-public`.
-- **Flatcar on Azure.** Not yet automated: make a managed image from Flatcar's Azure VHD (I-01s
-  automates it) and give its resource id as `TF_VAR_azure_flatcar_image_id`.
+- **Flatcar on Azure.** The layer looks up the managed image this subscription made from the
+  pinned release file (I-01sc), named `ledger-flatcar-<channel>-<version>` in the resource group
+  `ledger-<geo>-images`. Make it by running `publish-images` with `flatcar-azure` after the
+  `registries` layer is applied.
 
 **Azure disk key.** The layer makes a key in the platform Key Vault and a disk encryption set
 that uses it. Both the key and its role assignment need the apply identity's roles on the vault

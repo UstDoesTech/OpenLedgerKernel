@@ -110,6 +110,14 @@ data "aws_ami" "flatcar" {
   }
 }
 
+# Flatcar in Azure: the managed image this subscription made from the pinned release file (I-01sc),
+# found by the name and group the registries layer fixes. Made by running publish-images with
+# flatcar-azure after the registries layer is applied.
+data "azurerm_image" "flatcar" {
+  name                = "ledger-flatcar-${local.flatcar.channel}-${local.flatcar.version}"
+  resource_group_name = "ledger-${local.geo}-images"
+}
+
 # Fetched by its exact name, which a person without permission to list the project can do:
 # flatcar-<channel>-<version with dashes>, for example flatcar-stable-4757-2-3.
 data "google_compute_image" "flatcar" {
@@ -150,7 +158,7 @@ locals {
     key_vault_id                 = local.private_access.azure_key_vault_id
     administrator_ssh_public_key = var.administrator_ssh_public_key
     image                        = local.azure_image
-    operating_system_image_id    = var.azure_flatcar_image_id
+    operating_system_image_id    = data.azurerm_image.flatcar.id
     registry_id                  = local.private_access.azure_registry_id
     virtual_network_id           = local.network.azure.network_id
     tenant_id                    = data.azurerm_client_config.current.tenant_id

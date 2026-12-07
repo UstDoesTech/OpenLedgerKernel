@@ -125,7 +125,8 @@ def test_no_secret_is_a_variable_or_a_value_here(layer):
         else:
             assert not sensitive and not looks_secret, name
     assert not list(layer.glob("*.tfvars")) and not list(layer.glob("*.auto.tfvars"))
-    assert not re.search(r"AKIA|-----BEGIN|client_secret|access_key", src)
+    # `shared_access_key_enabled = false` turns keys off (I-01sc), so that one attribute name is not a leak.
+    assert not re.search(r"AKIA|-----BEGIN|client_secret|(?<!shared_)access_key", src)
 
 
 @pytest.mark.parametrize("layer", layers(), ids=lambda p: f"{p.parent.name}/{p.name}")
@@ -148,7 +149,10 @@ def test_the_registries_layer_makes_immutable_repositories_and_no_secret():
     src = text(ENVS / "uk" / "registries")
     assert 'image_tag_mutability = "IMMUTABLE"' in src
     assert "immutable_tags = true" in src
-    assert 'provider "azurerm"' not in src
+    # The one Azure provider is for the Flatcar import (I-01sc). It makes no key, secret or vault.
+    assert src.count('provider "azurerm"') == 1
+    for made_elsewhere in ("azurerm_key_vault", "azurerm_container_registry", "azurerm_role_assignment"):
+        assert made_elsewhere not in src, made_elsewhere
 
 
 def test_the_authority_layer_makes_a_signing_key_that_cannot_be_exported_and_holds_no_value():

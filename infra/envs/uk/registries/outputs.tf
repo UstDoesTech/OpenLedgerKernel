@@ -34,3 +34,13 @@ output "flatcar_import" {
     region = module.regions.aws[0]
   }
 }
+
+output "flatcar_import_azure" {
+  description = "Where the Flatcar VHD is put for Azure to make a managed image from (I-01sc), and the image's resource group and region. The names hold a hash of the subscription, so nothing prints them."
+  value = {
+    resource_group  = azurerm_resource_group.flatcar_images.name
+    storage_account = azurerm_storage_account.flatcar_import.name
+    container       = azurerm_storage_container.flatcar_import.name
+    location        = azurerm_resource_group.flatcar_images.location
+  }
+}
