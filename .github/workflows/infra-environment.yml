@@ -357,9 +357,48 @@ jobs:
           sleep 45 # the firewall takes a short while to apply
       - name: Pass the TF_VAR_ secrets to OpenTofu
         env:
-          # Map only the TF_VAR_ secrets this workflow needs; do not pass all secrets.
-          # Add/remove entries here as infrastructure variables change.
-          TF_VAR_EXAMPLE: ${{ secrets.TF_VAR_EXAMPLE }}
+          # Map only the TF_VAR_ secrets the layers take, by name, so that Down does not hold every
+          # secret. A secret that is not set is left out. Down must pass what Up passes, or a layer's
+          # plan differs between them. A test keeps this list the same as the variables of the layers:
+          # add an entry when a layer gains a variable.
+          TF_VAR_administrator_ssh_public_key: ${{ secrets.TF_VAR_administrator_ssh_public_key }}
+          TF_VAR_azure_administrator_name: ${{ secrets.TF_VAR_azure_administrator_name }}
+          TF_VAR_azure_administrator_object_id: ${{ secrets.TF_VAR_azure_administrator_object_id }}
+          TF_VAR_azure_flatcar_image_id: ${{ secrets.TF_VAR_azure_flatcar_image_id }}
+          TF_VAR_azure_subscription_id: ${{ secrets.TF_VAR_azure_subscription_id }}
+          TF_VAR_cell_kind: ${{ secrets.TF_VAR_cell_kind }}
+          TF_VAR_cell_kinds: ${{ secrets.TF_VAR_cell_kinds }}
+          TF_VAR_certificate_validated: ${{ secrets.TF_VAR_certificate_validated }}
+          TF_VAR_client_cidrs: ${{ secrets.TF_VAR_client_cidrs }}
+          TF_VAR_control_plane: ${{ secrets.TF_VAR_control_plane }}
+          TF_VAR_create_database_role: ${{ secrets.TF_VAR_create_database_role }}
+          TF_VAR_databricks_account_id: ${{ secrets.TF_VAR_databricks_account_id }}
+          TF_VAR_databricks_application_object_id: ${{ secrets.TF_VAR_databricks_application_object_id }}
+          TF_VAR_databricks_private_link: ${{ secrets.TF_VAR_databricks_private_link }}
+          TF_VAR_deletion_protection: ${{ secrets.TF_VAR_deletion_protection }}
+          TF_VAR_edge_client_cidrs: ${{ secrets.TF_VAR_edge_client_cidrs }}
+          TF_VAR_edge_enabled: ${{ secrets.TF_VAR_edge_enabled }}
+          TF_VAR_encryption_arn: ${{ secrets.TF_VAR_encryption_arn }}
+          TF_VAR_federation_allowed: ${{ secrets.TF_VAR_federation_allowed }}
+          TF_VAR_federation_audience: ${{ secrets.TF_VAR_federation_audience }}
+          TF_VAR_federation_issuer: ${{ secrets.TF_VAR_federation_issuer }}
+          TF_VAR_front_domain_name: ${{ secrets.TF_VAR_front_domain_name }}
+          TF_VAR_migrate_database: ${{ secrets.TF_VAR_migrate_database }}
+          TF_VAR_oidc_subject_prefix: ${{ secrets.TF_VAR_oidc_subject_prefix }}
+          TF_VAR_open_to_internet: ${{ secrets.TF_VAR_open_to_internet }}
+          TF_VAR_owner_email: ${{ secrets.TF_VAR_owner_email }}
+          TF_VAR_plan_store: ${{ secrets.TF_VAR_plan_store }}
+          TF_VAR_plan_store_encryption_arn: ${{ secrets.TF_VAR_plan_store_encryption_arn }}
+          TF_VAR_postgres_image_digest: ${{ secrets.TF_VAR_postgres_image_digest }}
+          TF_VAR_preshared_keys: ${{ secrets.TF_VAR_preshared_keys }}
+          TF_VAR_project_managers: ${{ secrets.TF_VAR_project_managers }}
+          TF_VAR_proving: ${{ secrets.TF_VAR_proving }}
+          TF_VAR_rotation_identity_email: ${{ secrets.TF_VAR_rotation_identity_email }}
+          TF_VAR_state_bucket: ${{ secrets.TF_VAR_state_bucket }}
+          TF_VAR_state_encryption_arn: ${{ secrets.TF_VAR_state_encryption_arn }}
+          TF_VAR_workload_identity_pool: ${{ secrets.TF_VAR_workload_identity_pool }}
+          TF_VAR_workspace_cidr: ${{ secrets.TF_VAR_workspace_cidr }}
+          TF_VAR_workspace_name: ${{ secrets.TF_VAR_workspace_name }}
         run: |
           python3 - <<'PY'
           import os, uuid
