@@ -46,6 +46,7 @@ async fn connect(port: u16) -> Client {
 
 /// Two cells sharing one control plane. The service at `a` can reach `b` as a peer.
 struct Pair {
+    state_a: AppState<InMemoryControlPlane>,
     a: Router,
     b: Router,
     /// Cell b's state and internal port, so a test can stop its internal listener and start it again.
@@ -61,6 +62,12 @@ struct Pair {
 
 impl Pair {
     async fn start(name: &str) -> Pair {
+        Self::start_with(name, false).await
+    }
+
+    /// `forwarding` says whether a cell sends a request for an account homed at the other cell on
+    /// to it (D-30).
+    async fn start_with(name: &str, forwarding: bool) -> Pair {
         let schema = format!("xfer_{name}");
         let mut dbs = Vec::new();
         for port in [A, B] {
@@ -126,13 +133,18 @@ impl Pair {
                     clock,
                 )
                 .unwrap();
-                AppState::new(node, &schema, connect(port).await, cp, guard, tokens)
+                let state = AppState::new(node, &schema, connect(port).await, cp, guard, tokens)
                     .with_peer(
                         &other,
                         PeerClient::new(&format!("http://127.0.0.1:{other_port}"), token, None)
                             .unwrap(),
                     )
-                    .with_peer_auth(peer_tokens)
+                    .with_peer_auth(peer_tokens);
+                if forwarding {
+                    state.with_forwarding()
+                } else {
+                    state
+                }
             }
         };
         let state_a = service("cell-a", A, "cell-b", port_b, CELL_A).await;
@@ -150,6 +162,7 @@ impl Pair {
             }
         });
         Pair {
+            state_a: state_a.clone(),
             a: router(state_a),
             b: router(state_b.clone()),
             state_b,
@@ -761,5 +774,268 @@ async fn a_payee_cell_that_goes_down_between_the_halves_is_finished_when_it_retu
         (-100, 100)
     );
     p.invariants_hold().await;
+    p.drop().await;
+}
+
+// ---- K-26 (D-30): a request for an account homed at another cell is sent on to its home ----
+
+fn problem(body: &Value) -> (&str, &str) {
+    (code(body), body["home"].as_str().unwrap_or(""))
+}
+
+/// A call to a cell's internal listener as the other cell, in process.
+async fn internal(
+    state: &AppState<InMemoryControlPlane>,
+    token: &str,
+    tenant: &str,
+    envelope: Value,
+) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method("POST")
+        .uri("/internal/v1/forward")
+        .header("authorization", format!("Bearer {token}"))
+        .header("x-ledger-tenant", tenant)
+        .header("content-type", "application/json")
+        .body(Body::from(envelope.to_string()))
+        .unwrap();
+    let r = internal_router(state.clone()).oneshot(req).await.unwrap();
+    let status = r.status();
+    let bytes = r.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431 and 5432"]
+async fn a_transfer_for_a_payer_homed_elsewhere_is_sent_to_its_home_and_posted_there_once() {
+    let p = Pair::start_with("fwd_transfer", true).await;
+    let payer = p.open(true, "open-b", 1_000).await; // homed at cell b
+    let payee = p.open(false, "open-a", 0).await; // homed at cell a
+    let (status, _, body) = p.transfer("pay-1", &payer, &payee, 250).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    assert_eq!(body["status"], "posted");
+    // The payer's own cell posted it. Cell a, which took the request, wrote no entry of its own.
+    assert_eq!(p.balance(true, &payer).await, -250);
+    assert_eq!(p.balance(false, &payee).await, 250);
+    let entries_a = p.count(&p.db_a, "entry").await;
+    let entries_b = p.count(&p.db_b, "entry").await;
+
+    // The same key at cell a again, and at cell b, is the same transfer: nothing new is written.
+    let (status, headers, again) = p.transfer("pay-1", &payer, &payee, 250).await;
+    assert_eq!(status, StatusCode::CREATED, "{again}");
+    assert_eq!(headers.get("idempotent-replayed").unwrap(), "true");
+    let (status, _, at_home) = Pair::call(
+        &p.b,
+        "POST",
+        "/v1/transfers",
+        Some(ACME),
+        Some("pay-1"),
+        Some(json!({"payer_account_id": payer, "payee_account_id": payee,
+                    "amount": {"minor": 250, "currency": "GBP"}})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{at_home}");
+    assert_eq!(at_home["journal_id"], body["journal_id"]);
+    assert_eq!(p.count(&p.db_a, "entry").await, entries_a);
+    assert_eq!(p.count(&p.db_b, "entry").await, entries_b);
+    assert_eq!(p.balance(true, &payer).await, -250);
+
+    // A changed body under the same key is refused, as at any cell.
+    let (status, _, changed) = p.transfer("pay-1", &payer, &payee, 251).await;
+    assert_eq!(
+        (status, code(&changed)),
+        (StatusCode::CONFLICT, "idempotency_conflict")
+    );
+
+    // A decline at the home comes back as it was made.
+    let (status, _, body) = p.transfer("pay-2", &payer, &payee, 5_000).await;
+    assert_ne!(status, StatusCode::CREATED, "{body}");
+    assert_ne!(code(&body), "wrong_home");
+    p.invariants_hold().await;
+    p.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431 and 5432"]
+async fn a_read_for_an_account_homed_elsewhere_is_answered_by_its_home_for_its_own_tenant_only() {
+    let p = Pair::start_with("fwd_read", true).await;
+    let theirs = p.open(true, "open-b", 100).await;
+    let (status, _, body) = Pair::call(
+        &p.a,
+        "GET",
+        &format!("/v1/accounts/{theirs}"),
+        Some(ACME),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["home"]["cell"], "cell-b");
+    let (status, _, body) = Pair::call(
+        &p.a,
+        "GET",
+        &format!("/v1/accounts/{theirs}/balances"),
+        Some(ACME),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["available"]["minor"], 100);
+    // Another tenant's account is never confirmed, forwarded or not.
+    for uri in [
+        format!("/v1/accounts/{theirs}"),
+        format!("/v1/accounts/{theirs}/balances"),
+    ] {
+        let (status, _, body) = Pair::call(&p.a, "GET", &uri, Some(ZED), None, None).await;
+        assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "not_found"));
+    }
+    // An account that exists nowhere is the same missing answer.
+    let (status, _, body) = Pair::call(
+        &p.a,
+        "GET",
+        "/v1/accounts/acc_0000000000000000000000000000000f",
+        Some(ACME),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "not_found"));
+    p.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431 and 5432"]
+async fn without_forwarding_a_read_for_another_cells_account_is_answered_as_before() {
+    let p = Pair::start_with("fwd_off", false).await;
+    let theirs = p.open(true, "open-b", 100).await;
+    let (status, _, body) = Pair::call(
+        &p.a,
+        "GET",
+        &format!("/v1/accounts/{theirs}"),
+        Some(ACME),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "not_found"));
+    p.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431 and 5432"]
+async fn a_request_that_was_sent_on_is_never_sent_on_again_and_only_a_few_requests_may_be() {
+    let p = Pair::start_with("fwd_once", true).await;
+    let theirs = p.open(true, "open-b", 100).await;
+    // Cell b's listener is down. If cell a sent this request on again, it would find no answer and
+    // say so. It answers from what it has: the account is not here.
+    p.stop_b().await;
+    let (status, answer) = internal(
+        &p.state_a,
+        CELL_B,
+        "ten_acme",
+        json!({"method": "GET", "path": format!("/v1/accounts/{theirs}"), "principal": "usr_ada"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["status"], 404, "{answer}");
+    // Other operations are not sent on, and a bad name is refused.
+    for envelope in [
+        json!({"method": "POST", "path": "/v1/sessions", "principal": "usr_ada"}),
+        json!({"method": "POST", "path": "/v1/accounts", "principal": "usr_ada"}),
+        json!({"method": "GET", "path": "/healthz", "principal": "usr_ada"}),
+        json!({"method": "GET", "path": "/v1/accounts/../x", "principal": "usr_ada"}),
+        json!({"method": "GET", "path": format!("/v1/accounts/{theirs}"), "principal": "usr ada"}),
+    ] {
+        let (status, _) = internal(&p.state_a, CELL_B, "ten_acme", envelope).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    // A credential covers only its tenants, and a tenant token is not a cell's credential.
+    let (status, _) = internal(
+        &p.state_a,
+        CELL_B,
+        "ten_other",
+        json!({"method": "GET", "path": format!("/v1/accounts/{theirs}"), "principal": "usr_ada"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = internal(
+        &p.state_a,
+        ACME,
+        "ten_acme",
+        json!({"method": "GET", "path": format!("/v1/accounts/{theirs}"), "principal": "usr_ada"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // The public listener has no such route.
+    let (status, _, _) = Pair::call(
+        &p.a,
+        "POST",
+        "/internal/v1/forward",
+        Some(ACME),
+        None,
+        Some(json!({"method": "GET", "path": "/healthz", "principal": "usr_ada"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    p.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431 and 5432"]
+async fn a_home_that_does_not_answer_is_home_unavailable_and_a_cell_still_serves_its_own() {
+    let p = Pair::start_with("fwd_down", true).await;
+    let theirs = p.open(true, "open-b", 1_000).await;
+    let mine = p.open(false, "open-a", 0).await;
+    p.stop_b().await;
+    let before = (
+        p.count(&p.db_a, "entry").await,
+        p.count(&p.db_b, "entry").await,
+    );
+    let (status, headers, body) = p.transfer("down-1", &theirs, &mine, 10).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::SERVICE_UNAVAILABLE, "home_unavailable")
+    );
+    assert!(headers.get("retry-after").is_some());
+    let (status, _, body) = Pair::call(
+        &p.a,
+        "GET",
+        &format!("/v1/accounts/{theirs}"),
+        Some(ACME),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::SERVICE_UNAVAILABLE, "home_unavailable")
+    );
+    // Cell a checks the token and answers for its own account by itself.
+    let (status, _, body) = Pair::call(
+        &p.a,
+        "GET",
+        &format!("/v1/accounts/{mine}"),
+        Some(ACME),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        before,
+        (
+            p.count(&p.db_a, "entry").await,
+            p.count(&p.db_b, "entry").await
+        )
+    );
+    // When the home returns, the same key goes through, once.
+    p.start_b().await;
+    let (status, _, body) = p.transfer("down-1", &theirs, &mine, 10).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    p.invariants_hold().await;
+    let _ = problem(&body);
     p.drop().await;
 }

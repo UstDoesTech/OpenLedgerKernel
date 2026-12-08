@@ -26,6 +26,8 @@
 //!                          sign-in with a username and password (see `ledger_api::login`)
 //!   LEDGER_INTERNAL_LISTEN the address of the internal listener, for calls from other cells. Not
 //!                          set means none, and then only transfers within this cell can be made
+//!   LEDGER_FORWARD_TO_HOME `off` to answer `wrong_home` for an account homed at another cell. Anything
+//!                          else sends the request on to that cell (D-30). It needs LEDGER_CELLS_FILE
 //!   LEDGER_INTERNAL_AUTH_FILE  a JSON list of `{token, cell, tenants}`: the cells that may call it
 //!   LEDGER_CELLS_FILE      a JSON object of other cells' names to `{url, token}`, for transfers to
 //!                          accounts homed there
@@ -345,6 +347,10 @@ async fn run() -> Result<(), String> {
                 std::process::exit(1);
             },
         );
+    }
+    // A request for an account homed at another cell is sent on to it (D-30), unless it is turned off.
+    if std::env::var("LEDGER_FORWARD_TO_HOME").as_deref() != Ok("off") {
+        state = state.with_forwarding();
     }
     if std::env::var_os("LEDGER_CELLS_FILE").is_some() {
         let peers = load_cells(&file("LEDGER_CELLS_FILE")?, &files)?;

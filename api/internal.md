@@ -23,6 +23,12 @@ The first question of a cross-cell transfer, asked before anything is written at
 
 The second half. Body: `journal_id`, `payer_account_id`, `payee_account_id`, `amount`. It credits the payee against this cell's in-transit account. Safe to repeat: a repeat writes nothing and says so. Returns `200` with `watermark` and `replayed`.
 
+### `POST /internal/v1/forward`
+
+A request that another cell took for an account homed here (D-30). Body: `method`, `path`, `principal` (who is accountable at the cell that took it, so the key and the journal made from it are the same wherever it is made), and `key` and `body` when the request has them. Only a transfer (`POST /v1/transfers`) and the reads of an account and its balances (`GET /v1/accounts/{id}` and `GET /v1/accounts/{id}/balances`) may be sent on. Anything else, and a `principal` that is not letters, digits, hyphens and underscores, is `400`. The tenant is the one the credential covers, as for every internal call.
+
+It runs the request through the public handlers exactly as if the principal had made it here, so the tenant check, the idempotency key and the decision to post are all this cell's. It is never sent on again: if the account is not here, the answer is the same `404` as any missing account. It returns `200` with `status`, `content_type`, `replayed`, `retry_after` and `body`, which the calling cell gives back to its caller as it came.
+
 ## The order of a transfer
 
 1. The payer's cell makes its own side of the in-transit pair ready.

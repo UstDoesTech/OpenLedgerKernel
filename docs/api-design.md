@@ -243,6 +243,12 @@ Approval tools are never generated for agents, so an agent cannot approve anythi
 - **The breaker is server-side.** When an agent's error or reversal rate trips its breaker, its token stops being accepted for writes, whatever the agent does.
 - **Same envelope, stricter reason.** Agents must send `reason` and at least one `evidence` reference on every write.
 
+## Reaching the right cell
+
+A caller uses one public name and never needs to know which cloud answers it (decision D-30). Any cell may take a request. A cell that gets a transfer, or a read of an account or its balances, for an account homed at another cell sends it to that cell over the internal listener and gives back the reply as it came, with its status, its `Idempotent-Replayed` mark and its `Retry-After`. The home cell makes every decision: the tenant check, the idempotency key and whether to post. The key is claimed once, at the home, so the same key sent to two cells commits once. A request is sent on once and never again. Another tenant's account, and one that does not exist, are the same `404`.
+
+If the home cell does not answer, the reply is `503 home_unavailable`, which the caller may retry with the same key. A cell that has no way to call the home, or has forwarding turned off (`LEDGER_FORWARD_TO_HOME=off`), answers as before: `wrong_home` naming the home for the caller's own account, and `404` for a read. Opening an account is not sent on: a new account is homed at the cell that took the request.
+
 ## Errors, idempotency and retries
 
 Errors use problem details (`application/problem+json`, RFC 9457) with a stable `code`, and each code says whether a retry with the same idempotency key is safe.
@@ -257,7 +263,7 @@ Errors use problem details (`application/problem+json`, RFC 9457) with a stable 
 | 409 | `effect_changed` | The world moved since simulation | No; simulate again |
 | 409 | `idempotency_conflict` | Key reused with a different body | No |
 | 422 | `insufficient_funds` | Available balance too low | No |
-| 421 | `wrong_home` | This cell is not home for the account; `home` names the cell that is | No; send it to the home cell |
+| 421 | `wrong_home` | This cell is not home for the account and could not send the request on; `home` names the cell that is | No; send it to the home cell |
 | 429 | `rate_limited` | Too many requests | Yes, after `Retry-After` |
 | 503 | `home_unavailable` | Home cell failing over and the command cannot be queued | Yes, after `Retry-After` |
 | 504 | `durability_not_met` | Committed at home, strong acknowledgement missing | Yes; the retry completes the acknowledgement and never double-posts |
