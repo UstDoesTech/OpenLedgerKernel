@@ -224,7 +224,61 @@ struct Reply {
     body: Vec<u8>,
 }
 
+/// How long each call to an identity service may take, how often an unavailable answer is tried again and
+/// the pause between tries. A name lookup that takes five seconds, which a private network can do, must not
+/// fail a sign-in whose answers are good (K-24br). A refused or malformed answer is never tried again.
+#[derive(Clone, Copy)]
+struct CallPolicy {
+    attempt_limit: Duration,
+    attempts: u32,
+    pause: Duration,
+}
+
+const CALL_POLICY: CallPolicy = CallPolicy {
+    attempt_limit: Duration::from_secs(15),
+    attempts: 3,
+    pause: Duration::from_millis(500),
+};
+
+/// The longest a whole sign-in may take, whatever the number of calls in it. A sign-in that is still going
+/// at this point ends as `Unavailable`, so a reconnect gives up on a fixed schedule and not an open one.
+pub const SIGN_IN_LIMIT: Duration = Duration::from_secs(60);
+
 async fn call(
+    method: &str,
+    url: &str,
+    headers: &[(&str, String)],
+    body: Option<(&str, Vec<u8>)>,
+) -> Result<Reply, TokenError> {
+    call_with(CALL_POLICY, method, url, headers, body).await
+}
+
+/// One call, tried again while the answer is `Unavailable`, up to the policy's number of tries.
+async fn call_with(
+    policy: CallPolicy,
+    method: &str,
+    url: &str,
+    headers: &[(&str, String)],
+    body: Option<(&str, Vec<u8>)>,
+) -> Result<Reply, TokenError> {
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match call_once(policy.attempt_limit, method, url, headers, body.clone()).await {
+            Err(TokenError::Unavailable) if tries < policy.attempts => {
+                tokio::time::sleep(policy.pause).await;
+            }
+            // A server error is also an unavailable answer, so it is tried again too.
+            Ok(reply) if reply.status >= 500 && tries < policy.attempts => {
+                tokio::time::sleep(policy.pause).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+async fn call_once(
+    limit: Duration,
     method: &str,
     url: &str,
     headers: &[(&str, String)],
@@ -249,7 +303,7 @@ async fn call(
             send(TokioIo::new(tcp), method, &u, headers, body).await
         }
     };
-    tokio::time::timeout(Duration::from_secs(5), work)
+    tokio::time::timeout(limit, work)
         .await
         .map_err(|_| TokenError::Unavailable)?
 }
@@ -913,6 +967,33 @@ pub fn source_for(
     target: &Target,
     settings: &Settings,
 ) -> Result<Arc<dyn TokenSource>, String> {
+    Ok(Arc::new(Bounded {
+        inner: unbounded_source_for(sign_in, target, settings)?,
+        limit: SIGN_IN_LIMIT,
+    }))
+}
+
+/// A source whose every token is had within a fixed time, whatever the source does.
+struct Bounded {
+    inner: Arc<dyn TokenSource>,
+    limit: Duration,
+}
+
+impl TokenSource for Bounded {
+    fn token(&self) -> TokenFuture<'_> {
+        Box::pin(async move {
+            tokio::time::timeout(self.limit, self.inner.token())
+                .await
+                .unwrap_or(Err(TokenError::Unavailable))
+        })
+    }
+}
+
+fn unbounded_source_for(
+    sign_in: SignIn,
+    target: &Target,
+    settings: &Settings,
+) -> Result<Arc<dyn TokenSource>, String> {
     Ok(match sign_in {
         SignIn::Password => return Err("password sign-in has no token source".to_owned()),
         SignIn::AwsIam => {
@@ -1061,5 +1142,225 @@ mod tests {
         s.set_failing(true);
         assert_eq!(s.token().await.unwrap_err(), TokenError::Unavailable);
         assert_eq!(s.issued(), 2);
+    }
+
+    // ---- K-24br: the limit, the retry and the total time, against a simulated identity service ----
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// One step of a script: how long to wait before answering, the status and the body.
+    type Step = (Duration, u16, &'static str);
+
+    /// An HTTP service on this machine that answers each request as the script says, in order, and repeats
+    /// the last step after the script ends. It counts the requests that reach it.
+    async fn serve(script: Vec<Step>) -> (u16, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let n = seen.fetch_add(1, Ordering::SeqCst);
+                let (wait, status, body) = script[n.min(script.len() - 1)];
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let mut got = 0;
+                    loop {
+                        let Ok(read) = stream.read(&mut buf[got..]).await else {
+                            return;
+                        };
+                        if read == 0 {
+                            return;
+                        }
+                        got += read;
+                        let text = String::from_utf8_lossy(&buf[..got]).to_string();
+                        if let Some(end) = text.find("\r\n\r\n") {
+                            let length = text
+                                .to_ascii_lowercase()
+                                .split("content-length: ")
+                                .nth(1)
+                                .and_then(|r| r.split("\r\n").next())
+                                .and_then(|n| n.trim().parse::<usize>().ok())
+                                .unwrap_or(0);
+                            if got >= end + 4 + length {
+                                break;
+                            }
+                        }
+                        if got == buf.len() {
+                            return;
+                        }
+                    }
+                    tokio::time::sleep(wait).await;
+                    let reply = format!(
+                        "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (port, count)
+    }
+
+    const QUICK: CallPolicy = CallPolicy {
+        attempt_limit: Duration::from_millis(300),
+        attempts: 3,
+        pause: Duration::from_millis(10),
+    };
+
+    fn url(port: u16) -> String {
+        format!("http://127.0.0.1:{port}/x")
+    }
+
+    #[tokio::test]
+    async fn a_name_lookup_that_takes_six_seconds_does_not_fail_a_call() {
+        // The by-hand run on a real project took 5.5 seconds for every call and failed on a 5 second limit.
+        let (port, count) = serve(vec![(Duration::from_secs(6), 200, "{}")]).await;
+        let reply = call("GET", &url(port), &[], None).await.unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert!(CALL_POLICY.attempt_limit > Duration::from_secs(6));
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_answer_is_tried_again_a_fixed_number_of_times_and_then_given_up() {
+        // Every try is slower than its limit, so each is unavailable.
+        let (port, count) = serve(vec![(Duration::from_secs(5), 200, "{}")]).await;
+        let err = call_with(QUICK, "GET", &url(port), &[], None).await.err();
+        assert_eq!(err, Some(TokenError::Unavailable));
+        assert_eq!(count.load(Ordering::SeqCst), QUICK.attempts as usize);
+    }
+
+    #[tokio::test]
+    async fn a_server_error_is_tried_again_and_a_later_good_answer_is_used() {
+        let (port, count) = serve(vec![
+            (Duration::ZERO, 503, ""),
+            (Duration::ZERO, 502, ""),
+            (Duration::ZERO, 200, "{}"),
+        ])
+        .await;
+        let reply = call_with(QUICK, "GET", &url(port), &[], None)
+            .await
+            .unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(count.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_server_error_that_does_not_clear_ends_as_unavailable_after_the_fixed_tries() {
+        let (port, count) = serve(vec![(Duration::ZERO, 503, "")]).await;
+        let reply = call_with(QUICK, "GET", &url(port), &[], None)
+            .await
+            .unwrap();
+        assert_eq!(ok(reply).unwrap_err(), TokenError::Unavailable);
+        assert_eq!(count.load(Ordering::SeqCst), QUICK.attempts as usize);
+    }
+
+    #[tokio::test]
+    async fn a_refused_answer_is_never_tried_again() {
+        for status in [400u16, 401, 403, 404] {
+            let (port, count) = serve(vec![(Duration::ZERO, status, "")]).await;
+            let reply = call_with(QUICK, "GET", &url(port), &[], None)
+                .await
+                .unwrap();
+            assert_eq!(ok(reply).unwrap_err(), TokenError::Refused);
+            assert_eq!(count.load(Ordering::SeqCst), 1, "status {status}");
+        }
+    }
+
+    fn lakebase_file(port: u16, name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dbauth-k24br-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("db-oauth.json");
+        let body = serde_json::json!({
+            "workspace": format!("http://127.0.0.1:{port}"),
+            "client_id": "00000000-0000-0000-0000-000000000000",
+            "client_secret": "not-a-real-secret",
+            "endpoint": "projects/p/branches/b/endpoints/e",
+        });
+        std::fs::write(&file, body.to_string()).unwrap();
+        file
+    }
+
+    const ACCESS: &str = r#"{"access_token":"workspace-token"}"#;
+    const CREDENTIAL: &str = r#"{"token":"database-token"}"#;
+
+    #[tokio::test]
+    async fn a_lakebase_sign_in_with_a_six_second_lookup_on_each_call_still_gives_a_token() {
+        let (port, count) = serve(vec![
+            (Duration::from_secs(6), 200, ACCESS),
+            (Duration::from_secs(6), 200, CREDENTIAL),
+        ])
+        .await;
+        let source = LakebaseOauth::new(lakebase_file(port, "slow"));
+        let token = source.token().await.unwrap();
+        assert_eq!(token.secret(), "database-token");
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_lakebase_sign_in_is_refused_or_malformed_on_the_first_answer_without_a_second_try() {
+        let (port, count) = serve(vec![(Duration::ZERO, 403, "")]).await;
+        let source = LakebaseOauth::new(lakebase_file(port, "refused"));
+        assert_eq!(source.token().await.unwrap_err(), TokenError::Refused);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        let (port, count) = serve(vec![(Duration::ZERO, 200, "not json")]).await;
+        let source = LakebaseOauth::new(lakebase_file(port, "malformed"));
+        assert_eq!(source.token().await.unwrap_err(), TokenError::Malformed);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_lakebase_sign_in_that_is_unavailable_once_then_answers_gives_a_token() {
+        let (port, count) = serve(vec![
+            (Duration::ZERO, 503, ""),
+            (Duration::ZERO, 200, ACCESS),
+            (Duration::ZERO, 200, CREDENTIAL),
+        ])
+        .await;
+        let source = LakebaseOauth::new(lakebase_file(port, "once"));
+        assert_eq!(source.token().await.unwrap().secret(), "database-token");
+        assert_eq!(count.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_that_does_not_finish_ends_within_the_fixed_total_time_as_unavailable() {
+        struct Never;
+        impl TokenSource for Never {
+            fn token(&self) -> TokenFuture<'_> {
+                Box::pin(async {
+                    tokio::time::sleep(Duration::from_secs(3600)).await;
+                    Ok(Token::new("late".to_owned(), Duration::from_secs(1)))
+                })
+            }
+        }
+        let bounded = Bounded {
+            inner: Arc::new(Never),
+            limit: Duration::from_millis(100),
+        };
+        let started = std::time::Instant::now();
+        assert_eq!(bounded.token().await.unwrap_err(), TokenError::Unavailable);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_limits_hold_together_one_call_in_the_worst_case_fits_inside_the_total_for_a_sign_in() {
+        let one_call = CALL_POLICY.attempt_limit * CALL_POLICY.attempts
+            + CALL_POLICY.pause * (CALL_POLICY.attempts - 1);
+        assert_eq!(CALL_POLICY.attempts, 3);
+        assert_eq!(SIGN_IN_LIMIT, Duration::from_secs(60));
+        assert!(one_call < SIGN_IN_LIMIT, "{one_call:?}");
+        // The text of every error still names no host, user or token.
+        for e in [
+            TokenError::Unavailable,
+            TokenError::Refused,
+            TokenError::Malformed,
+        ] {
+            assert!(!e.text().contains("127.0.0.1") && !e.text().contains("token:"));
+        }
     }
 }
