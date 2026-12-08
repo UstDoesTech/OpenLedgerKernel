@@ -48,9 +48,10 @@ resource "azurerm_user_assigned_identity" "gateway" {
   tags                = local.tags
 }
 
-# The gateway's identity may read this one secret and nothing else.
+# The gateway's identity may read this one secret and nothing else. The scope is the secret's own Azure
+# resource id, which is the vault's id with the secret's name after it.
 resource "azurerm_role_assignment" "certificate" {
-  scope                = azurerm_key_vault_secret.certificate.resource_manager_id
+  scope                = "${var.key_vault_id}/secrets/${azurerm_key_vault_secret.certificate.name}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.gateway.principal_id
 }

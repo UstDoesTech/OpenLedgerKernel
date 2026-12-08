@@ -59,7 +59,7 @@ def test_the_certificate_is_a_vault_secret_that_nothing_here_sets_and_only_the_g
     assert 'value        = "e30="' in secret, "a placeholder, never a certificate"
     assert "versionless_id" in GATEWAY and "azurerm_key_vault_secret.certificate.versionless_id" in GATEWAY
     role = resource(MAIN, "azurerm_role_assignment", "certificate")
-    assert "scope                = azurerm_key_vault_secret.certificate.resource_manager_id" in role, "one secret, not the vault"
+    assert 'scope                = "${var.key_vault_id}/secrets/${azurerm_key_vault_secret.certificate.name}"' in role, "one secret, not the vault"
     assert 'role_definition_name = "Key Vault Secrets User"' in role
     assert "principal_id         = azurerm_user_assigned_identity.gateway.principal_id" in role
     for forbidden in ("pfx", "private_key", "azurerm_key_vault_certificate", "tls_private_key"):
