@@ -77,13 +77,19 @@ def test_the_edge_tier_is_three_subnets_after_the_api_tier_and_clear_of_everythi
     ]
 
 
-def test_only_aws_has_the_edge_tier():
+def test_only_aws_and_azure_have_the_edge_tier():
+    # Azure's gateway sits in the network (D-30, I-06b). Google Cloud's load balancer does not.
     plan = read("modules", "address-plan", "main.tf")
-    assert re.search(r'cloud == "aws" \? try\(local\.layout\.aws_only_tiers, \[\]\) : \[\]', plan)
+    assert 'try(local.layout["${cloud}_only_tiers"], [])' in plan
     assert "tiers[cloud]" in plan
-    for cloud in ("azure", "gcp"):
-        for path in (INFRA / "modules" / f"network-{cloud}").glob("*.tf"):
-            assert not re.search(r"\bedge\b", path.read_text()), path
+    layout = json.loads((INFRA / "address_plan.json").read_text())["layout"]
+    assert layout["aws_only_tiers"] == ["edge"] and layout["azure_only_tiers"] == ["edge"]
+    assert "gcp_only_tiers" not in layout
+    for path in (INFRA / "modules" / "network-gcp").glob("*.tf"):
+        assert not re.search(r"\bedge\b", path.read_text()), path
+    # The one place the Azure network names the edge tier: it has no rule that denies the internet.
+    azure = read("modules", "network-azure", "main.tf")
+    assert azure.count('"edge"') == 1 and 'startswith(pair[1], "deny-internet")' in azure
     # Nothing the three clouds share is told to expect it.
     for path in (INFRA / "modules" / "interconnect").glob("*.tf"):
         assert '"edge"' not in path.read_text(), path

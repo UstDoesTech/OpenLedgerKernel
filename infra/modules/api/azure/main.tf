@@ -13,6 +13,8 @@ module "boot" {
   azure_tenant_id  = var.tenant_id
   migrate_database = var.migrate_database
 
+  trusted_proxy_cidrs = var.trusted_proxy_cidrs
+
   # The one-off role step (K-24cda). Off by default, and then there is no such unit. The machine signs
   # in as the administrator under its own name.
   create_database_role = var.create_database_role

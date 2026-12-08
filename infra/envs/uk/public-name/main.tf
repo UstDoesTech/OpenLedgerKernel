@@ -37,12 +37,14 @@ locals {
 
   # The api layer's outputs, read here so no address is typed by hand. A cell's front is null until a person
   # turns it on and its address is empty until its certificate is validated, and neither makes a target.
-  front     = try(local.outputs.front, null)
-  front_gcp = try(local.outputs.front_gcp, null)
+  front       = try(local.outputs.front, null)
+  front_gcp   = try(local.outputs.front_gcp, null)
+  front_azure = try(local.outputs.front_azure, null)
 
   from_api = {
-    "aws" = local.front == null ? "" : local.front.load_balancer_dns_name
-    "gcp" = local.front_gcp == null ? "" : local.front_gcp.address
+    "aws"   = local.front == null ? "" : local.front.load_balancer_dns_name
+    "gcp"   = local.front_gcp == null ? "" : local.front_gcp.address
+    "azure" = local.front_azure == null ? "" : local.front_azure.address
   }
 
   # The cells that have a public address, and any a person adds.

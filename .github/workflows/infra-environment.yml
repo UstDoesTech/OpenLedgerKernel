@@ -398,6 +398,10 @@ jobs:
           TF_VAR_federation_allowed: ${{ secrets.TF_VAR_federation_allowed }}
           TF_VAR_federation_audience: ${{ secrets.TF_VAR_federation_audience }}
           TF_VAR_federation_issuer: ${{ secrets.TF_VAR_federation_issuer }}
+          TF_VAR_front_azure_backend_host_name: ${{ secrets.TF_VAR_front_azure_backend_host_name }}
+          TF_VAR_front_azure_backend_root_certificate: ${{ secrets.TF_VAR_front_azure_backend_root_certificate }}
+          TF_VAR_front_azure_certificate_ready: ${{ secrets.TF_VAR_front_azure_certificate_ready }}
+          TF_VAR_front_azure_enabled: ${{ secrets.TF_VAR_front_azure_enabled }}
           TF_VAR_front_domain_name: ${{ secrets.TF_VAR_front_domain_name }}
           TF_VAR_front_gcp_certificate_validated: ${{ secrets.TF_VAR_front_gcp_certificate_validated }}
           TF_VAR_front_gcp_enabled: ${{ secrets.TF_VAR_front_gcp_enabled }}

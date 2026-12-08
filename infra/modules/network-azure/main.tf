@@ -20,8 +20,12 @@ locals {
     "deny-all-outbound"      = { priority = 4096, direction = "Outbound", source = "*", destination = "*" }
   }
 
+  # The edge tier holds the gateway in front of the API (D-30). The gateway needs the internet in and out
+  # for its own management, so that tier has no rule that denies it. It keeps the rules that deny
+  # everything else, and the gateway's module adds the few it needs.
   baseline_rules = {
     for pair in setproduct(keys(var.plan.subnets), keys(local.rules)) : "${pair[0]}/${pair[1]}" => merge(local.rules[pair[1]], { tier = pair[0], rule = pair[1] })
+    if !(pair[0] == "edge" && startswith(pair[1], "deny-internet"))
   }
 }
 

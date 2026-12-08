@@ -264,6 +264,38 @@ module "front_gcp" {
   labels                    = { managed_by = "opentofu", component = "api-front", tenant = replace(local.tenant, "_", "-") }
 }
 
+# The gateway in front of the Azure API (D-30, I-06b). Off until front_azure_enabled is true and a name is
+# given. It is made in two steps: the secret for the certificate first, which the renewal workflow fills
+# (D-31, I-06c), then the gateway. The API is told the edge subnets are its proxy, so each caller keeps a
+# sign-in limit.
+locals {
+  front_azure = var.front_azure_enabled && var.front_domain_name != ""
+}
+
+module "front_azure" {
+  source = "../../../modules/api-front-azure"
+  count  = local.front_azure ? 1 : 0
+
+  name                             = "${local.names.azure}-api"
+  location                         = module.regions.azure[0]
+  resource_group_name              = local.network.azure.resource_group_name
+  edge_subnet_id                   = local.network.azure.subnet_ids["edge"][0]
+  edge_subnet_cidrs                = local.plan.azure.subnets["edge"]
+  api_subnet_cidrs                 = local.plan.azure.subnets["api"]
+  edge_network_security_group_name = local.network.azure.network_security_group_names["edge"]
+  api_network_security_group_name  = local.network.azure.network_security_group_names["api"]
+  api_address                      = module.api_azure.address
+  api_port                         = local.client_port
+  key_vault_id                     = local.private_access.azure_key_vault_id
+  domain_name                      = var.front_domain_name
+  certificate_ready                = var.front_azure_certificate_ready
+  backend_root_certificate         = var.front_azure_backend_root_certificate
+  backend_host_name                = var.front_azure_backend_host_name
+  client_cidrs                     = var.edge_client_cidrs
+  open_to_internet                 = var.open_to_internet
+  tags                             = { managed_by = "opentofu", component = "api-front", tenant = local.tenant }
+}
+
 module "api_aws" {
   source = "../../../modules/api/aws"
 
@@ -307,6 +339,7 @@ module "api_azure" {
   tenant_id                    = data.azurerm_client_config.current.tenant_id
   disk_encryption_set_id       = local.cell_first.azure.disk_encryption_set_id
   administrator_ssh_public_key = var.administrator_ssh_public_key
+  trusted_proxy_cidrs          = local.front_azure ? local.plan.azure.subnets["edge"] : []
   etcd_endpoints               = local.etcd_endpoints
   tags                         = { managed_by = "opentofu", component = "api", tenant = local.tenant }
   migrate_database             = var.migrate_database
