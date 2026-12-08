@@ -382,6 +382,7 @@ jobs:
           TF_VAR_azure_subscription_id: ${{ secrets.TF_VAR_azure_subscription_id }}
           TF_VAR_cell_kind: ${{ secrets.TF_VAR_cell_kind }}
           TF_VAR_cell_kinds: ${{ secrets.TF_VAR_cell_kinds }}
+          TF_VAR_certificate_renewal_enabled: ${{ secrets.TF_VAR_certificate_renewal_enabled }}
           TF_VAR_certificate_validated: ${{ secrets.TF_VAR_certificate_validated }}
           TF_VAR_client_cidrs: ${{ secrets.TF_VAR_client_cidrs }}
           TF_VAR_cloudflare_account_id: ${{ secrets.TF_VAR_cloudflare_account_id }}

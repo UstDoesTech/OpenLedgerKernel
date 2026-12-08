@@ -242,6 +242,23 @@ What it does: a reviewed script (`scripts/lakebase_administrator_files.py`) buil
 
 Run it with the `api` layer applied and `create_database_role` on, which makes the empty secret, and before the API machine is replaced. To rotate the administrator's client secret, make a new one in Databricks, update the GitHub secret, then run it again. No run reads the administrator's secret.
 
+## The certificate renewal workflow (I-06c)
+
+`renew-certificate` issues and renews the public certificate for the Azure front (decision D-31) and writes it to the Key Vault secret the front reads. It is the **only exception** to "started only by dispatch": it also runs on a schedule, once a week, so the certificate renews with nobody there. The owner chose that in D-31. Everything else in the guards holds: it never runs from a push or a pull request, a dispatch is the owner's only, it runs from `main`, and agents never dispatch it. Its environment, `renew-certificate`, must have no required reviewers, or the scheduled run waits for an approval that nobody gives.
+
+What it holds, and where:
+
+| Secret or variable | What it is |
+| --- | --- |
+| `CLOUDFLARE_DNS_TOKEN` (secret) | A Cloudflare token that may edit DNS records in the one zone, and nothing else. It is not the `infra-apply` token and the two are never in the same workflow. Held only here. |
+| `PUBLIC_NAME`, `ACME_EMAIL` (secrets) | The name the certificate is for, and the contact address the authority keeps. |
+| `AZURE_CLIENT_ID`, `AZURE_TENANT_ID` (secrets) | The renewal identity's, from the `identities` layer's `renew_certificate_secrets` output. It trusts only this environment and has the two vault roles the rotation identity has. |
+| `AZURE_SUBSCRIPTION_ID`, `AZURE_KEY_VAULT_NAME`, `AZURE_KEY_VAULT_RESOURCE_GROUP` (secrets) | The ones `rotate-credentials` already holds. |
+| `CERTIFICATE_SECRET_NAME` (variable) | The name of the vault secret, from the `api` layer's `front_azure` output. A name, not an account identifier. |
+| `CERTIFICATE_MODE` (variable) | Unset or `check` proves the path against the authority's staging service and writes nothing. `renew` asks the production service and writes the secret. A person sets it to `renew` only after seeing a check pass. |
+
+The tool prints one line of counts. The certificate, its key, the name, the vault and the token stay in a private directory on the runner, removed at the end, even on failure. No cloud secret is stored in GitHub: Azure trusts the identity token for the environment. The certificate tools are installed from a requirements file pinned by version and by file hash, with the runner's own Python 3.12, and no third-party action beyond checkout and the Azure sign-in is used.
+
 ## The Cloudflare token (I-04)
 
 The `public-name` layer makes one public name for the API at Cloudflare (decision D-30). Only that layer gets a Cloudflare credential, an API token, and `scripts/cloudflare_credential.py` gives it to the layer named exactly `public-name` and to no other. The token is the secret `CLOUDFLARE_API_TOKEN`, set on the `infra-apply` environment. It is read only by the plan, replan and apply steps of `infra-apply` and by the up and down loops of `infra-environment`, and each runs `tofu` through the script. Without the secret the layer gets nothing, and it makes nothing unless a person has also set a name.

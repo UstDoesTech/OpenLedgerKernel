@@ -1,0 +1,111 @@
+name: renew-certificate
+
+# Issues and renews the public certificate for the Azure front (decision D-31, task I-06c) and writes it to
+# the Key Vault secret the front reads. Runbook: docs/runbooks/public-name.md. Rules for credentialed
+# workflows: docs/credentialed-workflows.md.
+#
+# This repository is public, so anyone can read this log. scripts/renew_certificate.py prints one line of
+# counts and nothing else: never the name, the vault, the secret, the token, a certificate or a key.
+#
+# - It runs on a schedule, so the certificate renews with no person in the loop (D-31), and a person may
+#   dispatch it. It never runs from a push or a pull request. Dispatch is only from main and only by the
+#   repository's owner. A schedule runs on the default branch.
+# - It asks the authority's production service only in renew mode. The default is check mode, which
+#   proves the whole path against the authority's staging service, saves nothing and writes nothing. A
+#   person sees a check pass before turning renewal on, by setting the environment variable
+#   CERTIFICATE_MODE to renew. A schedule uses that variable. A dispatch chooses.
+# - The one environment, `renew-certificate`, holds the only copy of the Cloudflare DNS token (a token that
+#   may edit DNS records in one zone and nothing else, not the infra-apply token) and has no secret
+#   from any other workflow. For the schedule to run with nobody there, the environment must have no
+#   required reviewers. That is the owner's choice, made in the repository settings. It must be limited to main.
+# - Azure signs in by federation (the identity layer makes the identity) and may write secrets in the platform
+#   vault, nothing else. No cloud secret is stored in GitHub.
+# - The tools are installed from a requirements file pinned by version and by file hash, before any sign-in,
+#   with the runner's own Python 3.12, so no extra third-party action is used.
+#
+# Third-party actions are pinned to a commit (the tag is in the comment).
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check proves the path against the authority's staging service and writes nothing. renew asks the production service and writes the secret."
+        required: true
+        type: choice
+        default: check
+        options: [check, renew]
+
+permissions:
+  contents: read
+
+# One run at a time. Never cancel one part-way.
+concurrency:
+  group: renew-certificate
+  cancel-in-progress: false
+
+jobs:
+  renew:
+    name: renew the Azure front's certificate
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.actor == github.repository_owner)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: renew-certificate
+    permissions:
+      contents: read
+      id-token: write # to ask GitHub for the identity token Azure trusts
+    env:
+      MODE: ${{ inputs.mode || vars.CERTIFICATE_MODE || 'check' }}
+      PUBLIC_NAME: ${{ secrets.PUBLIC_NAME }}
+      ACME_EMAIL: ${{ secrets.ACME_EMAIL }}
+      CF_DNS_TOKEN: ${{ secrets.CLOUDFLARE_DNS_TOKEN }}
+      VAULT_NAME: ${{ secrets.AZURE_KEY_VAULT_NAME }}
+      VAULT_GROUP: ${{ secrets.AZURE_KEY_VAULT_RESOURCE_GROUP }}
+      SECRET_NAME: ${{ vars.CERTIFICATE_SECRET_NAME }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the settings
+        run: |
+          set -euo pipefail
+          [[ "$MODE" =~ ^(check|renew)$ ]] || { echo "::error::MODE is check or renew"; exit 1; }
+          for name in PUBLIC_NAME ACME_EMAIL CF_DNS_TOKEN VAULT_NAME VAULT_GROUP SECRET_NAME; do
+            [ -n "${!name}" ] || { echo "::error::$name is not set on the renew-certificate environment"; exit 1; }
+          done
+      - name: Install the certificate tools
+        # Before any sign-in. Pinned by version and by file hash, so nothing that installs can change.
+        run: |
+          set -euo pipefail
+          # The runner's own Python. The hashes are for 3.12, so any other version stops here.
+          python3 -c 'import sys; sys.exit(0 if sys.version_info[:2] == (3, 12) else 1)' || { echo "::error::the runner's Python is not 3.12"; exit 1; }
+          python3 -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/pip" install --quiet --require-hashes --no-deps -r scripts/renew-certificate-requirements.txt
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: Azure (federated)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Open the Azure Key Vault to this run
+        id: keyvault
+        run: |
+          set -euo pipefail
+          # The vault's firewall stays on Deny. This run's own address is added for the run and taken away
+          # again at the end (the last step), even if the run fails. The commands print the vault's
+          # settings, so their output is dropped (-o none).
+          ip=$(curl -fsS --max-time 20 https://api.ipify.org)
+          [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "::error::could not find this runner's address"; exit 1; }
+          echo "ip=$ip" >> "$GITHUB_OUTPUT"
+          az keyvault network-rule add --name "$VAULT_NAME" --resource-group "$VAULT_GROUP" --ip-address "$ip/32" --only-show-errors -o none
+          sleep 45 # the firewall takes a short while to apply
+      - name: Renew
+        run: python3 -I scripts/renew_certificate.py
+      - name: Close the Azure Key Vault again
+        if: always() && steps.keyvault.outputs.ip != ''
+        env:
+          RUN_IP: ${{ steps.keyvault.outputs.ip }}
+        run: |
+          az keyvault network-rule remove --name "$VAULT_NAME" --resource-group "$VAULT_GROUP" --ip-address "$RUN_IP/32" --only-show-errors -o none
