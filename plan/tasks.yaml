@@ -153,8 +153,9 @@ decisions:
   outcome: A state exception, for this case only. When federation is not allowed, the principals module makes a client secret and keeps it in a secret of its own that only the API machine may read. The secret is in OpenTofu's state, which is encrypted and readable only by the people and workflows that already hold the state. It is never an output, a variable or a log line, and federation stays the default and the preferred path. No other secret may be put in state. (Ust Oldfield, 2026-12-04)
 - id: D-29
   title: Who signs in as a Lakebase project's administrator for the one-off role step, and where that sign-in lives
-  status: open
+  status: decided
   proposed: A second service principal for each Lakebase project, the project's administrator, kept apart from the API's. The one-off unit on the API machine signs in as it by federation of the machine's own identity when the account allows it, and otherwise by a client secret held in a secret of its own that only the one-off unit may read, and only while the setting that switches the unit on is set. Either way the sign-in file is on memory-backed storage for the run and is never in the API's secret, as D-24 requires. A client secret for the administrator is a second exception to the rule that no secret is in state, so a person decides that too.
+  outcome: The project's administrator is a Databricks service principal, kept apart from the API's. Its credentials are held in GitHub secrets, in the same environment and in the same way as any other service principal's credentials (see docs/credentialed-workflows.md). They are never in OpenTofu state, an output, a variable or a log line, so D-28's state exception is not widened. Federation stays the preferred path where the account allows it. How the credentials reach the one-off unit at run time is not decided here and is recorded in K-24bo. (Ust Oldfield, 2026-12-08)
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -1842,7 +1843,7 @@ tasks:
   - The unit sets the sign-in word to `lakebase_oauth` and the application role to the API principal's application id, and it refuses to run if the administrator's file is the API's own, shown by a test of the rendered boot configuration.
   - It prints counts and the name of a step that failed, never a host, role or token.
   - A person runs it once on a throwaway project behind Private Link and records the result before the task is marked done.
-  notes: Found by the by-hand run in K-24bn. A project behind Private Link can be reached only from inside the network, and no boot unit makes the role for Lakebase today, so a real UK Lakebase cell cannot finish. Where the administrator's sign-in lives is D-29. Until a person decides it, build only up to an interface and put the proposed default behind it in memory. The unit widens an identity, so it needs a person's review.
+  notes: Found by the by-hand run in K-24bn. A project behind Private Link can be reached only from inside the network, and no boot unit makes the role for Lakebase today, so a real UK Lakebase cell cannot finish. D-29 is decided. The administrator is a Databricks service principal whose credentials are in GitHub secrets, like any other service principal's. What is left open is the last step, how those credentials get from GitHub to the unit inside the network without entering state, an output or the API's secret. Build the unit and the tests up to an interface for that step, with the credentials source behind a trait and an in-memory implementation, and raise that step with a person before wiring a real one. The unit widens an identity, so it needs a person's review.
   refs:
   - docs/credentialed-workflows.md
   - docs/runbooks/applying-the-ledger-schema.md
