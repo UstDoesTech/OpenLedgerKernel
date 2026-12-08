@@ -77,3 +77,15 @@ variable "rotation_identity_email" {
   type        = string
   default     = ""
 }
+
+variable "front_gcp_enabled" {
+  description = "Whether to make a load balancer in front of the Google Cloud API, on the same name as front_domain_name (D-30, I-06a). Off by default, because it costs money while it exists. It is made in two steps, like the AWS one. Not a secret."
+  type        = bool
+  default     = false
+}
+
+variable "front_gcp_certificate_validated" {
+  description = "False makes only the Google Cloud certificate and prints the DNS record that proves the name. Set it true once that record exists and the certificate is ACTIVE, to make the load balancer. Not a secret."
+  type        = bool
+  default     = false
+}
