@@ -89,7 +89,9 @@ It signs in as the project's administrator with a short-lived token, from that a
 - A slow name lookup of about five seconds made every token call exceed its five second limit, so a good answer was reported as no answer.
 - No boot unit makes the role from inside the network, which a project behind Private Link needs.
 
-Not yet checked: waking after scale to zero, a connection ending while the API runs, a first entry through the API, signing in by federation, and a project behind Private Link.
+Waking after scale to zero was checked on the same project later that day. The check waited six minutes, one more than the five minute default, so the compute had scaled to zero. The API principal then signed in again and ran `ledger-api migrate`, which printed `schema ledger is at version 8 (0 applied, 8 already there)`. The wake time was not recorded.
+
+Not yet checked: a connection ending while the API runs, a first entry through the API, signing in by federation, and a project behind Private Link.
 
 ### What a credentials run writes for a Lakebase cell (K-24bm)
 
