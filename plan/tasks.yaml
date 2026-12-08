@@ -1868,6 +1868,29 @@ tasks:
   refs:
   - docs/lakebase-fit.md
   - docs/infrastructure.md
+- id: K-24bu
+  title: Give the API's service principal its project permission after the role step has made its role
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - K-24bp
+  decisions: []
+  deliverables:
+  - infra/envs/uk/lakebase-access-aws
+  - infra/envs/uk/lakebase-access-azure
+  - infra/modules/databricks-project-access
+  - docs/infrastructure.md
+  - docs/runbooks/proving-lakebase.md
+  acceptance:
+  - The Lakebase access layers make the API's service principal and its sign-in secret, and do not give it the project permission. A separate step gives the permission, and it runs only after the one-off role step has made the role. Shown by tests of the layers' files and of the order written in docs/infrastructure.md.
+  - On a first apply the role is made by the project's administrator (decision D-29), which holds the ADMIN option on it, so the role step limits it and finishes. Shown by a person on a throwaway project, and by the K-24bp tests that stop a role the administrator did not make.
+  - After the permission is given, the API signs in and reads and writes the ledger as before, shown by a person on a throwaway project.
+  notes: Follows K-24bp. The by-hand run in K-24bn suggests that giving the API's principal its project permission makes its Postgres role at once, owned by Databricks and not by the administrator, so the role step could not limit it. The permission is given in the access layer, which runs before the one-off unit. Whether the permission is needed before the role exists is not known; the role step names the role by the principal's application id, which the access layer makes, so the principal comes first and the permission after the step. If K-24bp finds that the role function can make the role even when the permission has made it first, this task is not needed.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
 - id: K-24bq
   title: Let the Lakebase sign-in file name the scope it asks for
   phase: P1

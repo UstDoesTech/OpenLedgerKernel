@@ -71,7 +71,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-154 of 161 tasks done.
+154 of 162 tasks done.
 
 ```mermaid
 flowchart LR
@@ -151,6 +151,7 @@ flowchart LR
   K_24bn["K-24bn<br/>Write the runbook for proving a Lakebase cell on a real project by hand"]
   K_24bo["K-24bo<br/>Let a Lakebase cell's API machine make its application role, once"]
   K_24bp["K-24bp<br/>Let the Lakebase role step cope with a role that already exists"]
+  K_24bu["K-24bu<br/>Give the API's service principal its project permission after the role step has made its role"]
   K_24bq["K-24bq<br/>Let the Lakebase sign-in file name the scope it asks for"]
   K_24br["K-24br<br/>Give the sign-in token calls a longer limit and a retry"]
   K_24bt["K-24bt<br/>Let the rotation identity write the Lakebase administrator's secret, and nothing more"]
@@ -349,6 +350,7 @@ flowchart LR
   K_24bn --> K_24bo
   K_24cda --> K_24bo
   K_24bn --> K_24bp
+  K_24bp --> K_24bu
   K_24bn --> K_24bq
   K_24bk --> K_24br
   K_24bo --> K_24bt
@@ -565,6 +567,7 @@ flowchart LR
 | **K-24bn** Write the runbook for proving a Lakebase cell on a real project by hand | Ledger kernel | K-24bj, K-24bl, K-24bm | None | S | Agent | Done |
 | **K-24bo** Let a Lakebase cell's API machine make its application role, once | Ledger kernel | K-24bn, K-24cda | D-29 | M | Agent | Done |
 | **K-24bp** Let the Lakebase role step cope with a role that already exists | Ledger kernel | K-24bn | None | S | Agent | To do |
+| **K-24bu** Give the API's service principal its project permission after the role step has made its role | Infrastructure | K-24bp | None | M | Agent | To do |
 | **K-24bq** Let the Lakebase sign-in file name the scope it asks for | Ledger kernel | K-24bn | None | S | Agent | Done |
 | **K-24br** Give the sign-in token calls a longer limit and a retry | Ledger kernel | K-24bk | None | S | Agent | Done |
 | **K-24bt** Let the rotation identity write the Lakebase administrator's secret, and nothing more | Ledger kernel | K-24bo | None | S | Agent | Done |
