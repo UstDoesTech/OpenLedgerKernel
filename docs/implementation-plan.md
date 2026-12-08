@@ -656,7 +656,7 @@ flowchart LR
 | **I-01f** Apply the infrastructure to the three UK accounts | Infrastructure | I-01e, I-01l | None | S | Human | To do |
 | **I-02** Region-to-region latency measurement | Infrastructure | I-01f, K-04, R-03 | D-14 | S | Agent | To do |
 | **I-03** Failover drills on the UK clouds | Infrastructure | I-01f, T-01, C-02 | None | M | Agent | To do |
-| **K-26** Forward a command for an account the cell does not own to its home cell | Ledger kernel | K-25, C-02 | D-30 | M | Agent | To do |
+| **K-26** Forward a command for an account the cell does not own to its home cell | Ledger kernel | K-25, C-02 | D-30 | M | Agent | In progress |
 | **I-04** One health-checked public name for the API, answered at Cloudflare | Infrastructure | K-26 | D-30 | M | Agent | To do |
 | **I-05** Prove the public name through the loss of a whole cloud | Infrastructure | I-04, I-03 | D-30 | S | Agent | To do |
 | **GATE-1** Gate 1: stable open kernel | Gates | I-05, T-03, I-02, I-03, K-11, K-12, K-13, K-14, K-15, K-16, K-17 | None | S | Human | To do |
