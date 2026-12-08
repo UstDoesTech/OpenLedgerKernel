@@ -409,7 +409,11 @@ def test_a_lakebase_run_checks_the_right_to_alter_the_role_before_it_changes_it_
     assert "{" not in text  # a fixed text: nothing is put into it
 
 
-def test_the_role_that_already_exists_is_documented_and_the_open_part_is_named():
+def test_the_role_that_already_exists_is_documented_with_what_the_by_hand_check_found():
     section = (ROOT / "docs" / "lakebase-fit.md").read_text().split("## A role that already exists", 1)[1].split("\n## ", 1)[0]
-    assert "ADMIN option" in section and "Roles page" in section and "K-24bp" in section
-    assert "Not yet known" in section
+    assert "ADMIN option" in section and "Roles page" in section
+    assert "Found by a person on a throwaway project on 2026-12-08" in section
+    assert "ADMIN option on it" in section and "Neither giving the principal its workspace access" in section
+    # The order a first apply runs in: the access layer first, then the machine and its one-off unit.
+    order = (ROOT / "docs" / "infrastructure.md").read_text().split("Order: apply", 1)[1].split("\n", 1)[0]
+    assert order.index("lakebase-access") < order.index("replace the machine")
