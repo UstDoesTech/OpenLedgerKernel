@@ -365,3 +365,26 @@ def test_every_sign_in_source_is_wrapped_in_the_fixed_total_time_and_the_error_t
         assert f'"{text}"' in DBAUTH
     # The refusal text names no host, user or token.
     assert not re.search(r'TokenError::\w+ => "[^"]*(\{|host|user|token:)', DBAUTH.split("pub fn text(", 1)[1].split("}", 2)[0])
+
+
+# ---- K-24bq: the Lakebase sign-in file may name the scope it asks for ---------------------------------------------
+
+def test_the_lakebase_sign_in_takes_its_scope_from_the_file_and_defaults_to_all_apis():
+    assert 'const DEFAULT_SCOPE: &str = "all-apis";' in DBAUTH
+    body = DBAUTH.split("impl TokenSource for LakebaseOauth {", 1)[1].split("\n// ----", 1)[0]
+    assert "let scope = scope_of(&v)?;" in body
+    # Both ways of asking (secret and federation) send the file's scope, and neither has it written in.
+    assert "scope=all-apis" not in body
+    assert body.count("encode(&scope)") == 2
+    # A value that is not plain text is a malformed file.
+    fn = DBAUTH.split("fn scope_of(", 1)[1].split("const DEFAULT_SCOPE", 1)[0]
+    assert "TokenError::Malformed" in fn and "len() <= 200" in fn
+
+
+def test_the_scope_is_documented_with_the_narrowest_scope_and_the_by_hand_check():
+    text = (ROOT / "docs" / "lakebase-fit.md").read_text()
+    section = text.split("## The scope of the sign-in", 1)[1].split("\n## ", 1)[0]
+    assert "`scope`" in section and "all-apis" in section
+    assert "Checked on 2026-12-08 by a person on a throwaway project" in section
+    # The narrowest scope is named, with the call it covers.
+    assert "The narrowest scope is `postgres`" in section and "/api/2.0/postgres/credentials" in section

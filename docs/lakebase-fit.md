@@ -58,6 +58,12 @@ The machine signs in as a service principal that exists inside a Databricks work
 4. The Postgres role it signs in as, with the ledger's schema only (K-24bj).
 5. The credential that lets the workflow do steps 1 and 3 (S-08), and the person's approval for it.
 
+## The scope of the sign-in
+
+The API's sign-in file may hold a `scope`: the text sent as the scope of the token request, such as `all-apis`. Without it the request asks for `all-apis`. Databricks does not issue a token wider than the client secret, so a secret made with a narrow scope needs the same scope in the file. A value that is not plain text (letters, digits, spaces and `-_.:/`, at most 200 characters) makes the file malformed, and nothing is sent. A secret that Databricks refuses for the scope gives the fixed refusal message, which carries no token or secret.
+
+The narrowest scope is `postgres`. Databricks' API reference lists it as the only scope for `POST /api/2.0/postgres/credentials`, the call that gives the database credential, and for the other Postgres project, branch, endpoint and database calls. A client secret made for `postgres`, with `scope` set to `postgres` in the sign-in file, should be all the API needs. Checked on 2026-12-08 by a person on a throwaway project: a secret limited to `postgres` signs in, and a secret limited to read access is refused. The principals module in the access layer should make the client secret with this scope, and the file should name it, in a later change.
+
 ## Proposed order
 
 1. D-26: approve who makes the workspace (a person).
