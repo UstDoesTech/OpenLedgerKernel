@@ -152,11 +152,11 @@ One central certificate authority signs every cell's certificates (decision D-17
 
 | Cloud | What the `rotate-credentials` identity may do |
 | --- | --- |
-| AWS | `kms:Sign` and `kms:GetPublicKey` on the authority key. `secretsmanager:GetSecretValue`, `PutSecretValue` and `ListSecretVersionIds` on the authority's certificate secret and on the AWS API secret. Read on the state bucket for the `api` and `authority` layers, and `PutObject` on the plan store's prefix. Nothing else. |
+| AWS | `kms:Sign` and `kms:GetPublicKey` on the authority key. `secretsmanager:GetSecretValue`, `PutSecretValue` and `ListSecretVersionIds` on the authority's certificate secret and on the AWS API secret. Read on the state bucket for the `api` and `authority` layers, and `PutObject` on the plan store's prefix. One more write (K-24bt): `secretsmanager:PutSecretValue` on secrets named `*/databricks-administrator` in the cell's account and region, which the `api` layer makes empty for a Lakebase cell. It is write only, so it cannot read, list or delete that secret. Nothing else. |
 | Azure | On the vault only: `Key Vault Secrets Officer`, so it can read and write the Azure API secret, and `Key Vault Contributor`, so the run can open the vault's firewall to its own address and close it again. Nothing else. |
 | Google Cloud | `roles/secretmanager.secretVersionAdder`, `roles/secretmanager.secretAccessor` and `roles/secretmanager.viewer` on the Google Cloud API secret only. With a managed Google Cloud cell, `roles/cloudsql.viewer` on that one instance only, by a condition (K-24gb). Nothing else. |
 
-No run reads a database administrator's credential, proving or not (K-19dd, decision D-19). The node agent on each self-hosted primary makes a dedicated application role and writes its connection string into the cell's API secret itself, so these identities hold no right to an administrator's secret.
+No run reads a database administrator's credential, proving or not (K-19dd, decision D-19). The one new write above is for a Lakebase project's Databricks service principal (decision D-29), which the `lakebase-administrator` workflow puts into the cloud secret from GitHub secrets. That is a write only, and no run reads it. The workflow signs in with this identity and the `rotate-credentials` environment, by a person's decision on 2026-12-08, and so Azure needs no new right: its identity already holds a vault role that writes secrets. Google Cloud has no Lakebase region in the UK. The node agent on each self-hosted primary makes a dedicated application role and writes its connection string into the cell's API secret itself, so these identities hold no right to an administrator's secret.
 
 #### Managed cells (K-24d)
 

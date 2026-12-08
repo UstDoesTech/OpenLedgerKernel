@@ -115,7 +115,7 @@ def test_every_aws_statement_names_its_resources_and_none_is_every_resource():
     assert not re.search(r'Resource\s*=\s*\[\s*"\*"', src)
     assert '"arn:aws:s3:::${var.plan_store_bucket}/*"' in src  # a whole-bucket plan store, only when no prefix is given
     statements = re.findall(r"Resource\s*=\s*(.+)", src)
-    assert len(statements) == 11  # sign, secrets, state, list state, logs, node certificates, etcd member certificates, etcd members' key, state key, logs key, secrets key
+    assert len(statements) == 12  # sign, secrets, state, list state, logs, node certificates, Lakebase sign-in write (K-24bt), etcd member certificates, etcd members' key, state key, logs key, secrets key
     for s in statements:
         assert "var." in s or "local." in s, s
 
@@ -359,3 +359,44 @@ def test_the_layer_takes_the_members_secrets_and_key_from_the_control_plane_and_
 def test_the_document_lists_the_etcd_member_rights():
     assert "etcd members' certificates" in DOC
     assert "`TF_VAR_control_plane`" in DOC or "control-plane layer" in DOC
+
+
+# ---- K-24bt: the one write the Lakebase workflow needs, and nothing else -----------------------------------------
+
+
+def test_the_lakebase_sign_in_write_is_put_only_on_a_secret_named_by_its_suffix_in_this_account_and_region():
+    aws = PERMISSIONS["aws"]
+    assert aws["lakebase_sign_in"] == ["secretsmanager:PutSecretValue"]
+    assert aws["lakebase_sign_in_suffix"] == "databricks-administrator"
+    src = hcl(MODULES / "aws")
+    block = re.search(r'Sid\s+= "WriteTheLakebaseSignIn"(.*?)\n    \}\],', src, re.S).group(1)
+    assert 'Effect   = "Allow"' in block and "Action   = local.aws.lakebase_sign_in" in block
+    assert "Resource = [local.lakebase_sign_in_secrets]" in block
+    # Region and account come from the API secret's own ARN, so the match is this cell's and no other.
+    assert 'arn:aws:secretsmanager:${local.api_arn_parts[3]}:${local.api_arn_parts[4]}:secret:*/${local.aws.lakebase_sign_in_suffix}-??????' in src
+    # It is the only secret the role may write by pattern, and nothing about it can be read, listed or removed.
+    write_only = {"secretsmanager:PutSecretValue"}
+    assert set(aws["lakebase_sign_in"]) == write_only
+    assert not {"secretsmanager:GetSecretValue", "secretsmanager:ListSecretVersionIds", "secretsmanager:DescribeSecret",
+                "secretsmanager:DeleteSecret", "secretsmanager:UpdateSecret"} & set(aws["lakebase_sign_in"])
+
+
+def test_the_guard_that_the_hcl_never_names_an_administrator_is_unchanged_and_the_name_lives_in_the_permissions_file():
+    layer = hcl(LAYER)
+    modules = " ".join(hcl(MODULES / c) for c in ("aws", "azure", "gcp"))
+    assert "administrator" not in layer and "administrator" not in modules
+    assert "administrator" in PERMISSIONS["aws"]["lakebase_sign_in_suffix"]
+    assert not [k for k in PERMISSIONS["aws"] if "administrator" in k]
+
+
+def test_nothing_is_added_for_azure_or_google_cloud_because_azure_already_writes_the_vault_and_google_has_no_lakebase_region():
+    assert PERMISSIONS["azure"]["vault_roles"] == ["Key Vault Contributor", "Key Vault Secrets Officer"]
+    assert not [k for k in PERMISSIONS["gcp"] if "lakebase" in k]
+    regions = json.loads((INFRA / "lakebase_regions.json").read_text())
+    assert not [r for r in regions.get("gcp", []) if r.startswith("europe-west2")]
+
+
+def test_the_document_says_the_workflow_signs_in_with_this_identity_writes_only_and_no_run_reads_the_secret():
+    assert "WriteTheLakebaseSignIn" in DOC or "databricks-administrator" in DOC
+    assert "`secretsmanager:PutSecretValue` on secrets named" in DOC
+    assert "no run reads" in DOC.lower()
