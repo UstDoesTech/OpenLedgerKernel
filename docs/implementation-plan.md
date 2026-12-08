@@ -71,7 +71,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-150 of 159 tasks done.
+150 of 161 tasks done.
 
 ```mermaid
 flowchart LR
@@ -153,6 +153,8 @@ flowchart LR
   K_24bp["K-24bp<br/>Let the Lakebase role step cope with a role that already exists"]
   K_24bq["K-24bq<br/>Let the Lakebase sign-in file name the scope it asks for"]
   K_24br["K-24br<br/>Give the sign-in token calls a longer limit and a retry"]
+  K_24bt["K-24bt<br/>Give the Lakebase administrator workflow its own cloud identities"]
+  K_24bs["K-24bs<br/>Carry the Lakebase administrator's credentials from GitHub into its cloud secret"]
   K_24bk["K-24bk<br/>Prove the API recovers when a Lakebase connection ends"]
   K_24bl["K-24bl<br/>Let the API sign in to Lakebase by federation of its own identity, with no client secret"]
   K_24bm["K-24bm<br/>Write a Lakebase cell's db.conn and db-sign-in when rotate-credentials runs"]
@@ -349,6 +351,9 @@ flowchart LR
   K_24bn --> K_24bp
   K_24bn --> K_24bq
   K_24bk --> K_24br
+  K_24bo --> K_24bt
+  K_24bo --> K_24bs
+  K_24bt --> K_24bs
   K_24a --> K_24bk
   K_24bd --> K_24bl
   K_24bd --> K_24bm
@@ -562,6 +567,8 @@ flowchart LR
 | **K-24bp** Let the Lakebase role step cope with a role that already exists | Ledger kernel | K-24bn | None | S | Agent | To do |
 | **K-24bq** Let the Lakebase sign-in file name the scope it asks for | Ledger kernel | K-24bn | None | S | Agent | To do |
 | **K-24br** Give the sign-in token calls a longer limit and a retry | Ledger kernel | K-24bk | None | S | Agent | To do |
+| **K-24bt** Give the Lakebase administrator workflow its own cloud identities | Ledger kernel | K-24bo | None | M | Agent | To do |
+| **K-24bs** Carry the Lakebase administrator's credentials from GitHub into its cloud secret | Ledger kernel | K-24bo, K-24bt | None | M | Agent | To do |
 | **K-24bk** Prove the API recovers when a Lakebase connection ends | Ledger kernel | K-24a | None | S | Agent | Done |
 | **K-24bl** Let the API sign in to Lakebase by federation of its own identity, with no client secret | Ledger kernel | K-24bd | D-28 | M | Agent | Done |
 | **K-24bm** Write a Lakebase cell's db.conn and db-sign-in when rotate-credentials runs | Ledger kernel | K-24bd | None | S | Agent | Done |
