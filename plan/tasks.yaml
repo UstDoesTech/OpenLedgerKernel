@@ -156,6 +156,11 @@ decisions:
   status: decided
   proposed: A second service principal for each Lakebase project, the project's administrator, kept apart from the API's. The one-off unit on the API machine signs in as it by federation of the machine's own identity when the account allows it, and otherwise by a client secret held in a secret of its own that only the one-off unit may read, and only while the setting that switches the unit on is set. Either way the sign-in file is on memory-backed storage for the run and is never in the API's secret, as D-24 requires. A client secret for the administrator is a second exception to the rule that no secret is in state, so a person decides that too.
   outcome: The project's administrator is a Databricks service principal, kept apart from the API's. Its credentials are held in GitHub secrets, in the same environment and in the same way as any other service principal's credentials (see docs/credentialed-workflows.md). They are never in OpenTofu state, an output, a variable or a log line, so D-28's state exception is not widened. Federation stays the preferred path where the account allows it. How the credentials reach the one-off unit at run time is not decided here and is recorded in K-24bo. (Ust Oldfield, 2026-12-08)
+- id: D-30
+  title: How a caller reaches the right cell
+  status: decided
+  proposed: One public name that answers with the healthy cells, and any cell that gets a command for an account it does not own forwards it to the home cell.
+  outcome: 'Decided 2026-12-08 by the owner. A caller uses one public name and never needs to know which cloud it reaches. The name is answered by health-checked DNS at Cloudflare, set to DNS only so each client address stays visible to the allow-list and the sign-in limits. Any cell may take a request. A cell that gets a command for an account it does not own forwards it to the home cell over the site-to-site links and relays the reply, and 421 wrong_home stays as the answer when the home cell cannot be reached directly. The name keeps working with any one whole cloud down: sign-in and reads are served by the remaining cells, and commands for accounts homed on the failed cloud follow the existing failover rules (accepted, then 503 home_unavailable). Forwarding keeps the tenant from the token, the idempotency key and the simulation hash unchanged. Each cell can check a token on its own.'
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -3770,6 +3775,75 @@ tasks:
   - Promotion time is recorded and stays inside 15 seconds; the strong tier loses nothing.
   refs:
   - docs/conformance.md
+- id: K-26
+  title: Forward a command for an account the cell does not own to its home cell
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-25
+  - C-02
+  decisions:
+  - D-30
+  deliverables:
+  - crates/api
+  - tests/test_forwarding.py
+  - docs/api-design.md
+  acceptance:
+  - A command, and a read that asks for consistency=home, that reaches a cell which is not the account's home is sent to the home cell and its reply is returned unchanged. The caller sees no 421. Shown by a test against three real Postgres nodes and etcd.
+  - The forwarded request keeps the tenant from the token, the idempotency key and the simulation hash. The same key sent to two cells commits once, and a changed body under the same key is refused as before. Shown by tests.
+  - Forwarding uses the internal listener with mutual TLS and a tenant never crosses to a cell it does not own, shown by tests.
+  - When the home cell cannot be reached directly the answer is 421 wrong_home naming the home, and during a failover it is accepted or 503 home_unavailable as the API design says. A request is forwarded once and never again, so two cells cannot loop. Shown by tests.
+  - A cell checks a token by itself, so sign-in and reads work with the other clouds down. Shown by a test.
+  notes: The design gives callers 421 and leaves them to resend. D-30 makes forwarding the default so a caller needs only one address. It adds a hop to a command, so I-02 measures it against the latency budget (D-14). It changes how requests cross tenants and cells, so it needs a person's review.
+  refs:
+  - docs/api-design.md
+  - docs/design.md
+- id: I-04
+  title: One health-checked public name for the API, answered at Cloudflare
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - K-26
+  decisions:
+  - D-30
+  deliverables:
+  - infra/modules/public-name
+  - infra/envs/uk/public-name
+  - docs/runbooks/public-name.md
+  - tests/test_public_name.py
+  acceptance:
+  - A module makes one name at Cloudflare that answers with the API addresses of the healthy cells, with a health check for each cell, set to DNS only. It makes nothing when the name is not set. Shown by tests of the module and the layer.
+  - A cell that fails its health check is left out of the answers, and the answers carry a short time to live so a failover shows within about that time. The time and the check are settings with safe defaults. Shown by tests.
+  - The Cloudflare token is held as a GitHub secret in the apply environment like any other credential, never in a variable file, state output or log. The layer is applied only through the credentialed workflows, shown by the existing guards on the workflows.
+  - The runbook says how to make the token, set the secrets, apply, check one cell down, and take the name away.
+  notes: A person sets the Cloudflare token and applies. The layer needs a person's review because it holds a credential and changes how the public reaches the kernel.
+  refs:
+  - docs/runbooks/exposing-the-api-in-aws.md
+  - docs/infrastructure.md
+- id: I-05
+  title: Prove the public name through the loss of a whole cloud
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  depends_on:
+  - I-04
+  - I-03
+  decisions:
+  - D-30
+  deliverables:
+  - .github/workflows/drill.yml
+  - docs/evidence/drills.md
+  acceptance:
+  - With each cloud stopped in turn, the public name still answers sign-in and reads from the remaining cells, and a command for an account homed elsewhere is forwarded or follows the failover rules. Shown by a drill run by a person and recorded in the evidence page, with times and no addresses or secrets.
+  - The time from the cloud stopping to the name leaving it out of its answers is recorded.
+  notes: Run with the failover drills in I-03.
+  refs:
+  - docs/conformance.md
 - id: GATE-1
   title: 'Gate 1: stable open kernel'
   phase: P1
@@ -3778,6 +3852,7 @@ tasks:
   size: S
   status: todo
   depends_on:
+  - I-05
   - T-03
   - I-02
   - I-03
