@@ -388,3 +388,28 @@ def test_the_scope_is_documented_with_the_narrowest_scope_and_the_by_hand_check(
     assert "Checked on 2026-12-08 by a person on a throwaway project" in section
     # The narrowest scope is named, with the call it covers.
     assert "The narrowest scope is `postgres`" in section and "/api/2.0/postgres/credentials" in section
+
+
+# ---- K-24bp: a role that already exists and the administrator may not alter -----------------------------------
+
+ROLE = (ROOT / "crates" / "api" / "src" / "application_role.rs").read_text()
+
+
+def test_a_lakebase_run_checks_the_right_to_alter_the_role_before_it_changes_it_and_stops_with_fixed_text():
+    run = ROLE.split("pub async fn apply_with", 1)[1].split("#[cfg(test)]", 1)[0]
+    assert 'if *doing == MAKING' in run and "plan.alter_check()" in run
+    assert "RoleError::NotAlterable" in run
+    # The check is for Lakebase only and rests on the ADMIN option, which only a role's maker gets.
+    check = ROLE.split("pub fn alter_check(", 1)[1].split("pub fn statements(", 1)[0]
+    assert "self.tie != Tie::Lakebase" in check and "admin_option" in check and "rolsuper" in check
+    text = ROLE.split("const NOT_ALTERABLE: &str =", 1)[1].split("\";\n", 1)[0]
+    text = re.sub(r"\\\n\s*", "", text)  # the string is written over several lines with a continuation
+    assert "checking the administrator may alter the role" in text
+    assert "A person deletes the role in the project's Roles page and runs the step again" in text
+    assert "{" not in text  # a fixed text: nothing is put into it
+
+
+def test_the_role_that_already_exists_is_documented_and_the_open_part_is_named():
+    section = (ROOT / "docs" / "lakebase-fit.md").read_text().split("## A role that already exists", 1)[1].split("\n## ", 1)[0]
+    assert "ADMIN option" in section and "Roles page" in section and "K-24bp" in section
+    assert "Not yet known" in section

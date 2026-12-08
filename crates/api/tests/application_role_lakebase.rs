@@ -218,3 +218,74 @@ async fn a_failed_step_names_the_step_and_no_host_role_or_token() {
     assert!(!error.contains(&lab.role) && !error.contains("127.0.0.1"));
     lab.finish().await;
 }
+
+#[tokio::test]
+#[ignore = "needs Postgres on port 5431"]
+async fn the_check_for_a_role_the_administrator_did_not_make_is_false_until_it_is_given_admin_on_it()
+ {
+    // K-24bp. A project's administrator is not a superuser. A role made by someone else has no ADMIN
+    // option for it, so PostgreSQL 16 would refuse the limiting statement.
+    let lab = lab().await;
+    let admin_name = format!("lab_admin_{}", lab.database);
+    lab.root
+        .batch_execute(&format!(
+            "create role \"{admin_name}\" login createrole; grant connect on database {} to \"{admin_name}\"",
+            lab.database
+        ))
+        .await
+        .unwrap();
+    let admin = open(&format!(
+        "host=127.0.0.1 port=5431 user={admin_name} dbname={}",
+        lab.database
+    ))
+    .await;
+    let question = lab.plan().alter_check().unwrap();
+    async fn ask(client: &Client, question: &str) -> bool {
+        client
+            .query_one(question, &[])
+            .await
+            .unwrap()
+            .get::<_, bool>(0)
+    }
+    // No role yet: nothing to refuse.
+    assert!(ask(&admin, &question).await);
+    // Made by someone else, as the project's permission does: refused.
+    lab.root
+        .batch_execute(&format!("create role \"{}\" login", lab.role))
+        .await
+        .unwrap();
+    assert!(!ask(&admin, &question).await);
+    // Given the ADMIN option: allowed.
+    lab.root
+        .batch_execute(&format!(
+            "grant \"{}\" to \"{admin_name}\" with admin option",
+            lab.role
+        ))
+        .await
+        .unwrap();
+    assert!(ask(&admin, &question).await);
+    // A role the administrator made itself is allowed.
+    lab.root
+        .batch_execute(&format!("revoke \"{}\" from \"{admin_name}\"", lab.role))
+        .await
+        .unwrap();
+    assert!(!ask(&admin, &question).await);
+    lab.root
+        .batch_execute(&format!("drop role \"{}\"", lab.role))
+        .await
+        .unwrap();
+    admin
+        .batch_execute(&format!("create role \"{}\" login", lab.role))
+        .await
+        .unwrap();
+    assert!(ask(&admin, &question).await);
+    drop(admin);
+    lab.root
+        .batch_execute(&format!(
+            "drop role \"{}\"; drop role \"{admin_name}\"",
+            lab.role
+        ))
+        .await
+        .ok();
+    lab.finish().await;
+}

@@ -64,6 +64,14 @@ The API's sign-in file may hold a `scope`: the text sent as the scope of the tok
 
 The narrowest scope is `postgres`. Databricks' API reference lists it as the only scope for `POST /api/2.0/postgres/credentials`, the call that gives the database credential, and for the other Postgres project, branch, endpoint and database calls. A client secret made for `postgres`, with `scope` set to `postgres` in the sign-in file, should be all the API needs. Checked on 2026-12-08 by a person on a throwaway project: a secret limited to `postgres` signs in, and a secret limited to read access is refused. The principals module in the access layer should make the client secret with this scope, and the file should name it, in a later change.
 
+## A role that already exists
+
+The role step makes the API's role only when it is not there, and then limits it. PostgreSQL 16 lets a role alter another role only if it is a superuser or holds the ADMIN option on it, which the creator of a role gets. The project's administrator is not a superuser. So a role that the administrator did not make cannot be limited by the step.
+
+A Lakebase run now asks that question straight after the step that makes the role, before any statement that changes the role. If the role exists and the administrator may not alter it, the run stops with a fixed message that names the step and says what a person does: delete the role in the project's Roles page and run the step again. The message holds no host, role name or id. Nothing was changed, so a second run stops in the same place. A role the administrator made, or has the ADMIN option on, goes through as before. A test with a stand-in database shows the stop, and a test on real Postgres shows the question for a role the administrator did not make, for one it was given ADMIN on, and for one it made.
+
+Not yet known, and for a person to find on a throwaway project: what makes a service principal's Postgres role (giving the principal its project permission, or the role function), what each holds, and who may alter it. The by-hand run suggests the permission made the role first, with the Databricks superuser group and replication, and that the access layer gives the permission before the one-off unit runs. If so, a first apply stops at this check until the role is deleted, so the order of the layers and the unit still needs a fix once the answer is known (K-24bp).
+
 ## Proposed order
 
 1. D-26: approve who makes the workspace (a person).
