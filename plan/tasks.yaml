@@ -1909,6 +1909,53 @@ tasks:
   notes: Found by the by-hand run in K-24bn. A slow name lookup took every call 5.5 seconds, just over the 5 second limit, so the sign-in failed with "the identity service did not answer" although every answer was good. The API machines reach their workspaces through private endpoints, and one slow second should not stop a sign-in or a reconnect (K-24bk).
   refs:
   - docs/lakebase-fit.md
+- id: K-24bt
+  title: Give the Lakebase administrator workflow its own cloud identities
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-24bo
+  decisions: []
+  deliverables:
+  - infra/lakebase-administrator-identity.json
+  - infra/modules/lakebase-administrator-identity
+  - infra/envs/uk/identities
+  - tests/test_lakebase_administrator_identity.py
+  - docs/credentialed-workflows.md
+  acceptance:
+  - The `identities` layer makes an AWS role and an Azure managed identity for the Lakebase administrator workflow, each trusting only the repository's `lakebase-administrator` environment and no other, so no person makes them by hand (D-18), shown by tests of the trust policies.
+  - Each may write one new version of a Lakebase cell's administrator secret and nothing else. On AWS that is `secretsmanager:PutSecretValue` on secrets named `*/databricks-administrator` and the key actions that writing needs. On Azure it is a custom role with only the set-secret action, on the one secret and not on the vault. Neither may read, list or delete a secret, and neither has any right to the API secret or the rotation identity's secrets, shown by tests of the list in `infra/lakebase-administrator-identity.json` and of the rendered policies.
+  - Nothing is made for a cloud that has no Lakebase cell, and nothing is made for Google Cloud, which has no Lakebase region in the UK (`infra/lakebase_regions.json`).
+  - The credentialed workflows page lists the identities, what each may do and the one-time setup, beside the rotation identity's, and says that no run reads the administrator's secret.
+  notes: Found when planning how the administrator's credentials reach the cloud secret that K-24bo made (D-29, decided 2026-12-08, credentials in GitHub secrets). The rotation identity is documented as one that reads no administrator credential, so it is not widened and this task makes separate identities. It changes who can write into a cloud secret, so it needs a person's review and a person applies the `identities` layer through `infra-apply`.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24bs
+  title: Carry the Lakebase administrator's credentials from GitHub into its cloud secret
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-24bo
+  - K-24bt
+  decisions: []
+  deliverables:
+  - .github/workflows/lakebase-administrator.yml
+  - tests/test_lakebase_administrator_workflow.py
+  - docs/credentialed-workflows.md
+  - docs/runbooks/applying-the-ledger-schema.md
+  acceptance:
+  - The workflow is started only by dispatch, only from `main`, only by the repository's owner, and waits for a person to approve the `lakebase-administrator` environment. It never runs from a push, a pull request or a schedule, every third-party action is pinned to a commit, and it signs in to the cloud with GitHub's identity token and stores no cloud secret, shown by a test as for the other credentialed workflows.
+  - It reads the administrator's credentials from that environment's secrets, masks each one, builds the two files `admin-oauth.json` and `admin.conn` in memory on the runner, and refuses a workspace address that is not https, a client id that is not a lower-case UUID, a connection line that holds a password, or a missing entry, shown by tests that run the builder script on made-up values.
+  - It writes both files as one new version of the cell's administrator secret, with the cloud's own tool and the identity from K-24bt, and never reads a secret. Nothing is left on the runner afterwards, even after a failure.
+  - It prints counts only. The files, the secret's name, the workspace and every account or tenant identifier stay out of the log and the job summary, and the output of every cloud command is dropped, shown by a test of the workflow text.
+  - The credentialed workflows page and the runbook say how to set up the environment and its secrets and how to run it, and that an agent never dispatches it.
+  notes: D-29 is decided. The administrator is a Databricks service principal and its credentials are in GitHub secrets, like any other service principal's. K-24bo made the empty cloud secret and the unit that reads it, and this task fills it. A person runs it before the machine is replaced, and again when the administrator's secret is rotated. A workflow is a credentialed one, so a person reviews it and an agent never dispatches it. AGENTS.md should name it among the workflows an agent never dispatches, and that edit needs a person.
+  refs:
+  - docs/credentialed-workflows.md
 - id: K-24bk
   title: Prove the API recovers when a Lakebase connection ends
   phase: P1
