@@ -89,7 +89,9 @@ It signs in as the project's administrator with a short-lived token, from that a
 - A slow name lookup of about five seconds made every token call exceed its five second limit, so a good answer was reported as no answer.
 - No boot unit makes the role from inside the network, which a project behind Private Link needs.
 
-Not yet checked: waking after scale to zero, a connection ending while the API runs, a first entry through the API, signing in by federation, and a project behind Private Link.
+Waking after scale to zero was checked on the same project later that day. The compute was suspended, then the API principal signed in again and ran a query. The person who ran it reported that it passed. No output was kept, and the wake time was not recorded.
+
+Not yet checked: a connection ending while the API runs, a first entry through the API, signing in by federation, and a project behind Private Link.
 
 ### What a credentials run writes for a Lakebase cell (K-24bm)
 
