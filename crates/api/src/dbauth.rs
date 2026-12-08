@@ -878,6 +878,28 @@ fn sts_identity_query(
     format!("{query}&X-Amz-Signature={}", hex(signature.as_ref()))
 }
 
+/// The scope a Lakebase sign-in asks for. The file may name one in `scope`; without it the request
+/// asks for `all-apis`. Databricks never issues a token wider than the secret, so a secret made
+/// with a narrow scope needs the same scope here. The value is only letters, digits, spaces and
+/// `-_.:/`; anything else is a malformed file, and no part of it is put in an error.
+fn scope_of(v: &Value) -> Result<String, TokenError> {
+    match v.get("scope") {
+        None | Some(Value::Null) => Ok(DEFAULT_SCOPE.to_owned()),
+        Some(Value::String(s)) if s.is_empty() => Ok(DEFAULT_SCOPE.to_owned()),
+        Some(Value::String(s))
+            if s.len() <= 200
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " -_.:/".contains(c)) =>
+        {
+            Ok(s.trim().to_owned())
+        }
+        Some(_) => Err(TokenError::Malformed),
+    }
+}
+
+/// What a Lakebase sign-in asks for when its file names no scope.
+const DEFAULT_SCOPE: &str = "all-apis";
+
 impl TokenSource for LakebaseOauth {
     fn token(&self) -> TokenFuture<'_> {
         Box::pin(async move {
@@ -890,6 +912,7 @@ impl TokenSource for LakebaseOauth {
                 .get("client_secret")
                 .and_then(Value::as_str)
                 .filter(|s| !s.is_empty());
+            let scope = scope_of(&v)?;
             let first = match secret {
                 Some(secret) => {
                     let basic = base64(format!("{id}:{secret}").as_bytes());
@@ -899,7 +922,8 @@ impl TokenSource for LakebaseOauth {
                         &[("authorization", format!("Basic {basic}"))],
                         Some((
                             "application/x-www-form-urlencoded",
-                            b"grant_type=client_credentials&scope=all-apis".to_vec(),
+                            format!("grant_type=client_credentials&scope={}", encode(&scope))
+                                .into_bytes(),
                         )),
                     )
                     .await?
@@ -907,11 +931,12 @@ impl TokenSource for LakebaseOauth {
                 None => {
                     let subject = self.identity_token(&v, text_of(&v, "audience")?).await?;
                     let form = format!(
-                        "grant_type={}&subject_token={}&subject_token_type={}&client_id={}&scope=all-apis",
+                        "grant_type={}&subject_token={}&subject_token_type={}&client_id={}&scope={}",
                         encode("urn:ietf:params:oauth:grant-type:token-exchange"),
                         encode(&subject),
                         encode("urn:ietf:params:oauth:token-type:jwt"),
                         encode(id),
+                        encode(&scope),
                     );
                     call(
                         "POST",
@@ -1362,5 +1387,129 @@ mod tests {
         ] {
             assert!(!e.text().contains("127.0.0.1") && !e.text().contains("token:"));
         }
+    }
+
+    // ---- K-24bq: the scope of the token request ----
+
+    /// A server that keeps the body of every request, so a test can see the scope that was sent.
+    async fn serve_keeping_bodies(
+        script: Vec<(u16, &'static str)>,
+    ) -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = bodies.clone();
+        tokio::spawn(async move {
+            let mut n = 0;
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let (status, body) = script[n.min(script.len() - 1)];
+                n += 1;
+                let mut buf = vec![0u8; 8192];
+                let mut got = 0;
+                while let Ok(read) = stream.read(&mut buf[got..]).await {
+                    if read == 0 {
+                        break;
+                    }
+                    got += read;
+                    let text = String::from_utf8_lossy(&buf[..got]).to_string();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length = text
+                            .to_ascii_lowercase()
+                            .split("content-length: ")
+                            .nth(1)
+                            .and_then(|r| r.split("\r\n").next())
+                            .and_then(|n| n.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if got >= end + 4 + length {
+                            kept.lock().unwrap().push(text[end + 4..].to_owned());
+                            break;
+                        }
+                    }
+                }
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        (port, bodies)
+    }
+
+    fn lakebase_file_with(port: u16, name: &str, scope: Option<Value>) -> PathBuf {
+        let file = lakebase_file(port, name);
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        if let Some(scope) = scope {
+            v["scope"] = scope;
+        }
+        std::fs::write(&file, v.to_string()).unwrap();
+        file
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_file_without_a_scope_asks_for_all_apis() {
+        let (port, bodies) = serve_keeping_bodies(vec![(200, ACCESS), (200, CREDENTIAL)]).await;
+        let source = LakebaseOauth::new(lakebase_file_with(port, "scope-none", None));
+        source.token().await.unwrap();
+        let first = bodies.lock().unwrap()[0].clone();
+        assert_eq!(first, "grant_type=client_credentials&scope=all-apis");
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_file_with_a_scope_sends_that_scope_and_an_empty_one_means_the_default() {
+        for (name, scope, want) in [
+            ("one", "postgres", "postgres"),
+            ("two", "postgres sql", "postgres%20sql"),
+            ("empty", "", "all-apis"),
+        ] {
+            let (port, bodies) = serve_keeping_bodies(vec![(200, ACCESS), (200, CREDENTIAL)]).await;
+            let file = lakebase_file_with(
+                port,
+                &format!("scope-{name}"),
+                Some(Value::String(scope.into())),
+            );
+            let token = LakebaseOauth::new(file).token().await.unwrap();
+            assert_eq!(token.secret(), "database-token");
+            let first = bodies.lock().unwrap()[0].clone();
+            assert_eq!(first, format!("grant_type=client_credentials&scope={want}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_scope_that_is_not_plain_text_is_a_malformed_file_and_nothing_is_sent() {
+        for scope in [
+            Value::String("all-apis&grant_type=x".into()),
+            Value::String("a\nb".into()),
+            Value::String("x".repeat(201)),
+            Value::from(5),
+        ] {
+            let (port, bodies) = serve_keeping_bodies(vec![(200, ACCESS)]).await;
+            let file = lakebase_file_with(port, "scope-bad", Some(scope));
+            let err = LakebaseOauth::new(file).token().await.unwrap_err();
+            assert_eq!(err, TokenError::Malformed);
+            assert!(bodies.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_secret_that_the_endpoint_refuses_for_the_scope_gives_the_fixed_refusal() {
+        let (port, bodies) = serve_keeping_bodies(vec![(
+            400,
+            r#"{"error":"invalid_scope","secret":"not-a-real-secret"}"#,
+        )])
+        .await;
+        let file = lakebase_file_with(
+            port,
+            "scope-refused",
+            Some(Value::String("all-apis".into())),
+        );
+        let err = LakebaseOauth::new(file).token().await.unwrap_err();
+        assert_eq!(err, TokenError::Refused);
+        let text = err.text();
+        assert!(!text.contains("not-a-real-secret") && !text.contains("invalid_scope"));
+        assert_eq!(bodies.lock().unwrap().len(), 1);
     }
 }

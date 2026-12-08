@@ -565,7 +565,7 @@ flowchart LR
 | **K-24bn** Write the runbook for proving a Lakebase cell on a real project by hand | Ledger kernel | K-24bj, K-24bl, K-24bm | None | S | Agent | Done |
 | **K-24bo** Let a Lakebase cell's API machine make its application role, once | Ledger kernel | K-24bn, K-24cda | D-29 | M | Agent | Done |
 | **K-24bp** Let the Lakebase role step cope with a role that already exists | Ledger kernel | K-24bn | None | S | Agent | To do |
-| **K-24bq** Let the Lakebase sign-in file name the scope it asks for | Ledger kernel | K-24bn | None | S | Agent | To do |
+| **K-24bq** Let the Lakebase sign-in file name the scope it asks for | Ledger kernel | K-24bn | None | S | Agent | In progress |
 | **K-24br** Give the sign-in token calls a longer limit and a retry | Ledger kernel | K-24bk | None | S | Agent | Done |
 | **K-24bt** Let the rotation identity write the Lakebase administrator's secret, and nothing more | Ledger kernel | K-24bo | None | S | Agent | Done |
 | **K-24bs** Carry the Lakebase administrator's credentials from GitHub into its cloud secret | Ledger kernel | K-24bo, K-24bt | None | M | Agent | Done |
