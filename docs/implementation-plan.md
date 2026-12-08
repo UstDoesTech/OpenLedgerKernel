@@ -567,7 +567,7 @@ flowchart LR
 | **K-24bp** Let the Lakebase role step cope with a role that already exists | Ledger kernel | K-24bn | None | S | Agent | To do |
 | **K-24bq** Let the Lakebase sign-in file name the scope it asks for | Ledger kernel | K-24bn | None | S | Agent | To do |
 | **K-24br** Give the sign-in token calls a longer limit and a retry | Ledger kernel | K-24bk | None | S | Agent | To do |
-| **K-24bt** Give the Lakebase administrator workflow its own cloud identities | Ledger kernel | K-24bo | None | M | Agent | To do |
+| **K-24bt** Give the Lakebase administrator workflow its own cloud identities | Ledger kernel | K-24bo | None | M | Agent | In progress |
 | **K-24bs** Carry the Lakebase administrator's credentials from GitHub into its cloud secret | Ledger kernel | K-24bo, K-24bt | None | M | Agent | To do |
 | **K-24bk** Prove the API recovers when a Lakebase connection ends | Ledger kernel | K-24a | None | S | Agent | Done |
 | **K-24bl** Let the API sign in to Lakebase by federation of its own identity, with no client secret | Ledger kernel | K-24bd | D-28 | M | Agent | Done |
