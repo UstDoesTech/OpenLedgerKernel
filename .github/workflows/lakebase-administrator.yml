@@ -1,0 +1,156 @@
+name: lakebase-administrator
+
+# Carries a Lakebase project's administrator credentials from this environment's GitHub secrets into the
+# cell's cloud secret, as one new version, so the API machine's one-off role step can read them (K-24bs,
+# decision D-29). Runbook: docs/runbooks/applying-the-ledger-schema.md. Rules for credentialed
+# workflows: docs/credentialed-workflows.md.
+#
+# This repository is public, so anyone can read a workflow's log and its job summary. The builder prints
+# one line of counts and, on a refusal, the name of the setting that was wrong. Every cloud command's
+# output goes to a log file that is kept in the private plan store, and nothing else is printed.
+#
+# - A person dispatches it, only from main, and only the repository's owner may. It never runs from a
+#   push, a pull request or a schedule, and agents never dispatch it.
+# - The job waits for a person to approve the `rotate-credentials` environment, which it shares with the
+#   rotation by a person's decision on 2026-12-08, and so it signs in as the rotation identity.
+# - No cloud secret is stored in GitHub. Each cloud trusts GitHub's identity token for that environment.
+#   The identity may write the administrator's secret and may not read it (K-24bt).
+# - The files are built on the runner from the environment's secrets by a reviewed script on main, held in
+#   a file that only this user reads, and removed at the end, even after a failure.
+# - The environment must be limited to main in the repository settings.
+#
+# Third-party actions are pinned to a commit (the tag is in the comment).
+
+on:
+  workflow_dispatch:
+    inputs:
+      cloud:
+        description: "The cloud whose cell's administrator secret is written: aws or azure"
+        required: true
+        type: choice
+        default: aws
+        options: [aws, azure]
+
+permissions:
+  contents: read
+
+# One at a time. Never cancel a write part-way.
+concurrency:
+  group: lakebase-administrator
+  cancel-in-progress: false
+
+jobs:
+  carry:
+    name: carry (needs approval)
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: rotate-credentials
+    permissions:
+      contents: read
+      id-token: write # to ask GitHub for the identity token each cloud trusts
+    env:
+      INPUT_CLOUD: ${{ inputs.cloud }}
+      PLAN_STORE: ${{ secrets.PLAN_STORE }}
+      AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+      HAS_VAULT: ${{ secrets.AZURE_KEY_VAULT_NAME != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the inputs
+        env:
+          LAKEBASE_ADMIN_AWS_SECRET: ${{ secrets.LAKEBASE_ADMIN_AWS_SECRET }}
+          LAKEBASE_ADMIN_AZURE_SECRET: ${{ secrets.LAKEBASE_ADMIN_AZURE_SECRET }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_CLOUD" =~ ^(aws|azure)$ ]] || { echo "::error::cloud is aws or azure"; exit 1; }
+          [[ "$PLAN_STORE" =~ ^s3://[a-z0-9.-]+(/[A-Za-z0-9._/-]*)?$ ]] || { echo "::error::the secret PLAN_STORE must be an s3:// address on this environment"; exit 1; }
+          [ -n "$AWS_ROLE_ARN" ] || { echo "::error::the plan store is in AWS, so AWS_ROLE_ARN must be set on this environment"; exit 1; }
+          if [ "$INPUT_CLOUD" = aws ]; then
+            [ -n "$LAKEBASE_ADMIN_AWS_SECRET" ] || { echo "::error::LAKEBASE_ADMIN_AWS_SECRET is not set on this environment"; exit 1; }
+          else
+            [ -n "$LAKEBASE_ADMIN_AZURE_SECRET" ] || { echo "::error::LAKEBASE_ADMIN_AZURE_SECRET is not set on this environment"; exit 1; }
+            [ "$HAS_VAULT" = true ] || { echo "::error::AZURE_KEY_VAULT_NAME is not set on this environment"; exit 1; }
+          fi
+          echo "LOG_DIR=$RUNNER_TEMP/logs" >> "$GITHUB_ENV"
+      - name: Build the two files from the environment's secrets
+        # The credentials are in this step's environment and in no other step's, so no action can read them.
+        env:
+          LAKEBASE_ADMIN_WORKSPACE: ${{ secrets.LAKEBASE_ADMIN_WORKSPACE }}
+          LAKEBASE_ADMIN_CLIENT_ID: ${{ secrets.LAKEBASE_ADMIN_CLIENT_ID }}
+          LAKEBASE_ADMIN_CLIENT_SECRET: ${{ secrets.LAKEBASE_ADMIN_CLIENT_SECRET }}
+          LAKEBASE_ADMIN_FEDERATION_IDENTITY: ${{ secrets.LAKEBASE_ADMIN_FEDERATION_IDENTITY }}
+          LAKEBASE_ADMIN_FEDERATION_AUDIENCE: ${{ secrets.LAKEBASE_ADMIN_FEDERATION_AUDIENCE }}
+          LAKEBASE_ADMIN_ENDPOINT: ${{ secrets.LAKEBASE_ADMIN_ENDPOINT }}
+          LAKEBASE_ADMIN_CONN: ${{ secrets.LAKEBASE_ADMIN_CONN }}
+        run: |
+          set -euo pipefail
+          # Before any cloud sign-in. It prints one line of counts, or the name of the setting that was wrong.
+          scripts/lakebase_administrator_files.py "$RUNNER_TEMP/administrator.json"
+      - name: AWS (federated)
+        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-duration-seconds: 3600
+      - name: Azure (federated)
+        if: inputs.cloud == 'azure'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Open the Azure Key Vault to this run
+        id: keyvault
+        if: inputs.cloud == 'azure'
+        env:
+          VAULT: ${{ secrets.AZURE_KEY_VAULT_NAME }}
+          VAULT_GROUP: ${{ secrets.AZURE_KEY_VAULT_RESOURCE_GROUP }}
+        run: |
+          set -euo pipefail
+          # The vault's firewall stays on Deny. This run's own address is added for the run and taken away again
+          # at the end (the last step), even if the run fails. The commands print the vault's settings, so their
+          # output is dropped (-o none).
+          ip=$(curl -fsS --max-time 20 https://api.ipify.org)
+          [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || { echo "::error::could not find this runner's address"; exit 1; }
+          echo "ip=$ip" >> "$GITHUB_OUTPUT"
+          az keyvault network-rule add --name "$VAULT" --resource-group "$VAULT_GROUP" --ip-address "$ip/32" --only-show-errors -o none
+          sleep 45 # the firewall takes a short while to apply
+      - name: Write the secret
+        env:
+          VAULT: ${{ secrets.AZURE_KEY_VAULT_NAME }}
+          LAKEBASE_ADMIN_AWS_SECRET: ${{ secrets.LAKEBASE_ADMIN_AWS_SECRET }}
+          LAKEBASE_ADMIN_AZURE_SECRET: ${{ secrets.LAKEBASE_ADMIN_AZURE_SECRET }}
+        run: |
+          set -euo pipefail
+          # One new version of one secret, which the api layer made empty. The cloud tool's output goes to a
+          # log file, never to this log, and it is a write: nothing here reads the secret back.
+          if [ "$INPUT_CLOUD" = aws ]; then
+            scripts/quiet.sh write-aws aws secretsmanager put-secret-value --secret-id "$LAKEBASE_ADMIN_AWS_SECRET" --secret-string "file://$RUNNER_TEMP/administrator.json" --output none
+          else
+            scripts/quiet.sh write-azure az keyvault secret set --vault-name "$VAULT" --name "$LAKEBASE_ADMIN_AZURE_SECRET" --file "$RUNNER_TEMP/administrator.json" --encoding utf-8 --only-show-errors -o none
+          fi
+          {
+            echo "## Lakebase administrator (\`$INPUT_CLOUD\`)"
+            echo
+            echo "Wrote one new version of the administrator's secret, with 2 entries."
+            echo
+            echo "Run $GITHUB_RUN_ID."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Wrote one new version of the administrator's secret, with 2 entries."
+      - name: Remove what the run kept on the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/administrator.json"
+      - name: Keep the logs in the plan store
+        if: always()
+        run: scripts/keep_logs.sh lakebase-administrator
+      - name: Close the Azure Key Vault again
+        if: always() && steps.keyvault.outputs.ip != ''
+        env:
+          VAULT: ${{ secrets.AZURE_KEY_VAULT_NAME }}
+          VAULT_GROUP: ${{ secrets.AZURE_KEY_VAULT_RESOURCE_GROUP }}
+          RUNNER_IP: ${{ steps.keyvault.outputs.ip }}
+        run: |
+          az keyvault network-rule remove --name "$VAULT" --resource-group "$VAULT_GROUP" --ip-address "$RUNNER_IP/32" --only-show-errors -o none \
+            || echo "::warning::could not remove the runner's address from the Key Vault's firewall. Remove it by hand."
