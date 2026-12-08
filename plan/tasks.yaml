@@ -1775,7 +1775,7 @@ tasks:
   phase: P1
   workstream: K
   size: M
-  status: in_progress
+  status: done
   depends_on:
   - K-24bd
   - K-24ca
@@ -1790,7 +1790,7 @@ tasks:
   - The step runs with the administrator's short-lived token and never writes that token or the administrator's connection into any secret the API reads, shown by a test.
   - A second run changes nothing, and the step's failure lines name no host, user or token, shown by tests.
   - Every test that talks to a database runs against real Postgres nodes. Nothing is applied to Databricks.
-  notes: Lakebase makes roles through a Databricks function in an extension, not plain CREATE ROLE. Whether the creating role can use it is checked against a real Lakebase project by a person, before the task is marked done.
+  notes: Lakebase makes roles through a Databricks function in an extension, not plain CREATE ROLE. Whether the creating role can use it is checked against a real Lakebase project by a person, before the task is marked done. A person made that check on 2026-12-08 on a throwaway project, and docs/infrastructure.md records it. The administrator could call the function, the role came out limited and owning the ledger schema, and a second run changed nothing. The run also found gaps that are not this task's lines, and they are in docs/infrastructure.md for the plan to pick up.
   refs:
   - docs/lakebase-fit.md
   - docs/api-design.md

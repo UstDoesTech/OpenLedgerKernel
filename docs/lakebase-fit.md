@@ -13,7 +13,7 @@ Read the dates: product pages change. Each claim names the page it came from. A 
 | Standbys in other zones | High availability adds secondary computes in other zones. It does not add copies of the data. | Fits, with a different meaning from "synchronous standby" |
 | Always up | Scale to zero must be off. The module sets autosuspend off. | Fits, set by the module |
 | Sign in with no stored password (D-24) | OAuth tokens for a service principal. On AWS a machine's IAM role can be exchanged for a Databricks token, so no client secret is kept (federation). | Fits on AWS. Unproven on Azure |
-| A role that owns only the ledger's schema | Roles are made through a Databricks function, not plain `CREATE ROLE`. | Needs a new step (K-24bj) |
+| A role that owns only the ledger's schema | Roles are made through a Databricks function, not plain `CREATE ROLE`. | Fits. The step is built and was checked on a real project (K-24bj) |
 | Private network and our own key | Private Link and the customer-managed key belong to the workspace. | Cannot be checked from the project (as now) |
 | UK or Europe data stays there | Offered only in some regions (below). | Constrains where (D-25, decided) |
 | Long connections | Connections end after a fixed life and when a compute fails over. | The kernel must reconnect (K-24bk) |
@@ -36,7 +36,7 @@ The AWS cell that now runs (eu-north-1) therefore cannot move its database to La
 ## Risks and how each is handled
 
 1. **Commit durability is stated, but the README note is stale.** `infra/README.md` said Lakebase's commit behaviour was not documented. The Databricks pages describe the log being held by a majority of storage nodes before a commit returns. Prove it with a failover test against a real project, not from the page alone.
-2. **Role creation differs.** A Lakebase role comes from a Databricks function in an extension. The administrator role must be able to call it. K-24bj builds the step and a person confirms it on a real project.
+2. **Role creation differs.** A Lakebase role comes from a Databricks function in an extension. The administrator role must be able to call it. K-24bj built the step, and on 2026-12-08 a person confirmed on a real project that the administrator can call it. What the run showed, and the gaps it found, are in `docs/infrastructure.md`.
 3. **Sign-in secret.** The API's `lakebase_oauth` source reads a client secret from a file. AWS federation would remove the file. K-24bd decides this per cloud and keeps the secret out of any output.
 4. **Connection life and failover.** The kernel must open a fresh connection with a fresh token and must not retry a write that may have happened unless it is idempotent. K-24bk.
 5. **Workspace settings.** Private Link and the key are set once per workspace by a person. The module keeps refusing a Lakebase cell until the caller states both.
