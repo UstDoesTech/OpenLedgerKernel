@@ -227,6 +227,43 @@ module "front_aws" {
   tags                   = { managed_by = "opentofu", component = "api-front", tenant = local.tenant }
 }
 
+# The load balancer in front of the Google Cloud API (D-30, I-06a). Off until front_gcp_enabled is true
+# and a name is given. The address is reserved here, apart from the module, so the API can be told it is
+# a proxy: Google adds the load balancer's own address to X-Forwarded-For, and the service must skip it to
+# find the caller. Like the AWS front it is made in two steps (docs/runbooks/public-name.md).
+locals {
+  front_gcp = var.front_gcp_enabled && var.front_domain_name != ""
+
+  # Google's front ends and health checks, and the front's own address.
+  front_gcp_proxies = local.front_gcp ? concat(["35.191.0.0/16", "130.211.0.0/22"], ["${google_compute_global_address.front_gcp[0].address}/32"]) : []
+}
+
+resource "google_compute_global_address" "front_gcp" {
+  count = local.front_gcp ? 1 : 0
+
+  name         = "${local.names.gcp}-api-front"
+  address_type = "EXTERNAL"
+  ip_version   = "IPV4"
+}
+
+module "front_gcp" {
+  source = "../../../modules/api-front-gcp"
+  count  = local.front_gcp ? 1 : 0
+
+  name                      = "${local.names.gcp}-api"
+  network_name              = local.network.gcp.network_name
+  api_service_account_email = module.api_gcp.service_account_email
+  instance_self_link        = module.api_gcp.instance_self_link
+  zone                      = module.api_gcp.zone
+  api_port                  = local.client_port
+  address                   = google_compute_global_address.front_gcp[0].address
+  domain_name               = var.front_domain_name
+  certificate_validated     = var.front_gcp_certificate_validated
+  client_cidrs              = var.edge_client_cidrs
+  open_to_internet          = var.open_to_internet
+  labels                    = { managed_by = "opentofu", component = "api-front", tenant = replace(local.tenant, "_", "-") }
+}
+
 module "api_aws" {
   source = "../../../modules/api/aws"
 
@@ -290,6 +327,7 @@ module "api_gcp" {
   database_resource_id    = try(local.cells["gcp"].kind == "managed" ? local.cells["gcp"].database_resource_id : null, null)
   create_database_role    = var.create_database_role
   node_identities         = local.node_identities["gcp"]
+  trusted_proxy_cidrs     = local.front_gcp_proxies
   administrator_email     = try(local.cells["gcp"].kind == "managed" ? trimprefix(local.cells["gcp"].secret_ref, "gcp-iam:") : null, null)
   rotation_identity_email = var.rotation_identity_email
   labels                  = { managed_by = "opentofu", component = "api", tenant = replace(local.tenant, "_", "-") }

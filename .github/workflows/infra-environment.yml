@@ -399,6 +399,8 @@ jobs:
           TF_VAR_federation_audience: ${{ secrets.TF_VAR_federation_audience }}
           TF_VAR_federation_issuer: ${{ secrets.TF_VAR_federation_issuer }}
           TF_VAR_front_domain_name: ${{ secrets.TF_VAR_front_domain_name }}
+          TF_VAR_front_gcp_certificate_validated: ${{ secrets.TF_VAR_front_gcp_certificate_validated }}
+          TF_VAR_front_gcp_enabled: ${{ secrets.TF_VAR_front_gcp_enabled }}
           TF_VAR_migrate_database: ${{ secrets.TF_VAR_migrate_database }}
           TF_VAR_oidc_subject_prefix: ${{ secrets.TF_VAR_oidc_subject_prefix }}
           TF_VAR_open_to_internet: ${{ secrets.TF_VAR_open_to_internet }}

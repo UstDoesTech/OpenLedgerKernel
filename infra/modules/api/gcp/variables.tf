@@ -60,6 +60,12 @@ variable "labels" {
   default     = {}
 }
 
+variable "trusted_proxy_cidrs" {
+  description = "The ranges a load balancer in front of this machine connects from, and the load balancer's own address, which Google adds to X-Forwarded-For. The service believes the forwarded client address only from these, to limit sign-in for each address. None means it never reads the header."
+  type        = list(string)
+  default     = []
+}
+
 variable "migrate_database" {
   description = "Run `ledger-api migrate` once before the API starts (K-25). Off by default."
   type        = bool

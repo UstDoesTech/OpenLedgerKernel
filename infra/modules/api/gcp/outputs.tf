@@ -22,3 +22,18 @@ output "database_user" {
   description = "The IAM database user of the machine's service account on a managed cell: the name the service signs in as. Null for a self-hosted cell. A name, not a credential."
   value       = one(google_sql_user.database[*].name)
 }
+
+output "instance_self_link" {
+  description = "The machine, for the load balancer's instance group. A link, never a credential."
+  value       = google_compute_instance.api.self_link
+}
+
+output "zone" {
+  description = "The zone the machine is in."
+  value       = google_compute_instance.api.zone
+}
+
+output "service_account_email" {
+  description = "The machine's service account. The load balancer's firewall rule applies to machines that run as it."
+  value       = google_service_account.api.email
+}

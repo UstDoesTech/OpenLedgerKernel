@@ -3833,7 +3833,7 @@ tasks:
   phase: P1
   workstream: I
   size: M
-  status: todo
+  status: done
   depends_on:
   - I-04
   decisions:
