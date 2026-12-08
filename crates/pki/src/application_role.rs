@@ -16,6 +16,12 @@ impl From<RoleError> for PkiError {
                 tool: "the database",
                 cause: "the statement was refused",
             },
+            RoleError::NotAlterable => PkiError::Command {
+                code: 1,
+                doing: "checking the administrator may alter the role",
+                tool: "the database",
+                cause: "the role already exists and the administrator did not make it; a person deletes the role in the project's Roles page and runs the step again",
+            },
         }
     }
 }
