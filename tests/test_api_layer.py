@@ -89,7 +89,8 @@ def test_nothing_secret_is_a_value_here_and_the_one_variable_is_named_as_a_secre
     variables = {name for name, _ in blocks(s, "variable")}
     assert variables == {"azure_subscription_id", "state_bucket", "administrator_ssh_public_key", "client_cidrs", "edge_enabled",
                          "front_domain_name", "certificate_validated", "edge_client_cidrs", "open_to_internet", "migrate_database", "create_database_role", "rotation_identity_email",
-                         "front_gcp_enabled", "front_gcp_certificate_validated"}
+                         "front_gcp_enabled", "front_gcp_certificate_validated", "front_azure_enabled", "front_azure_certificate_ready",
+                         "front_azure_backend_root_certificate", "front_azure_backend_host_name"}
 
 
 def test_outputs_say_where_each_secret_is_and_hold_no_contents():

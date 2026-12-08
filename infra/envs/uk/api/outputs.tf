@@ -72,3 +72,12 @@ output "front_gcp" {
     security_policy_attached      = module.front_gcp[0].security_policy_attached
   }
 }
+
+output "front_azure" {
+  description = "The name of the secret the Azure gateway's certificate goes in, the gateway's public address once it exists, and nothing else. Null with no front. No account identifier is in it."
+  value = length(module.front_azure) == 0 ? null : {
+    certificate_secret_name  = module.front_azure[0].certificate_secret_name
+    address                  = module.front_azure[0].address
+    firewall_policy_attached = module.front_azure[0].firewall_policy_attached
+  }
+}

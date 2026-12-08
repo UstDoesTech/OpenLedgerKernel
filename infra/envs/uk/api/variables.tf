@@ -89,3 +89,27 @@ variable "front_gcp_certificate_validated" {
   type        = bool
   default     = false
 }
+
+variable "front_azure_enabled" {
+  description = "Whether to make a gateway in front of the Azure API, on the same name as front_domain_name (D-30, I-06b). Off by default, because it costs money while it exists. It is made in two steps: first the secret for the certificate, then the gateway. Not a secret."
+  type        = bool
+  default     = false
+}
+
+variable "front_azure_certificate_ready" {
+  description = "False makes only the secret the certificate is kept in. Set it true once the renewal workflow has put a certificate in it, to make the gateway. Not a secret."
+  type        = bool
+  default     = false
+}
+
+variable "front_azure_backend_root_certificate" {
+  description = "The public certificate, in PEM, of the authority that signed the Azure API machine's certificate. The gateway checks the machine's certificate against it. Public, not a secret, and not written in this repository."
+  type        = string
+  default     = ""
+}
+
+variable "front_azure_backend_host_name" {
+  description = "The name on the Azure API machine's certificate, which the gateway sends as the server name. Empty sends the machine's address. Not a secret."
+  type        = string
+  default     = ""
+}

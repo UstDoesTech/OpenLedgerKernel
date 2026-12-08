@@ -4,7 +4,7 @@ Use this when you want callers, and the basic page, to use one name and never kn
 
 ## What it does not do yet
 
-- The AWS cell has a public address (the load balancer in [Putting the AWS API and page on the internet](exposing-the-api-in-aws.md)) and so does the Google Cloud cell (the section below). Azure has none yet (I-06b). The name answers with the cells that have one, or with any address you add by hand in `TF_VAR_additional_targets`. A cell that has no public address cannot answer the name, and the name cannot survive the loss of a cloud until all three have one.
+- The AWS cell has a public address (the load balancer in [Putting the AWS API and page on the internet](exposing-the-api-in-aws.md)) the Google Cloud cell has one (the next section) and so has the Azure cell (the section after it). The name answers with the cells that have one, or with any address you add by hand in `TF_VAR_additional_targets`. A cell that has no public address cannot answer the name, and the name survives the loss of a cloud only while two have one.
 - A request to any cell for an account homed at another cell is sent on to its home (K-26). That is what lets one name work for every account.
 - Nothing here has been run against a real Cloudflare account. The first run is yours, and the checks at the end say what to look for.
 
@@ -46,6 +46,26 @@ Check it as above, and check that a caller outside your list gets 403.
 ## Taking the Google Cloud front away
 
 Remove `TF_VAR_front_gcp_enabled` (and `TF_VAR_front_gcp_certificate_validated`), plan `api` and apply. It destroys the load balancer, its rules, the security policy, the certificate and the address, and leaves the cell as it was. Then plan and apply `public-name`, which drops the `gcp` pool.
+
+## The Azure front (I-06b)
+
+The Azure cell gets its own Application Gateway with a web application firewall, on the same name. It takes HTTPS on 443 only, with a certificate it reads from a Key Vault secret. Its firewall blocks every address that is not on your list and limits each address to 300 requests in 5 minutes. The API is told the edge subnets are its proxy, so each caller keeps its own sign-in limit. It costs money while it exists, so it is off until you turn it on. It uses the same name, ranges and `open_to_internet` switch as the other fronts.
+
+The certificate renews by itself (decision D-31). A workflow writes it to the secret (task I-06c, not built yet). Until then you put a first certificate in by hand: a base-64 PFX with no password, as a new version of the secret named in the `api` layer's `front_azure` output.
+
+The gateway checks the API machine's certificate, which Azure does not skip. So it needs the public certificate of the authority that signed it, and the name on the machine's certificate. Both come from whoever runs the authority.
+
+1. Plan and apply `network`. Expect three new `edge` subnets and one network security group for them, and nothing changed or destroyed.
+2. Add the secrets `TF_VAR_front_azure_enabled` = `true`, `TF_VAR_front_azure_backend_root_certificate` (the PEM) and, if the machine's certificate is not for its address, `TF_VAR_front_azure_backend_host_name`. Also `TF_VAR_front_domain_name` and `TF_VAR_edge_client_cidrs` if they are not set. Plan and apply `api`. Expect a secret, an identity and a role assignment only, and the Azure API machine replaced once, because it takes the trusted ranges only on a new machine.
+3. Put the certificate in the secret.
+4. Add `TF_VAR_front_azure_certificate_ready` = `true`, plan and apply `api` again. Expect the gateway, its address, the firewall policy and the network rules. Do not turn on `open_to_internet` until the machine has been replaced.
+5. Plan and apply `public-name`. The pool for `azure` appears, with the address the `api` layer printed.
+
+Check it as above, and check that a caller outside your list gets 403. Look at the gateway's backend health: if it says the certificate does not match, the server name or the authority's certificate is wrong.
+
+## Taking the Azure front away
+
+Remove `TF_VAR_front_azure_enabled` and `TF_VAR_front_azure_certificate_ready`, plan `api` and apply. It destroys the gateway, its firewall policy, its address, its rules, its identity and the secret, and leaves the cell as it was. Then plan and apply `public-name`, which drops the `azure` pool. The `edge` subnets stay, and cost nothing.
 
 ## Taking the name away
 
