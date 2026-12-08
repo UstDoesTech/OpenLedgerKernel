@@ -52,3 +52,9 @@ variable "control_plane" {
   type        = bool
   default     = true
 }
+
+variable "certificate_renewal_enabled" {
+  description = "Whether to make the Azure identity the renew-certificate workflow signs in as (D-31, I-06c). Off by default. Not a secret."
+  type        = bool
+  default     = false
+}

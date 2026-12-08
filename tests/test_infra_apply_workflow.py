@@ -58,10 +58,10 @@ def test_only_a_person_dispatching_it_starts_a_run():
 # infra-environment runs the same layers one after another (tests in test_infra_environment_workflow.py)
 # and is the only other workflow that may apply.
 APPLIES = {PATH.name, "infra-environment.yml"}
-CLOUD_ACCESS = APPLIES | {"publish-images.yml", "rotate-credentials.yml", "lakebase-administrator.yml"}  # K-24bs
+CLOUD_ACCESS = APPLIES | {"publish-images.yml", "rotate-credentials.yml", "lakebase-administrator.yml", "renew-certificate.yml"}  # K-24bs, I-06c
 
 
-def test_it_is_the_only_workflow_that_applies_and_only_three_have_cloud_access():
+def test_it_is_the_only_workflow_that_applies_and_only_a_few_have_cloud_access():
     for wf in WORKFLOWS.glob("*.yml"):
         text = wf.read_text()
         if wf.name not in APPLIES:

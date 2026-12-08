@@ -4,7 +4,7 @@ Use this when you want callers, and the basic page, to use one name and never kn
 
 ## What it does not do yet
 
-- The AWS cell has a public address (the load balancer in [Putting the AWS API and page on the internet](exposing-the-api-in-aws.md)) the Google Cloud cell has one (the next section) and so has the Azure cell (the section after it). The name answers with the cells that have one, or with any address you add by hand in `TF_VAR_additional_targets`. A cell that has no public address cannot answer the name, and the name survives the loss of a cloud only while two have one.
+- The AWS cell has a public address (the load balancer in [Putting the AWS API and page on the internet](exposing-the-api-in-aws.md)) the Google Cloud cell has one (the next section), and so has the Azure cell (the section after it). The name answers with the cells that have one, or with any address you add by hand in `TF_VAR_additional_targets`. A cell that has no public address cannot answer the name, and the name survives the loss of a cloud only while two have one.
 - A request to any cell for an account homed at another cell is sent on to its home (K-26). That is what lets one name work for every account.
 - Nothing here has been run against a real Cloudflare account. The first run is yours, and the checks at the end say what to look for.
 
@@ -51,7 +51,7 @@ Remove `TF_VAR_front_gcp_enabled` (and `TF_VAR_front_gcp_certificate_validated`)
 
 The Azure cell gets its own Application Gateway with a web application firewall, on the same name. It takes HTTPS on 443 only, with a certificate it reads from a Key Vault secret. Its firewall blocks every address that is not on your list and limits each address to 300 requests in 5 minutes. The API is told the edge subnets are its proxy, so each caller keeps its own sign-in limit. It costs money while it exists, so it is off until you turn it on. It uses the same name, ranges and `open_to_internet` switch as the other fronts.
 
-The certificate renews by itself (decision D-31). A workflow writes it to the secret (task I-06c, not built yet). Until then you put a first certificate in by hand: a base-64 PFX with no password, as a new version of the secret named in the `api` layer's `front_azure` output.
+The certificate renews by itself (decision D-31). The `renew-certificate` workflow writes it to the secret, so nothing is put in by hand. Set it up in the section below, after step 2.
 
 The gateway checks the API machine's certificate, which Azure does not skip. So it needs the public certificate of the authority that signed it, and the name on the machine's certificate. Both come from whoever runs the authority.
 
@@ -63,9 +63,30 @@ The gateway checks the API machine's certificate, which Azure does not skip. So 
 
 Check it as above, and check that a caller outside your list gets 403. Look at the gateway's backend health: if it says the certificate does not match, the server name or the authority's certificate is wrong.
 
+## The Azure certificate renews itself (I-06c)
+
+The `renew-certificate` workflow asks Let's Encrypt for the certificate with certbot, proves the name with a DNS record at Cloudflare, and writes a new version of the secret. It runs once a week and renews when 30 days or fewer are left, so a failed run has weeks to be noticed. A failed run shows as a failed workflow run.
+
+Set it up once, after step 2 of the Azure front (the `api` layer has made the secret):
+
+1. **Make the identity.** Add the secret `TF_VAR_certificate_renewal_enabled` = `true`, plan and apply `identities`. Expect one resource group, one identity, one federated credential and two role assignments. Its `renew_certificate_secrets` output has the client id and tenant id. If you do not run the layer by workflow, set the variable and apply it by hand.
+2. **Make the environment.** In the repository settings make the environment `renew-certificate`, limited to `main`, with **No required reviewers**: a scheduled run cannot be approved, so a reviewer would stop it. Put on it these secrets: `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` (from step 1), `AZURE_SUBSCRIPTION_ID`, `AZURE_KEY_VAULT_NAME` and `AZURE_KEY_VAULT_RESOURCE_GROUP` (the values `rotate-credentials` holds), `PUBLIC_NAME`, `ACME_EMAIL`, and `CLOUDFLARE_DNS_TOKEN`. And this variable: `CERTIFICATE_SECRET_NAME`, the `certificate_secret_name` in the `api` layer's `front_azure` output.
+3. **Make the Cloudflare token.** A token for this zone only, with only the permission to edit DNS records. Not the `infra-apply` token.
+4. **Check.** Dispatch `renew-certificate` with `mode` = `check`. It asks the staging service for a certificate, proves the name, and saves and writes nothing. Expect one line: `certificate: check passed, nothing was saved or written`. A staging certificate is not trusted by browsers, which is why a check writes nothing.
+5. **Turn renewal on.** Set the variable `CERTIFICATE_MODE` = `renew`. Dispatch the workflow once with `mode` = `renew` and expect `certificate: renewed and written`. The secret now has a certificate. Then go on to step 4 of the Azure front (`TF_VAR_front_azure_certificate_ready`).
+
+From then on the schedule keeps it renewed. The gateway reads a new version within hours. To stop renewal, set `CERTIFICATE_MODE` back to `check`, or disable the workflow.
+
+| What you see | What it means |
+| --- | --- |
+| `the step certbot failed` | The authority or Cloudflare refused. Check the token's zone and permission, that `PUBLIC_NAME` is in that zone, and the authority's rate limits. Run a `check` again. |
+| `the step read-secret failed` | The identity cannot read the secret, the vault's firewall was not opened, or `CERTIFICATE_SECRET_NAME` is wrong. |
+| `the step write-secret failed` | The identity cannot write secrets in the vault. |
+| `certificate: nothing to do, days_left=N` | More than 30 days are left. This is the normal weekly answer. |
+
 ## Taking the Azure front away
 
-Remove `TF_VAR_front_azure_enabled` and `TF_VAR_front_azure_certificate_ready`, plan `api` and apply. It destroys the gateway, its firewall policy, its address, its rules, its identity and the secret, and leaves the cell as it was. Then plan and apply `public-name`, which drops the `azure` pool. The `edge` subnets stay, and cost nothing.
+Set `CERTIFICATE_MODE` back to `check`, so the workflow stops writing. Remove `TF_VAR_front_azure_enabled` and `TF_VAR_front_azure_certificate_ready`, plan `api` and apply. It destroys the gateway, its firewall policy, its address, its rules, its identity and the secret, and leaves the cell as it was. Then plan and apply `public-name`, which drops the `azure` pool. The `edge` subnets stay, and cost nothing. To remove the renewal identity too, remove `TF_VAR_certificate_renewal_enabled` and apply `identities`.
 
 ## Taking the name away
 

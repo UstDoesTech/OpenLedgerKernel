@@ -138,9 +138,14 @@ def test_the_token_is_named_only_where_tofu_runs_through_the_script(name):
             else:
                 assert "CF_API_TOKEN" not in yaml.safe_dump(step), step.get("name")
     # No other workflow holds it.
+    # The one other workflow that holds a Cloudflare token is renew-certificate (I-06c, D-31). It holds a
+    # different one, a token that may only edit DNS records, and never this one (its own tests check that).
     for other in (ROOT / ".github" / "workflows").glob("*.yml"):
         if other.name not in ("infra-apply.yml", "infra-environment.yml"):
-            assert "CLOUDFLARE" not in other.read_text() and "CF_API_TOKEN" not in other.read_text(), other.name
+            body = other.read_text()
+            assert "CLOUDFLARE_API_TOKEN" not in body and "CF_API_TOKEN" not in body, other.name
+            if other.name != "renew-certificate.yml":
+                assert "CLOUDFLARE" not in body, other.name
 
 
 def test_the_layer_is_in_the_lifecycle_after_the_api_layer_it_reads():
