@@ -4,7 +4,7 @@ Use this when you want callers, and the basic page, to use one name and never kn
 
 ## What it does not do yet
 
-- Only the AWS cell has a public address today (the load balancer in [Putting the AWS API and page on the internet](exposing-the-api-in-aws.md)). Azure and Google Cloud have none. Until each has one, the name answers with the cells that do, or with any address you add by hand in `TF_VAR_additional_targets`. A cell that has no public address cannot answer the name.
+- The AWS cell has a public address (the load balancer in [Putting the AWS API and page on the internet](exposing-the-api-in-aws.md)) and so does the Google Cloud cell (the section below). Azure has none yet (I-06b). The name answers with the cells that have one, or with any address you add by hand in `TF_VAR_additional_targets`. A cell that has no public address cannot answer the name, and the name cannot survive the loss of a cloud until all three have one.
 - A request to any cell for an account homed at another cell is sent on to its home (K-26). That is what lets one name work for every account.
 - Nothing here has been run against a real Cloudflare account. The first run is yours, and the checks at the end say what to look for.
 
@@ -29,6 +29,23 @@ Use this when you want callers, and the basic page, to use one name and never kn
 2. Make a cell fail its check, for example by stopping its API service, and wait for the interval and the time to live. The name stops answering with that cell. Start it again and it returns.
 3. Make a transfer through the name for an account homed at another cell. It succeeds, and the reply is the home cell's.
 4. Record what you saw, with times and no addresses, for I-05.
+
+## The Google Cloud front (I-06a)
+
+The Google Cloud cell gets its own load balancer, on the same name. It takes HTTPS on 443 only, with a certificate Google issues and renews. Cloud Armor refuses every address that is not on your list and limits each address to 300 requests in 5 minutes. The API is told Google's ranges and the front's own address, so each caller keeps its own sign-in limit. It costs money while it exists, so it is off until you turn it on. It uses the same name, ranges and `open_to_internet` switch as the AWS front.
+
+It is made in two steps, because a certificate can only be issued once its name is proved.
+
+1. Add the secret `TF_VAR_front_gcp_enabled` = `true` (and `TF_VAR_front_domain_name` and `TF_VAR_edge_client_cidrs` if they are not set). Dispatch `infra-apply` with `layer` set to `api` and `action` set to `plan`. Expect new resources only: an address, a DNS authorisation, a certificate. If the plan shows the API machine replaced, that is the trusted ranges reaching it: it is expected once, and the machine takes them only when replaced. Apply it.
+2. The `api` layer's `front_gcp` output holds `certificate_validation_record`: a CNAME name and a value. In Cloudflare add that CNAME, **DNS only**, without the zone's own suffix in the name. Wait until the certificate is `ACTIVE` (the console, under Certificate Manager).
+3. Add `TF_VAR_front_gcp_certificate_validated` = `true`, plan and apply `api` again. Expect the load balancer, its rules, the firewall rule and the security policy. Do not turn on `open_to_internet` until the machine has been replaced, or every caller counts as one address.
+4. Plan and apply `public-name`. The pool for `gcp` appears, with the address the `api` layer printed. Nothing is typed by hand.
+
+Check it as above, and check that a caller outside your list gets 403.
+
+## Taking the Google Cloud front away
+
+Remove `TF_VAR_front_gcp_enabled` (and `TF_VAR_front_gcp_certificate_validated`), plan `api` and apply. It destroys the load balancer, its rules, the security policy, the certificate and the address, and leaves the cell as it was. Then plan and apply `public-name`, which drops the `gcp` pool.
 
 ## Taking the name away
 

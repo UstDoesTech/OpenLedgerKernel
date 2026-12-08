@@ -63,3 +63,12 @@ output "machines" {
     }
   }
 }
+
+output "front_gcp" {
+  description = "The Google Cloud load balancer's DNS record for the owner to make, its public address once it exists, and nothing else. Null with no front. No account identifier is in it."
+  value = length(module.front_gcp) == 0 ? null : {
+    certificate_validation_record = module.front_gcp[0].certificate_validation_record
+    address                       = module.front_gcp[0].address
+    security_policy_attached      = module.front_gcp[0].security_policy_attached
+  }
+}

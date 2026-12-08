@@ -1,5 +1,5 @@
 # One public name for the API, answered at Cloudflare with the healthy cells (decision D-30, I-04). It comes after
-# the api layer, which makes the AWS cell's load balancer, and it makes nothing until a person sets a name. The
+# the api layer, which makes the cells' load balancers, and it makes nothing until a person sets a name. The
 # provider's credential, an API token, reaches this layer only, as CLOUDFLARE_API_TOKEN, from the workflow through
 # scripts/cloudflare_credential.py. It is never a variable, never in state and never an output. The addresses of
 # the cells are not secrets but are kept out of outputs and logs all the same.
@@ -33,11 +33,21 @@ data "terraform_remote_state" "api" {
 }
 
 locals {
-  front = data.terraform_remote_state.api.outputs.front
+  outputs = data.terraform_remote_state.api.outputs
 
-  # The cells that have a public address: the AWS cell's load balancer, once it exists, and any a person adds.
+  # The api layer's outputs, read here so no address is typed by hand. A cell's front is null until a person
+  # turns it on and its address is empty until its certificate is validated, and neither makes a target.
+  front     = try(local.outputs.front, null)
+  front_gcp = try(local.outputs.front_gcp, null)
+
+  from_api = {
+    "aws" = local.front == null ? "" : local.front.load_balancer_dns_name
+    "gcp" = local.front_gcp == null ? "" : local.front_gcp.address
+  }
+
+  # The cells that have a public address, and any a person adds.
   targets = merge(
-    local.front == null ? {} : { "aws" = local.front.load_balancer_dns_name },
+    { for cell, address in local.from_api : cell => address if address != "" },
     var.additional_targets,
   )
 }

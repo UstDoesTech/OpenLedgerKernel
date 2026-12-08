@@ -21,6 +21,8 @@ module "boot" {
   etcd_endpoints   = var.etcd_endpoints
   migrate_database = var.migrate_database
 
+  trusted_proxy_cidrs = var.trusted_proxy_cidrs
+
   # The one-off role step (K-24cd). Off by default, and then there is no such unit.
   create_database_role = var.create_database_role
   administrator_secret = var.administrator_email == null ? "" : var.administrator_email

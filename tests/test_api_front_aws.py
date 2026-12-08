@@ -122,8 +122,9 @@ def test_when_the_whole_internet_is_taken_the_service_is_told_which_ranges_are_t
     boot = code(ROOT / "infra" / "modules" / "api-boot" / "main.tf")
     assert 'LEDGER_TRUSTED_PROXIES = join(",", var.trusted_proxy_cidrs)' in boot
     assert "merge(local.environment, local.proxy_environment)" in boot
-    # Only the AWS machine has a load balancer, so only it is told.
-    for cloud in ("azure", "gcp"):
+    # Only a machine with a load balancer is told. Azure has none yet (I-06b). The Google Cloud machine
+    # is told only when its front is on, and the ranges are in tests/test_api_front_gcp.py.
+    for cloud in ("azure",):
         assert "trusted_proxy_cidrs" not in code(ROOT / "infra" / "modules" / "api" / cloud / "main.tf")
         assert "trusted_proxy_cidrs" not in layer.split(f'module "api_{cloud}"')[1].split("\nmodule")[0]
 
