@@ -163,8 +163,9 @@ decisions:
   outcome: 'Decided 2026-12-08 by the owner. A caller uses one public name and never needs to know which cloud it reaches. The name is answered by health-checked DNS at Cloudflare, set to DNS only so each client address stays visible to the allow-list and the sign-in limits. Any cell may take a request. A cell that gets a command for an account it does not own forwards it to the home cell over the site-to-site links and relays the reply, and 421 wrong_home stays as the answer when the home cell cannot be reached directly. The name keeps working with any one whole cloud down: sign-in and reads are served by the remaining cells, and commands for accounts homed on the failed cloud follow the existing failover rules (accepted, then 503 home_unavailable). Forwarding keeps the tenant from the token, the idempotency key and the simulation hash unchanged. Each cell can check a token on its own.'
 - id: D-31
   title: Where the Azure front gets its public certificate
-  status: open
+  status: decided
   proposed: The Azure front is an Application Gateway with a web application firewall. It reads its certificate from a Key Vault secret that a person puts there, so the Azure cell works with any certificate authority. Renewing it is a task of its own once the first one is in place.
+  outcome: 'Decided 2026-12-08 by the owner: the certificate renews by itself. The Azure front is an Application Gateway that reads its certificate from a Key Vault secret. A credentialed workflow, run by a schedule and by dispatch, asks a public certificate authority for the certificate with an ACME client, proves the name with a DNS record at Cloudflare, and writes the new version to that secret, with no person in the loop. Its Cloudflare token can edit DNS records in the one zone and nothing else, and is a GitHub secret held only by that workflow. The certificate and its key are never in OpenTofu state, an output, a variable or a log line. A person reviews the workflow before it is merged and approves its environment.'
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -3871,10 +3872,33 @@ tasks:
   - The Azure cell has a public address for its API, behind an allow-list and a rate limit for each address, with the API told which ranges are the front's so each address keeps its own sign-in limit. It is off until a person sets a name. Shown by tests of the module and the layer.
   - The public-name layer reads that address from the api layer's outputs, so none is typed by hand, and the name answers with all three cells. Shown by tests.
   - The runbook says how to turn the front on and how to take it away.
-  notes: Where the certificate comes from is D-31. While it is open, build the front to read a certificate from a Key Vault secret, which is the proposed default, and nothing more.
+  notes: D-31 is decided. The front reads its certificate from a Key Vault secret, and I-06c fills and renews that secret. The front can be built and tested without a certificate in the vault.
   refs:
   - docs/runbooks/exposing-the-api-in-aws.md
   - docs/infrastructure.md
+- id: I-06c
+  title: The Azure front's certificate is issued and renewed by a workflow
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-06b
+  decisions:
+  - D-31
+  deliverables:
+  - .github/workflows/renew-certificate.yml
+  - docs/credentialed-workflows.md
+  - docs/runbooks/public-name.md
+  acceptance:
+  - A workflow run by a schedule and by dispatch asks a public certificate authority for the certificate for the public name, proves the name with a DNS record at Cloudflare, and writes the new version to the Key Vault secret the front reads, with no person in the loop. Shown by tests of the workflow and its script, and by a run with the authority's staging service recorded by a person.
+  - It renews well before the certificate ends, and a failed renewal is a failed run that a person sees. Shown by tests.
+  - Its Cloudflare token can edit DNS records in the one zone and nothing else, is a GitHub secret held only by this workflow, and neither it nor the certificate or its key is ever in a log, an output, a variable or state. Shown by tests.
+  - The runbook says how to set it up, how to run it by hand, and how to take it away.
+  notes: This is a credentialed workflow, so a person reviews it and approves its environment before it runs. It never uses the production authority until a person has seen a staging run work.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/runbooks/public-name.md
 - id: I-05
   title: Prove the public name through the loss of a whole cloud
   phase: P1
@@ -3884,6 +3908,7 @@ tasks:
   depends_on:
   - I-04
   - I-06b
+  - I-06c
   - I-03
   decisions:
   - D-30

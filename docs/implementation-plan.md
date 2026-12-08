@@ -65,7 +65,7 @@ These are human decisions. A task that lists one can still be built up to its in
 | **D-28** Whether a Lakebase cell may sign in with a client secret when federation of the machine's identity is not allowed | Decided | A state exception, for this case only. When federation is not allowed, the principals module makes a client secret and keeps it in a secret of its own that only the API machine may read. The secret is in OpenTofu's state, which is encrypted and readable only by the people and workflows that already hold the state. It is never an output, a variable or a log line, and federation stays the default and the preferred path. No other secret may be put in state. (Ust Oldfield, 2026-12-04) | None |
 | **D-29** Who signs in as a Lakebase project's administrator for the one-off role step, and where that sign-in lives | Decided | The project's administrator is a Databricks service principal, kept apart from the API's. Its credentials are held in GitHub secrets, in the same environment and in the same way as any other service principal's credentials (see docs/credentialed-workflows.md). They are never in OpenTofu state, an output, a variable or a log line, so D-28's state exception is not widened. Federation stays the preferred path where the account allows it. How the credentials reach the one-off unit at run time is not decided here and is recorded in K-24bo. (Ust Oldfield, 2026-12-08) | None |
 | **D-30** How a caller reaches the right cell | Decided | Decided 2026-12-08 by the owner. A caller uses one public name and never needs to know which cloud it reaches. The name is answered by health-checked DNS at Cloudflare, set to DNS only so each client address stays visible to the allow-list and the sign-in limits. Any cell may take a request. A cell that gets a command for an account it does not own forwards it to the home cell over the site-to-site links and relays the reply, and 421 wrong_home stays as the answer when the home cell cannot be reached directly. The name keeps working with any one whole cloud down: sign-in and reads are served by the remaining cells, and commands for accounts homed on the failed cloud follow the existing failover rules (accepted, then 503 home_unavailable). Forwarding keeps the tenant from the token, the idempotency key and the simulation hash unchanged. Each cell can check a token on its own. | None |
-| **D-31** Where the Azure front gets its public certificate | Open | The Azure front is an Application Gateway with a web application firewall. It reads its certificate from a Key Vault secret that a person puts there, so the Azure cell works with any certificate authority. Renewing it is a task of its own once the first one is in place. | I-06b |
+| **D-31** Where the Azure front gets its public certificate | Decided | Decided 2026-12-08 by the owner: the certificate renews by itself. The Azure front is an Application Gateway that reads its certificate from a Key Vault secret. A credentialed workflow, run by a schedule and by dispatch, asks a public certificate authority for the certificate with an ACME client, proves the name with a DNS record at Cloudflare, and writes the new version to that secret, with no person in the loop. Its Cloudflare token can edit DNS records in the one zone and nothing else, and is a GitHub secret held only by that workflow. The certificate and its key are never in OpenTofu state, an output, a variable or a log line. A person reviews the workflow before it is merged and approves its environment. | None |
 <!-- /generated:decisions -->
 
 ## Tasks
@@ -73,7 +73,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-158 of 166 tasks done.
+158 of 167 tasks done.
 
 ```mermaid
 flowchart LR
@@ -238,6 +238,7 @@ flowchart LR
   I_04["I-04<br/>One health-checked public name for the API, answered at Cloudflare"]
   I_06a["I-06a<br/>A public address for the Google Cloud cell's API, read by the public name"]
   I_06b["I-06b<br/>A public address for the Azure cell's API, read by the public name"]
+  I_06c["I-06c<br/>The Azure front's certificate is issued and renewed by a workflow"]
   I_05["I-05<br/>Prove the public name through the loss of a whole cloud"]
   GATE_1{{"GATE-1<br/>Gate 1: stable open kernel"}}
   S_04["S-04<br/>Apache-2.0 licence for the repository"]
@@ -483,8 +484,10 @@ flowchart LR
   K_26 --> I_04
   I_04 --> I_06a
   I_06a --> I_06b
+  I_06b --> I_06c
   I_04 --> I_05
   I_06b --> I_05
+  I_06c --> I_05
   I_03 --> I_05
   I_05 --> GATE_1
   T_03 --> GATE_1
@@ -666,7 +669,8 @@ flowchart LR
 | **I-04** One health-checked public name for the API, answered at Cloudflare | Infrastructure | K-26 | D-30 | M | Agent | Done |
 | **I-06a** A public address for the Google Cloud cell's API, read by the public name | Infrastructure | I-04 | D-30 | M | Agent | Done |
 | **I-06b** A public address for the Azure cell's API, read by the public name | Infrastructure | I-06a | D-30, D-31 | M | Agent | To do |
-| **I-05** Prove the public name through the loss of a whole cloud | Infrastructure | I-04, I-06b, I-03 | D-30 | S | Agent | To do |
+| **I-06c** The Azure front's certificate is issued and renewed by a workflow | Infrastructure | I-06b | D-31 | M | Agent | To do |
+| **I-05** Prove the public name through the loss of a whole cloud | Infrastructure | I-04, I-06b, I-06c, I-03 | D-30 | S | Agent | To do |
 | **GATE-1** Gate 1: stable open kernel | Gates | I-05, T-03, I-02, I-03, K-11, K-12, K-13, K-14, K-15, K-16, K-17 | None | S | Human | To do |
 | **S-04** Apache-2.0 licence for the repository | Security and compliance | None | None | S | Agent | Done |
 | **S-05** Publish the kernel and infrastructure to OpenLedgerKernel | Security and compliance | S-04 | None | M | Agent | Done |
