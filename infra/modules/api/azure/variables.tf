@@ -121,8 +121,8 @@ variable "create_database_role" {
   default     = false
 
   validation {
-    condition     = !var.create_database_role || var.database_resource_id != null
-    error_message = "create_database_role needs the managed cell's database_resource_id."
+    condition     = !var.create_database_role || var.lakebase || var.database_resource_id != null
+    error_message = "create_database_role needs the managed cell's database_resource_id, or a Lakebase cell, whose administrator's secret this module makes (K-24bo)."
   }
 }
 

@@ -16,7 +16,7 @@ module "boot" {
   # The one-off role step (K-24cda). Off by default, and then there is no such unit. The machine signs
   # in as the administrator under its own name.
   create_database_role = var.create_database_role
-  administrator_secret = var.create_database_role ? var.name : ""
+  administrator_secret = local.lakebase_administrator ? azurerm_key_vault_secret.administrator[0].versionless_id : (var.create_database_role ? var.name : "")
 
   # A Lakebase cell's second secret, made by lakebase-access-azure under this name in the same vault.
   databricks_secret = var.lakebase ? replace(azurerm_key_vault_secret.api.versionless_id, "/${azurerm_key_vault_secret.api.name}$/", local.databricks_secret_name) : ""
@@ -24,6 +24,10 @@ module "boot" {
 
 locals {
   databricks_secret_name = "${var.name}-databricks-client"
+
+  # A Lakebase cell's administrator is a Databricks service principal, and its two files are in a secret of its
+  # own, made here only while the one-off role step is on (K-24bo, D-29). Any other cell signs in as the machine.
+  lakebase_administrator = var.lakebase && var.create_database_role
 
   # The server, from its resource id, for the one grant below. Null when the cell is not managed.
   server = var.database_resource_id == null ? null : regex("^/subscriptions/[^/]+/resourceGroups/(?P<group>[^/]+)/providers/Microsoft\\.DBforPostgreSQL/flexibleServers/(?P<name>[^/]+)$", var.database_resource_id)
@@ -34,6 +38,21 @@ locals {
 # the state.
 resource "azurerm_key_vault_secret" "api" {
   name         = "${var.name}-api"
+  key_vault_id = var.key_vault_id
+  value        = "{}"
+  tags         = var.tags
+
+  lifecycle {
+    ignore_changes = [value]
+  }
+}
+
+# Made with an empty placeholder and never set by OpenTofu. A person puts the two files in as a new version
+# (admin-oauth.json and admin.conn), from the administrator's credentials, which are held in GitHub secrets and
+# are never in the state. With the step off there is no such secret.
+resource "azurerm_key_vault_secret" "administrator" {
+  count        = local.lakebase_administrator ? 1 : 0
+  name         = "${var.name}-databricks-administrator"
   key_vault_id = var.key_vault_id
   value        = "{}"
   tags         = var.tags
@@ -110,6 +129,14 @@ resource "azurerm_role_assignment" "secret" {
   principal_id       = azurerm_linux_virtual_machine.api.identity[0].principal_id
 }
 
+# The same one-action role, on the administrator's secret, only while the step is on.
+resource "azurerm_role_assignment" "administrator_secret" {
+  count              = local.lakebase_administrator ? 1 : 0
+  scope              = azurerm_key_vault_secret.administrator[0].resource_versionless_id
+  role_definition_id = azurerm_role_definition.secret.role_definition_resource_id
+  principal_id       = azurerm_linux_virtual_machine.api.identity[0].principal_id
+}
+
 # The machine may pull images from the registry, and nothing else there.
 resource "azurerm_role_assignment" "registry" {
   scope                = var.registry_id
@@ -124,7 +151,7 @@ resource "azurerm_role_assignment" "registry" {
 # removed. With the step off there is no such administrator. The server's own administrator, set by the
 # cells layer, is not touched.
 resource "azurerm_postgresql_flexible_server_active_directory_administrator" "machine" {
-  count = var.create_database_role ? 1 : 0
+  count = var.create_database_role && !var.lakebase ? 1 : 0
 
   server_name         = local.server.name
   resource_group_name = local.server.group

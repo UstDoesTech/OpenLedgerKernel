@@ -315,11 +315,13 @@ def test_the_azure_machine_is_named_as_the_one_database_principal_only_when_the_
     text = code(API_AZURE / "main.tf")
     # Two for the machine itself (its secret and the registry), and one that gives a self-hosted
     # cell's database machines the right to write the API secret (K-19dc), made for none of them here.
-    assert text.count("azurerm_role_assignment") == text.count('resource "azurerm_role_assignment"') == 3
+    assert text.count("azurerm_role_assignment") == text.count('resource "azurerm_role_assignment"') == 4
+    # The fourth is the Lakebase administrator's secret (K-24bo), made only while the one-off role step is on.
+    assert re.search(r'resource "azurerm_role_assignment" "administrator_secret" \{\s*count\s+= local\.lakebase_administrator \? 1 : 0', text)
     assert text.count('resource "azurerm_role_assignment" "database_node_secret"') == 1
     assert text.count("azurerm_postgresql") == text.count('resource "azurerm_postgresql_flexible_server_active_directory_administrator" "machine"') == 1
     admin = re.search(r'resource "azurerm_postgresql_flexible_server_active_directory_administrator" "machine" \{(.*?)\n\}', text, re.S).group(1)
-    assert "count = var.create_database_role ? 1 : 0" in admin
+    assert "count = var.create_database_role && !var.lakebase ? 1 : 0" in admin  # a Lakebase cell has no server (K-24bo)
     assert text.count("DBforPostgreSQL") == 1  # only the pattern that names the server
     assert "password" not in text.lower().replace("disable_password_authentication", "")
 
