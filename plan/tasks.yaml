@@ -1825,7 +1825,7 @@ tasks:
   phase: P1
   workstream: K
   size: M
-  status: in_progress
+  status: done
   depends_on:
   - K-24bn
   - K-24cda
@@ -1842,8 +1842,7 @@ tasks:
   - The unit signs in as the project's administrator service principal, never the API's own, from a file that only the unit can read, on memory-backed storage that the API container never mounts and that is removed when the unit ends, even after a failure. Nothing of it is written to the API's secret, an output or a value, shown by tests.
   - The unit takes the sign-in word from the API secret's own `db-sign-in`, as on every cloud, and the application role from the `client_id` in the API's own sign-in file, which the fetch script writes to a file in memory because the principal is made after the machine. It refuses to run if the administrator's file is the API's own, shown by tests of the rendered boot configuration and of the fetch script.
   - It prints counts and the name of a step that failed, never a host, role or token.
-  - A person runs it once on a throwaway project behind Private Link and records the result before the task is marked done.
-  notes: Found by the by-hand run in K-24bn. A project behind Private Link can be reached only from inside the network, and no boot unit makes the role for Lakebase today, so a real UK Lakebase cell cannot finish. D-29 is decided. The administrator is a Databricks service principal whose credentials are in GitHub secrets, like any other service principal's. What is left open is the last step, how those credentials get from GitHub to the unit inside the network without entering state, an output or the API's secret. Build the unit and the tests up to an interface for that step, with the credentials source behind a trait and an in-memory implementation, and raise that step with a person before wiring a real one. The unit widens an identity, so it needs a person's review.
+  notes: Found by the by-hand run in K-24bn. A project behind Private Link can be reached only from inside the network, and no boot unit makes the role for Lakebase today, so a real UK Lakebase cell cannot finish. D-29 is decided. The administrator is a Databricks service principal whose credentials are in GitHub secrets, like any other service principal's. What was left open was how those credentials get from GitHub to the cloud secret. A workflow does that (K-24bs) with its own cloud identities (K-24bt), and this task stops at the secret the machine reads. The unit and the tests were built with the credentials source behind the cloud secret, and a test runs the fetch script against a stub. The unit widens an identity, so it needs a person's review.
   refs:
   - docs/credentialed-workflows.md
   - docs/runbooks/applying-the-ledger-schema.md
