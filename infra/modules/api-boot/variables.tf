@@ -107,7 +107,7 @@ variable "create_database_role" {
 }
 
 variable "administrator_secret" {
-  description = "The reference to the managed database's administrator, which the one-off unit uses with the machine's own identity: its secret on AWS, its service account's email on Google Cloud, its own name on Azure. Needed when create_database_role is on, and never given otherwise. It is a reference, not the credential."
+  description = "The reference to the managed database's administrator, which the one-off unit uses with the machine's own identity: its secret on AWS, its service account's email on Google Cloud, its own name on Azure. For a Lakebase cell it is the cloud secret that holds the project administrator's two files, admin-oauth.json and admin.conn (K-24bo). Needed when create_database_role is on, and never given otherwise. It is a reference, not the credential."
   type        = string
   default     = ""
 

@@ -95,8 +95,8 @@ variable "create_database_role" {
   default     = false
 
   validation {
-    condition     = !var.create_database_role || (var.administrator_secret_arn != null && var.database_resource_id != null)
-    error_message = "create_database_role needs the managed cell's administrator_secret_arn and database_resource_id."
+    condition     = !var.create_database_role || var.lakebase || (var.administrator_secret_arn != null && var.database_resource_id != null)
+    error_message = "create_database_role needs the managed cell's administrator_secret_arn and database_resource_id, or a Lakebase cell, whose administrator's secret this module makes (K-24bo)."
   }
 }
 

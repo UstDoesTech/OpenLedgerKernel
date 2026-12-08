@@ -18,7 +18,7 @@ module "boot" {
   migrate_database    = var.migrate_database
 
   create_database_role = var.create_database_role
-  administrator_secret = var.administrator_secret_arn == null ? "" : var.administrator_secret_arn
+  administrator_secret = local.administrator_arn == null ? "" : local.administrator_arn
 
   # A Lakebase cell's second secret, made by lakebase-access-aws. Its name is known here, so the reference is a
   # name-only ARN and needs no state from a layer that comes later. The read policy takes any suffix.
@@ -27,6 +27,23 @@ module "boot" {
 
 locals {
   databricks_secret_name = "${var.name}/databricks-client"
+
+  # A Lakebase cell's administrator is a Databricks service principal, and its two files are in a secret of
+  # its own, made here only while the one-off role step is on (K-24bo, D-29). Any other cell uses the managed
+  # database's own administrator secret, as before.
+  lakebase_administrator = var.lakebase && var.create_database_role
+  administrator_arn      = local.lakebase_administrator ? aws_secretsmanager_secret.administrator[0].arn : var.administrator_secret_arn
+}
+
+# Made empty. A person puts the two files in as the secret's value (admin-oauth.json and admin.conn), from the
+# administrator's credentials, which are held in GitHub secrets and are never in OpenTofu's state. With the step
+# off there is no such secret.
+resource "aws_secretsmanager_secret" "administrator" {
+  count                   = local.lakebase_administrator ? 1 : 0
+  name                    = "${var.name}/databricks-administrator"
+  kms_key_id              = var.kms_key_arn
+  recovery_window_in_days = var.disposable ? 0 : 7
+  tags                    = var.tags
 }
 
 # The secret is made empty. Whoever issues the certificates and tokens puts the values in, so
@@ -158,7 +175,7 @@ data "aws_iam_policy_document" "administrator" {
 
   statement {
     actions   = ["secretsmanager:GetSecretValue"]
-    resources = [var.administrator_secret_arn]
+    resources = [local.administrator_arn]
   }
 }
 
