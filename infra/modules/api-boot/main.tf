@@ -111,9 +111,25 @@ locals {
   role_environment_role = var.application_role == "" ? local.role_environment_base : merge(local.role_environment_base, {
     LEDGER_APPLICATION_ROLE = var.application_role
   })
-  role_environment = var.cloud == "azure" ? merge(local.role_environment_role, {
+  role_environment_cloud = var.cloud == "azure" ? merge(local.role_environment_role, {
     LEDGER_APPLICATION_OBJECT_ID_FILE = "/run/administrator/object-id"
   }) : local.role_environment_role
+
+  # A Lakebase cell (K-24bo). The project's administrator is a Databricks service principal, and it signs in
+  # with its own two files, in memory, beside the API's secret (D-29). The sign-in word is set here and not read
+  # from the API's secret. The API's own sign-in file is named so the command can refuse an administrator file
+  # that is the same one. There is no object id file and no sign-in file: the role is the API principal's
+  # application id, passed as application_role.
+  lakebase = var.databricks_secret != ""
+  role_environment_lakebase = {
+    LEDGER_DB_CA_FILE       = local.environment.LEDGER_DB_CA_FILE
+    LEDGER_DB_SIGN_IN       = "lakebase_oauth"
+    LEDGER_DB_OAUTH_FILE    = local.environment.LEDGER_DB_OAUTH_FILE
+    LEDGER_ADMIN_DB_FILE    = "/run/administrator/admin.conn"
+    LEDGER_ADMIN_OAUTH_FILE = "/run/administrator/admin-oauth.json"
+    LEDGER_APPLICATION_ROLE = var.application_role
+  }
+  role_environment = local.lakebase ? local.role_environment_lakebase : local.role_environment_cloud
 
   # With the step on, the schema step and the API wait for it and do not start if it fails.
   role_lines = var.create_database_role ? "Requires=ledger-api-managed-role.service\nAfter=ledger-api-managed-role.service\n" : ""
@@ -129,7 +145,7 @@ locals {
     write_secrets = file("${path.module}/files/write-secrets.sh")
     report        = file("${path.module}/files/report.sh")
     # Not read at all unless the step is on, so a machine without it has no such file.
-    fetch_administrator = var.create_database_role ? file("${path.module}/files/fetch-administrator-${var.cloud}.sh") : ""
+    fetch_administrator = var.create_database_role ? file("${path.module}/files/fetch-administrator-${var.databricks_secret == "" ? var.cloud : "lakebase"}.sh") : ""
   } : k => { source = "data:;base64,${base64gzip(v)}", compression = "gzip" } }
 
   # EC2 holds 16,384 bytes of user data, and this configuration with every step switched on was 19,362.

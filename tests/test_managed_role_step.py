@@ -249,3 +249,92 @@ def test_the_azure_unit_reads_the_object_id_from_the_units_own_file_and_the_comm
         assert "OBJECT_ID" not in (BOOT / "files" / other).read_text()
     api = (ROOT / "crates" / "api" / "src" / "main.rs").read_text()
     assert "LEDGER_APPLICATION_OBJECT_ID_FILE" in api
+
+
+# ---- K-24bo: a Lakebase cell, signed in as the project's administrator service principal (D-29) ----------
+
+
+def test_a_lakebase_cell_gets_the_lakebase_fetch_script_and_every_other_cell_the_one_it_had():
+    main = tf(BOOT / "main.tf")
+    assert 'fetch-administrator-${var.databricks_secret == "" ? var.cloud : "lakebase"}.sh' in main
+    assert (BOOT / "files" / "fetch-administrator-lakebase.sh").is_file()
+    for cloud in ("aws", "azure", "gcp"):
+        assert (BOOT / "files" / f"fetch-administrator-{cloud}.sh").is_file()
+
+
+def test_the_lakebase_fetch_writes_the_two_files_to_memory_only_through_the_writer_and_prints_nothing():
+    script = (BOOT / "files" / "fetch-administrator-lakebase.sh").read_text()
+    code = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
+    assert "dir=/run/ledger-administrator" in code and "umask 077" in code
+    assert 'LEDGER_API_SECRETS_DIR="$dir"' in code and "/opt/ledger-api/fetch-secrets.sh" in code
+    assert "admin-oauth.json admin.conn" in code
+    # Never to disk, never to the API's directory, no command line holds a value, nothing is printed.
+    assert "/etc/ledger-api/secrets" not in code and "set -x" not in code and "xtrace" not in code
+    assert not re.search(r"^\s*(echo|printf|cat)\b", code, re.M)
+    assert 'chown "$owner" "$dir"' in code
+
+
+def test_the_lakebase_role_step_signs_in_as_the_administrator_with_its_own_files_and_never_the_apis():
+    main = tf(BOOT / "main.tf")
+    block = re.search(r"role_environment_lakebase = \{(.*?)\n  \}", main, re.S).group(1)
+    assert 'LEDGER_DB_SIGN_IN       = "lakebase_oauth"' in block
+    assert '"/run/administrator/admin.conn"' in block and '"/run/administrator/admin-oauth.json"' in block
+    assert "LEDGER_APPLICATION_ROLE = var.application_role" in block
+    # The API's own sign-in file is named, so the command can refuse an administrator file that is the same.
+    assert "LEDGER_DB_OAUTH_FILE    = local.environment.LEDGER_DB_OAUTH_FILE" in block
+    assert "/run/administrator/admin-oauth.json" != "${secrets_dir}/db-oauth.json"
+    assert "LEDGER_DB_SIGN_IN_FILE" not in block and "OBJECT_ID" not in block and "PASSWORD" not in block.upper()
+    assert "role_environment = local.lakebase ? local.role_environment_lakebase : local.role_environment_cloud" in main
+
+
+def test_a_lakebase_cell_needs_the_application_id_as_a_lower_case_uuid_and_other_cells_are_untouched():
+    text = tf(BOOT / "variables.tf")
+    block = re.search(r'variable "application_role" \{(.*?)\n\}', text, re.S).group(1)
+    assert 'var.databricks_secret == ""' in block and "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" in block
+    assert "!var.create_database_role" in block
+
+
+def test_the_administrators_credentials_are_never_a_value_an_output_or_in_state_on_the_boot_side():
+    for name in ("main.tf", "variables.tf", "outputs.tf"):
+        text = tf(BOOT / name)
+        assert "client_secret" not in text.lower(), name
+        assert "admin-oauth.json" not in tf(BOOT / "outputs.tf")
+    # The unit reads a reference, as every other cell's step does. The reference is the only thing passed.
+    assert "administrator_secret" in (BOOT / "files" / "ledger-api-managed-role.service.tpl").read_text()
+
+
+def test_the_lakebase_fetch_script_writes_exactly_the_two_files_privately_and_stops_on_a_missing_one(tmp_path):
+    import json
+    import os
+    import subprocess
+
+    memory = tmp_path / "memory"
+    stub = tmp_path / "fetch-secrets.sh"
+    # A stand-in for the cloud's fetch script: it hands the secret's contents to the real writer.
+    stub.write_text('#!/usr/bin/env bash\nshift\ncat "$STUB_SECRET" | "$WRITER" "$@"\n')
+    stub.chmod(0o755)
+    script = (BOOT / "files" / "fetch-administrator-lakebase.sh").read_text()
+    script = script.replace("/run/ledger-administrator", str(memory)).replace("/opt/ledger-api/fetch-secrets.sh", str(stub))
+    runner = tmp_path / "fetch-administrator.sh"
+    runner.write_text(script)
+    runner.chmod(0o755)
+    me = f"{os.getuid()}:{os.getgid()}"
+    env = {**os.environ, "LEDGER_API_SECRETS_OWNER": me, "WRITER": str(BOOT / "files" / "write-secrets.sh")}
+
+    whole = tmp_path / "whole.json"
+    whole.write_text(json.dumps({"admin-oauth.json": '{"workspace": "<w>"}', "admin.conn": "host=<h> user=<u> dbname=<d>", "extra": "x"}))
+    done = subprocess.run([str(runner), "ref"], env={**env, "STUB_SECRET": str(whole)}, capture_output=True, text=True)
+    assert done.returncode == 0 and done.stdout == "" and done.stderr == ""
+    assert sorted(p.name for p in memory.iterdir()) == ["admin-oauth.json", "admin.conn"]
+    for name in ("admin-oauth.json", "admin.conn"):
+        assert oct((memory / name).stat().st_mode & 0o777) == "0o400"
+    assert oct(memory.stat().st_mode & 0o777) == "0o700"
+
+    half = tmp_path / "half.json"
+    half.write_text(json.dumps({"admin.conn": "host=<h> user=<u> dbname=<d>"}))
+    fresh = tmp_path / "memory2"
+    script2 = runner.read_text().replace(str(memory), str(fresh))
+    runner.write_text(script2)
+    stopped = subprocess.run([str(runner), "ref"], env={**env, "STUB_SECRET": str(half)}, capture_output=True, text=True)
+    assert stopped.returncode != 0
+    assert not (fresh / "admin-oauth.json").exists() and not (fresh / "admin.conn").exists()
