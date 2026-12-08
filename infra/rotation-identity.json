@@ -18,6 +18,10 @@
     "member_secrets": [
       "secretsmanager:PutSecretValue"
     ],
+    "lakebase_sign_in": [
+      "secretsmanager:PutSecretValue"
+    ],
+    "lakebase_sign_in_suffix": "databricks-administrator",
     "encryption": [
       "kms:Decrypt",
       "kms:GenerateDataKey"
