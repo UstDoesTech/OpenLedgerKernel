@@ -37,10 +37,10 @@ def test_only_aws_google_cloud_and_azure_can_have_it_and_it_needs_the_secret_ref
     assert 'condition     = !var.create_database_role || contains(["aws", "gcp", "azure"], var.cloud)' in v
     assert 'condition     = !var.create_database_role || var.administrator_secret != ""' in v
     a = tf(API_AWS / "variables.tf")
-    assert "!var.create_database_role || (var.administrator_secret_arn != null && var.database_resource_id != null)" in a
+    assert "!var.create_database_role || var.lakebase || (var.administrator_secret_arn != null && var.database_resource_id != null)" in a
     g = tf(API_GCP / "variables.tf")
     assert "!var.create_database_role || (var.administrator_email != null && var.database_resource_id != null)" in g
-    assert "!var.create_database_role || var.database_resource_id != null" in tf(API_AZURE / "variables.tf")
+    assert "!var.create_database_role || var.lakebase || var.database_resource_id != null" in tf(API_AZURE / "variables.tf")
 
 
 def test_the_machines_role_may_read_the_administrators_secret_only_while_the_step_is_on_and_only_that_secret():
@@ -49,12 +49,17 @@ def test_the_machines_role_may_read_the_administrators_secret_only_while_the_ste
     assert "count = var.create_database_role ? 1 : 0" in doc
     assert doc.count("statement {") == 1
     assert re.search(r'actions\s+= \["secretsmanager:GetSecretValue"\]', doc)
-    assert re.search(r"resources\s+= \[var\.administrator_secret_arn\]", doc) and "*" not in doc
+    # One secret only: the managed database's own, or, for a Lakebase cell (K-24bo), the one this module makes.
+    assert re.search(r"resources\s+= \[local\.administrator_arn\]", doc) and "*" not in doc
+    assert "administrator_arn      = local.lakebase_administrator ? aws_secretsmanager_secret.administrator[0].arn : var.administrator_secret_arn" in text
     res = re.search(r'resource "aws_iam_role_policy" "administrator" \{(.*?)\n\}', text, re.S).group(1)
     assert "count = var.create_database_role ? 1 : 0" in res and "aws_iam_role.api.id" in res
     # No other policy of the machine names the administrator's secret.
     others = text.replace(doc, "").replace(res, "")
-    assert "administrator_secret_arn" not in others.replace("var.administrator_secret_arn == null ? \"\" : var.administrator_secret_arn", "")
+    allowed = ("var.administrator_secret_arn == null ? \"\" : var.administrator_secret_arn", "local.administrator_arn == null ? \"\" : local.administrator_arn", ": var.administrator_secret_arn")
+    for phrase in allowed:
+        others = others.replace(phrase, "")
+    assert "administrator_secret_arn" not in others
 
 
 def test_the_secret_reference_is_never_an_output_and_the_credential_never_a_value():
@@ -203,7 +208,8 @@ def test_no_google_cloud_output_or_value_holds_the_administrators_token():
 def test_the_machine_is_an_administrator_of_the_server_only_while_the_step_is_on_and_only_of_that_server():
     text = tf(API_AZURE / "main.tf")
     res = re.search(r'resource "azurerm_postgresql_flexible_server_active_directory_administrator" "machine" \{(.*?)\n\}', text, re.S).group(1)
-    assert "count = var.create_database_role ? 1 : 0" in res
+    # A Lakebase cell has no server to administer (K-24bo), so it is the one case without this resource.
+    assert "count = var.create_database_role && !var.lakebase ? 1 : 0" in res
     assert "server_name         = local.server.name" in res and "resource_group_name = local.server.group" in res
     assert "object_id           = azurerm_linux_virtual_machine.api.identity[0].principal_id" in res
     assert 'principal_name      = var.name' in res and 'principal_type      = "ServicePrincipal"' in res
@@ -213,7 +219,7 @@ def test_the_machine_is_an_administrator_of_the_server_only_while_the_step_is_on
     # It is removed again when the setting is off, because it is a counted resource of this module.
     boot = re.search(r'module "boot" \{(.*?)\n\}', text, re.S).group(1)
     assert "create_database_role = var.create_database_role" in boot
-    assert 'administrator_secret = var.create_database_role ? var.name : ""' in boot
+    assert 'administrator_secret = local.lakebase_administrator ? azurerm_key_vault_secret.administrator[0].versionless_id : (var.create_database_role ? var.name : "")' in boot
 
 
 def test_the_azure_fetch_script_signs_in_as_the_machine_in_memory_and_prints_nothing_secret():
@@ -262,36 +268,56 @@ def test_a_lakebase_cell_gets_the_lakebase_fetch_script_and_every_other_cell_the
         assert (BOOT / "files" / f"fetch-administrator-{cloud}.sh").is_file()
 
 
-def test_the_lakebase_fetch_writes_the_two_files_to_memory_only_through_the_writer_and_prints_nothing():
+def test_the_lakebase_fetch_writes_the_files_to_memory_only_through_the_writer_and_prints_nothing_secret():
     script = (BOOT / "files" / "fetch-administrator-lakebase.sh").read_text()
     code = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
-    assert "dir=/run/ledger-administrator" in code and "umask 077" in code
+    assert "dir=/run/ledger-administrator" in code and "scratch=/run/ledger-administrator-api" in code and "umask 077" in code
     assert 'LEDGER_API_SECRETS_DIR="$dir"' in code and "/opt/ledger-api/fetch-secrets.sh" in code
-    assert "admin-oauth.json admin.conn" in code
-    # Never to disk, never to the API's directory, no command line holds a value, nothing is printed.
+    assert "admin-oauth.json admin.conn" in code and "db-oauth.json" in code
+    # Never to disk, never to the API's directory, no command line holds a value, and the copy of the API's
+    # sign-in file is removed whatever happens.
     assert "/etc/ledger-api/secrets" not in code and "set -x" not in code and "xtrace" not in code
-    assert not re.search(r"^\s*(echo|printf|cat)\b", code, re.M)
-    assert 'chown "$owner" "$dir"' in code
+    assert "trap 'rm -rf \"$scratch\"' EXIT" in code and 'chown "$owner" "$dir"' in code
+    # The only things it prints are fixed phrases, to the error stream.
+    for line in code.splitlines():
+        if re.match(r"\s*(echo|printf)\b", line):
+            assert ">&2" in line or line.lstrip().startswith("printf 'LEDGER_APPLICATION_ROLE=%s\\n'"), line
+            assert "$id" not in line or "> \"$dir/role.env.new\"" in line, line
+    assert "does not hold an application id" in code
 
 
 def test_the_lakebase_role_step_signs_in_as_the_administrator_with_its_own_files_and_never_the_apis():
     main = tf(BOOT / "main.tf")
     block = re.search(r"role_environment_lakebase = \{(.*?)\n  \}", main, re.S).group(1)
-    assert 'LEDGER_DB_SIGN_IN       = "lakebase_oauth"' in block
+    # The word is the API secret's own db-sign-in, as on every cloud, and the module never sets it itself.
+    assert "LEDGER_DB_SIGN_IN_FILE  = local.environment.LEDGER_DB_SIGN_IN_FILE" in block
+    assert not re.search(r"\bLEDGER_DB_SIGN_IN\s*=", block)
     assert '"/run/administrator/admin.conn"' in block and '"/run/administrator/admin-oauth.json"' in block
-    assert "LEDGER_APPLICATION_ROLE = var.application_role" in block
     # The API's own sign-in file is named, so the command can refuse an administrator file that is the same.
     assert "LEDGER_DB_OAUTH_FILE    = local.environment.LEDGER_DB_OAUTH_FILE" in block
-    assert "/run/administrator/admin-oauth.json" != "${secrets_dir}/db-oauth.json"
-    assert "LEDGER_DB_SIGN_IN_FILE" not in block and "OBJECT_ID" not in block and "PASSWORD" not in block.upper()
+    assert "OBJECT_ID" not in block and "PASSWORD" not in block.upper()
+    # The role is read from the API's sign-in file at run time, because the principal is made after this machine.
+    assert "LEDGER_APPLICATION_ROLE" not in block
+    assert '"--env-file /run/ledger-administrator/role.env"' in main  # a host path: the docker client reads it
     assert "role_environment = local.lakebase ? local.role_environment_lakebase : local.role_environment_cloud" in main
+    assert 'administrator_references = local.lakebase ? "${var.administrator_secret} ${var.databricks_secret}" : var.administrator_secret' in main
 
 
-def test_a_lakebase_cell_needs_the_application_id_as_a_lower_case_uuid_and_other_cells_are_untouched():
-    text = tf(BOOT / "variables.tf")
-    block = re.search(r'variable "application_role" \{(.*?)\n\}', text, re.S).group(1)
-    assert 'var.databricks_secret == ""' in block and "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" in block
-    assert "!var.create_database_role" in block
+def test_the_lakebase_secret_and_its_read_are_made_only_while_the_step_is_on_in_aws_and_azure():
+    aws = tf(API_AWS / "main.tf")
+    assert "lakebase_administrator = var.lakebase && var.create_database_role" in aws
+    res = re.search(r'resource "aws_secretsmanager_secret" "administrator" \{(.*?)\n\}', aws, re.S).group(1)
+    assert "count                   = local.lakebase_administrator ? 1 : 0" in res and "kms_key_id              = var.kms_key_arn" in res
+    assert "secret_string" not in aws.split('resource "aws_secretsmanager_secret" "administrator"')[1].split("\n}")[0]
+    assert aws.count('resource "aws_secretsmanager_secret_version"') == 0  # made empty, never given a value
+    azure = tf(API_AZURE / "main.tf")
+    assert "lakebase_administrator = var.lakebase && var.create_database_role" in azure
+    secret = re.search(r'resource "azurerm_key_vault_secret" "administrator" \{(.*?)\n\}', azure, re.S).group(1)
+    assert "count        = local.lakebase_administrator ? 1 : 0" in secret and 'value        = "{}"' in secret and "ignore_changes = [value]" in secret
+    grant = re.search(r'resource "azurerm_role_assignment" "administrator_secret" \{(.*?)\n\}', azure, re.S).group(1)
+    assert "count              = local.lakebase_administrator ? 1 : 0" in grant
+    assert "azurerm_key_vault_secret.administrator[0].resource_versionless_id" in grant
+    assert "azurerm_role_definition.secret.role_definition_resource_id" in grant  # the same one-action role
 
 
 def test_the_administrators_credentials_are_never_a_value_an_output_or_in_state_on_the_boot_side():
@@ -303,38 +329,53 @@ def test_the_administrators_credentials_are_never_a_value_an_output_or_in_state_
     assert "administrator_secret" in (BOOT / "files" / "ledger-api-managed-role.service.tpl").read_text()
 
 
-def test_the_lakebase_fetch_script_writes_exactly_the_two_files_privately_and_stops_on_a_missing_one(tmp_path):
+def test_the_lakebase_fetch_script_writes_the_two_files_and_the_role_privately_and_stops_on_anything_wrong(tmp_path):
     import json
     import os
     import subprocess
 
-    memory = tmp_path / "memory"
+    app_id = "0a0a0a0a-1111-2222-3333-44444444444a"  # a made-up id: the test holds no real one
     stub = tmp_path / "fetch-secrets.sh"
-    # A stand-in for the cloud's fetch script: it hands the secret's contents to the real writer.
-    stub.write_text('#!/usr/bin/env bash\nshift\ncat "$STUB_SECRET" | "$WRITER" "$@"\n')
+    # A stand-in for the cloud's fetch script: it hands the named secret's contents to the real writer.
+    stub.write_text('#!/usr/bin/env bash\nref="$1"\nshift\ncat "$STUB_DIR/$ref.json" | "$WRITER" "$@"\n')
     stub.chmod(0o755)
-    script = (BOOT / "files" / "fetch-administrator-lakebase.sh").read_text()
-    script = script.replace("/run/ledger-administrator", str(memory)).replace("/opt/ledger-api/fetch-secrets.sh", str(stub))
-    runner = tmp_path / "fetch-administrator.sh"
-    runner.write_text(script)
-    runner.chmod(0o755)
     me = f"{os.getuid()}:{os.getgid()}"
-    env = {**os.environ, "LEDGER_API_SECRETS_OWNER": me, "WRITER": str(BOOT / "files" / "write-secrets.sh")}
 
-    whole = tmp_path / "whole.json"
-    whole.write_text(json.dumps({"admin-oauth.json": '{"workspace": "<w>"}', "admin.conn": "host=<h> user=<u> dbname=<d>", "extra": "x"}))
-    done = subprocess.run([str(runner), "ref"], env={**env, "STUB_SECRET": str(whole)}, capture_output=True, text=True)
+    def run(name, administrator, api, dirs):
+        name = f"{name}{len(list(tmp_path.glob('*-held')))}"
+        memory, scratch = tmp_path / f"{name}-memory", tmp_path / f"{name}-scratch"
+        script = (BOOT / "files" / "fetch-administrator-lakebase.sh").read_text()
+        script = script.replace("/run/ledger-administrator-api", str(scratch)).replace("/run/ledger-administrator", str(memory))
+        script = script.replace("/opt/ledger-api/fetch-secrets.sh", str(stub))
+        runner = tmp_path / f"{name}.sh"
+        runner.write_text(script)
+        runner.chmod(0o755)
+        held = tmp_path / f"{name}-held"
+        held.mkdir()
+        for ref, body in dirs.items():
+            (held / f"{ref}.json").write_text(json.dumps(body))
+        env = {**os.environ, "LEDGER_API_SECRETS_OWNER": me, "WRITER": str(BOOT / "files" / "write-secrets.sh"), "STUB_DIR": str(held)}
+        done = subprocess.run([str(runner), administrator, api], env=env, capture_output=True, text=True)
+        return done, memory, scratch
+
+    admin = {"admin-oauth.json": '{"workspace": "<w>"}', "admin.conn": "host=<h> user=<u> dbname=<d>", "extra": "x"}
+    good = {"admin": admin, "api": {"db-oauth.json": json.dumps({"client_id": app_id, "client_secret": "<s>"})}}
+    done, memory, scratch = run("good", "admin", "api", good)
     assert done.returncode == 0 and done.stdout == "" and done.stderr == ""
-    assert sorted(p.name for p in memory.iterdir()) == ["admin-oauth.json", "admin.conn"]
-    for name in ("admin-oauth.json", "admin.conn"):
-        assert oct((memory / name).stat().st_mode & 0o777) == "0o400"
+    assert sorted(p.name for p in memory.iterdir()) == ["admin-oauth.json", "admin.conn", "role.env"]
+    assert (memory / "role.env").read_text() == f"LEDGER_APPLICATION_ROLE={app_id}\n"
+    for name in ("admin-oauth.json", "admin.conn", "role.env"):
+        assert oct((memory / name).stat().st_mode & 0o777) == "0o400", name
     assert oct(memory.stat().st_mode & 0o777) == "0o700"
+    assert not scratch.exists(), "the copy of the API's sign-in file must be removed"
 
-    half = tmp_path / "half.json"
-    half.write_text(json.dumps({"admin.conn": "host=<h> user=<u> dbname=<d>"}))
-    fresh = tmp_path / "memory2"
-    script2 = runner.read_text().replace(str(memory), str(fresh))
-    runner.write_text(script2)
-    stopped = subprocess.run([str(runner), "ref"], env={**env, "STUB_SECRET": str(half)}, capture_output=True, text=True)
-    assert stopped.returncode != 0
-    assert not (fresh / "admin-oauth.json").exists() and not (fresh / "admin.conn").exists()
+    # A secret without one of the two files writes none of the role and stops.
+    half = {"admin": {"admin.conn": "host=<h> user=<u> dbname=<d>"}, "api": good["api"]}
+    stopped, memory, scratch = run("half", "admin", "api", half)
+    assert stopped.returncode != 0 and not (memory / "role.env").exists() and not scratch.exists()
+
+    # An API sign-in file with no application id, or one that is not a lower-case UUID, stops the step too.
+    for bad in ({}, {"client_id": "Not-An-Id"}, {"client_id": app_id.upper()}):
+        stopped, memory, scratch = run("bad", "admin", "api", {"admin": admin, "api": {"db-oauth.json": json.dumps(bad)}})
+        assert stopped.returncode != 0 and not (memory / "role.env").exists() and not scratch.exists()
+        assert "does not hold an application id" in stopped.stderr and app_id not in stopped.stderr

@@ -116,20 +116,27 @@ locals {
   }) : local.role_environment_role
 
   # A Lakebase cell (K-24bo). The project's administrator is a Databricks service principal, and it signs in
-  # with its own two files, in memory, beside the API's secret (D-29). The sign-in word is set here and not read
-  # from the API's secret. The API's own sign-in file is named so the command can refuse an administrator file
-  # that is the same one. There is no object id file and no sign-in file: the role is the API principal's
-  # application id, passed as application_role.
+  # with its own two files, in memory, beside the API's secret (D-29). The sign-in word is the API secret's own
+  # db-sign-in, which rotate-credentials writes from the cell's manifest (lakebase_oauth), as on every cloud, and
+  # this module never sets it. The API's own sign-in file is named, so the command can refuse an administrator file
+  # that is the same one. The role to make is the API principal's application id. It is not known when the
+  # machine is made, so the fetch script reads it from the API's sign-in file and writes it to role.env, which
+  # the container is given as an environment file.
   lakebase = var.databricks_secret != ""
   role_environment_lakebase = {
     LEDGER_DB_CA_FILE       = local.environment.LEDGER_DB_CA_FILE
-    LEDGER_DB_SIGN_IN       = "lakebase_oauth"
+    LEDGER_DB_SIGN_IN_FILE  = local.environment.LEDGER_DB_SIGN_IN_FILE
     LEDGER_DB_OAUTH_FILE    = local.environment.LEDGER_DB_OAUTH_FILE
     LEDGER_ADMIN_DB_FILE    = "/run/administrator/admin.conn"
     LEDGER_ADMIN_OAUTH_FILE = "/run/administrator/admin-oauth.json"
-    LEDGER_APPLICATION_ROLE = var.application_role
   }
   role_environment = local.lakebase ? local.role_environment_lakebase : local.role_environment_cloud
+  role_arguments = join(" ", concat(
+    [for k, v in local.role_environment : "--env ${k}=${v}"],
+    local.lakebase ? ["--env-file /run/ledger-administrator/role.env"] : [],
+  ))
+  # The fetch script is given the API's sign-in secret as well, to read the application id from.
+  administrator_references = local.lakebase ? "${var.administrator_secret} ${var.databricks_secret}" : var.administrator_secret
 
   # With the step on, the schema step and the API wait for it and do not start if it fails.
   role_lines = var.create_database_role ? "Requires=ledger-api-managed-role.service\nAfter=ledger-api-managed-role.service\n" : ""
@@ -159,8 +166,8 @@ locals {
       image                 = var.image
       login_arguments       = local.login_arguments
       secret_arguments      = local.secret_arguments
-      administrator_secret  = var.administrator_secret
-      environment_arguments = join(" ", [for k, v in local.role_environment : "--env ${k}=${v}"])
+      administrator_secret  = local.administrator_references
+      environment_arguments = local.role_arguments
     }) : ""
     migrate = var.migrate_database ? templatefile("${path.module}/files/ledger-api-migrate.service.tpl", {
       name                  = var.name

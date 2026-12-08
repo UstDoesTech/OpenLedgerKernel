@@ -118,14 +118,9 @@ variable "administrator_secret" {
 }
 
 variable "application_role" {
-  description = "Google Cloud: the IAM database user the infrastructure made for this machine's service account (name@project.iam), which the one-off role step finds and limits (K-24cd). Lakebase: the API service principal's application id, a lower-case UUID, which the step makes the role for (K-24bo). Passed to the step as LEDGER_APPLICATION_ROLE. Empty everywhere else, where the role has its default name. A name, not a credential."
+  description = "Google Cloud only: the IAM database user the infrastructure made for this machine's service account (name@project.iam), which the one-off role step finds and limits (K-24cd). Passed to the step as LEDGER_APPLICATION_ROLE. Empty everywhere else, where the role has its default name. A name, not a credential."
   type        = string
   default     = ""
-
-  validation {
-    condition     = !var.create_database_role || var.databricks_secret == "" || can(regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.application_role))
-    error_message = "A Lakebase cell's role step needs application_role to be the API service principal's application id, in lower case."
-  }
 }
 
 variable "databricks_secret" {
