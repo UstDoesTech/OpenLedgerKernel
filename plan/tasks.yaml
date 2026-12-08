@@ -3805,7 +3805,7 @@ tasks:
   phase: P1
   workstream: I
   size: M
-  status: todo
+  status: done
   depends_on:
   - K-26
   decisions:
@@ -3824,6 +3824,29 @@ tasks:
   refs:
   - docs/runbooks/exposing-the-api-in-aws.md
   - docs/infrastructure.md
+- id: I-06
+  title: Public addresses for the Azure and Google Cloud cells' APIs
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-04
+  decisions:
+  - D-30
+  deliverables:
+  - infra/modules
+  - infra/envs/uk/api
+  - infra/envs/uk/public-name
+  - docs/runbooks/public-name.md
+  acceptance:
+  - The Azure cell and the Google Cloud cell each have a public address for their API, behind the same allow-list and sign-in limits as the AWS front, and it is off until a person sets a name. Shown by tests of the modules and the layer.
+  - The public-name layer reads each address from the api layer's outputs, so no address is typed by hand, and the name answers with every cell that has one. Shown by tests.
+  - The runbook says how to turn each front on and how to take it away.
+  notes: I-04 makes the public name but only the AWS cell has a public address today, so the name answers with one cell, plus any address a person adds in TF_VAR_additional_targets. The name cannot survive the loss of that one cloud until the other two have addresses. I-05 needs this.
+  refs:
+  - docs/runbooks/exposing-the-api-in-aws.md
+  - docs/infrastructure.md
 - id: I-05
   title: Prove the public name through the loss of a whole cloud
   phase: P1
@@ -3832,6 +3855,7 @@ tasks:
   status: todo
   depends_on:
   - I-04
+  - I-06
   - I-03
   decisions:
   - D-30

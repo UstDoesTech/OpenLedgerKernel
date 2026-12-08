@@ -242,6 +242,19 @@ What it does: a reviewed script (`scripts/lakebase_administrator_files.py`) buil
 
 Run it with the `api` layer applied and `create_database_role` on, which makes the empty secret, and before the API machine is replaced. To rotate the administrator's client secret, make a new one in Databricks, update the GitHub secret, then run it again. No run reads the administrator's secret.
 
+## The Cloudflare token (I-04)
+
+The `public-name` layer makes one public name for the API at Cloudflare (decision D-30). Only that layer gets a Cloudflare credential, an API token, and `scripts/cloudflare_credential.py` gives it to the layer named exactly `public-name` and to no other. The token is the secret `CLOUDFLARE_API_TOKEN`, set on the `infra-apply` environment. It is read only by the plan, replan and apply steps of `infra-apply` and by the up and down loops of `infra-environment`, and each runs `tofu` through the script. Without the secret the layer gets nothing, and it makes nothing unless a person has also set a name.
+
+| Secret | What it is |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | An API token limited to this account and this zone. Give it only what it needs to make a load balancer, its monitor and its pools. Check the permission names on Cloudflare's token screen. |
+| `TF_VAR_public_name` | The public name as a full host name inside the zone. Empty means no name. |
+| `TF_VAR_cloudflare_account_id`, `TF_VAR_cloudflare_zone_id` | The ids of the account and the zone. They name things and are not credentials. |
+| `TF_VAR_additional_targets` | Optional. A JSON map of a cell's name to the host name its API answers on, for a cell whose public address no layer makes yet. The AWS cell's load balancer is read from the `api` layer. |
+
+Cloudflare's load balancing must be turned on for the account first. It is a paid feature, so the name costs money for as long as it exists. The token is never a variable, a value in a layer, an output or a log line. Rotate it at least every ninety days and whenever someone who could read the environment's secrets leaves: make a new token, set it, run a plan, then delete the old one. The runbook is [Putting one public name in front of the cells](runbooks/public-name.md).
+
 ## The Databricks account-level credential
 
 The workspace layers make Databricks workspaces, so their provider needs an account-level credential. Only six layers get one: `workspace-aws`, `workspace-azure`, `lakebase-aws`, `lakebase-azure`, `lakebase-access-aws` and `lakebase-access-azure`, and each gets the credential of its own cloud only. The first makes the workspace, the second makes the Lakebase project inside it, and the third makes the principal and its permission after the API machine exists. If none of a cloud's three secrets is set, those layers get nothing and make nothing, which is right for an environment whose cell in that cloud is not Lakebase. A layer with only some of them set fails before `tofu` runs. `scripts/databricks_credential.py` runs `tofu plan` and `tofu apply` for those layers with the credential of the layer's own cloud in their environment, and nowhere else. It writes no file and prints nothing. Any other layer gets nothing, even when the secrets exist. `infra-apply` and the two loops of `infra-environment` (Up and Down, S-09) read it, and nowhere else. In `infra-environment` the six secrets are named, one by one, on the two steps that work through the layers; each plan, apply and destroy goes through the script with the layer's name, and `init` and `show` run without it. So one approval at the start of Up carries the workspace layers along with the rest.

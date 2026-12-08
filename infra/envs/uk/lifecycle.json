@@ -13,6 +13,7 @@
     "lakebase-azure",
     "cells",
     "api",
+    "public-name",
     "lakebase-access-aws",
     "lakebase-access-azure",
     "authority",
