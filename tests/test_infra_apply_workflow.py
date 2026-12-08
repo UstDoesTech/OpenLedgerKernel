@@ -22,6 +22,9 @@ IDENTIFYING = {
     # (tests/test_databricks_credential.py checks where it may be read).
     "DATABRICKS_AWS_HOST", "DATABRICKS_AWS_CLIENT_ID", "DATABRICKS_AWS_OAUTH_SECRET",
     "DATABRICKS_AZURE_HOST", "DATABRICKS_AZURE_CLIENT_ID", "DATABRICKS_AZURE_OAUTH_SECRET",
+    # I-04: the Cloudflare token for the public name, read by the plan and apply steps only and given to one
+    # layer by scripts/cloudflare_credential.py (tests/test_public_name.py checks where it may be read).
+    "CLOUDFLARE_API_TOKEN",
 }
 # The only variables: public anyway (infra/geos.json and the docs).
 PLAIN_VARIABLES = {"AWS_REGION", "TOFU_STATE_KEY_NAME"}

@@ -124,9 +124,10 @@ def test_only_the_plan_and_apply_steps_get_the_secrets_and_each_runs_tofu_throug
                 continue
             seen.add(step["name"])
             assert used == set(SECRETS), step["name"]
-            assert set(step["env"]) == {f"DBX_{c}_{n}" for c in ("AWS", "AZURE") for n in ("HOST", "CLIENT_ID", "OAUTH_SECRET")}
+            # The Cloudflare token (I-04) is the one other credential these steps hold, and it too goes through a script.
+            assert set(step["env"]) == {f"DBX_{c}_{n}" for c in ("AWS", "AZURE") for n in ("HOST", "CLIENT_ID", "OAUTH_SECRET")} | {"CF_API_TOKEN"}
             tofu = [l for l in step["run"].splitlines() if re.search(r"\btofu\b.* (plan|apply) ", l) and "show" not in l]
-            assert tofu and all('databricks_credential.py "$INPUT_LAYER" -- tofu' in l and l.strip().startswith("scripts/quiet.sh ") for l in tofu), step["name"]
+            assert tofu and all('databricks_credential.py "$INPUT_LAYER" -- tofu' in l and 'cloudflare_credential.py "$INPUT_LAYER" -- python3 -I scripts/databricks_credential.py' in l and l.strip().startswith("scripts/quiet.sh ") for l in tofu), step["name"]
     assert seen == set(WRAPPED)
 
 
@@ -142,7 +143,7 @@ def test_infra_environment_gives_the_six_secrets_to_its_up_and_down_loops_and_no
     found = loop_steps()
     assert sorted((job, step["name"]) for job, step in found) == [("down", "Work through the environment in reverse"), ("up", "Work through the environment")]
     for _, step in found:
-        assert set(step["env"]) == SIX
+        assert set(step["env"]) == SIX | {"CF_API_TOKEN"}
         assert set(re.findall(r"secrets\.(DATABRICKS_[A-Z_]+)", yaml.safe_dump(step))) == set(SECRETS)
 
 
@@ -152,6 +153,7 @@ def test_every_plan_apply_and_destroy_in_the_loops_goes_through_the_script_with_
         assert len(calls) >= 2, "the loop must plan and apply"
         for line in calls:
             assert line.strip().startswith("scripts/quiet.sh ") and 'python3 -I scripts/databricks_credential.py "$name" -- tofu' in line, line
+            assert 'python3 -I scripts/cloudflare_credential.py "$name" -- python3 -I scripts/databricks_credential.py' in line, line
         # Initialise and show do not configure a provider, so they run without the credential.
         for line in step["run"].splitlines():
             if re.search(r"\btofu\b.* init ", line):

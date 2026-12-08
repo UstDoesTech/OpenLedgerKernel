@@ -60,8 +60,8 @@ def test_uk_has_its_first_layers():
 
 # The registries layer makes repositories only, before anything that needs a network. The authority
 # layer makes a key and a secret in AWS and needs no network. The identities layer reads other layers' outputs only. The workspace-aws layer makes a Databricks workspace in the
-# account and reads the private-access layer's endpoint ids, so it needs no network of its own.
-NO_NETWORK = {"network", "registries", "authority", "identities", "workspace-aws", "lakebase-aws", "lakebase-azure", "lakebase-access-aws", "lakebase-access-azure"}
+# account and reads the private-access layer's endpoint ids, so it needs no network of its own. The public-name layer makes one name at Cloudflare from the api layer's outputs.
+NO_NETWORK = {"network", "registries", "authority", "identities", "workspace-aws", "lakebase-aws", "lakebase-azure", "lakebase-access-aws", "lakebase-access-azure", "public-name"}
 
 
 @pytest.mark.parametrize("layer", [l for l in layers() if l.name not in NO_NETWORK], ids=lambda p: f"{p.parent.name}/{p.name}")

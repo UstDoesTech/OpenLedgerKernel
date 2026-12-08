@@ -26,7 +26,7 @@ name: infra-environment
 #   job's log and summary hold layer names, counts and nothing else.
 # - No cloud secret is stored in GitHub. Each cloud trusts GitHub's identity token. The one exception is the
 #   Databricks account credential (S-08, S-09): the two steps that work through the layers name its six
-#   secrets, and each plan, apply and destroy goes through scripts/databricks_credential.py, which gives
+#   secrets, and each plan, apply and destroy goes through scripts/cloudflare_credential.py and scripts/databricks_credential.py, which give
 #   it to a layer named workspace-aws or workspace-azure and to no other.
 # - "down" destroys the layers in reverse order. It works only on an environment that lifecycle.json marks
 #   disposable, only when the person types the environment's name as the confirmation, and only after
@@ -210,6 +210,7 @@ jobs:
           DBX_AZURE_HOST: ${{ secrets.DATABRICKS_AZURE_HOST }}
           DBX_AZURE_CLIENT_ID: ${{ secrets.DATABRICKS_AZURE_CLIENT_ID }}
           DBX_AZURE_OAUTH_SECRET: ${{ secrets.DATABRICKS_AZURE_OAUTH_SECRET }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           python3 scripts/environment_sequence.py "$INPUT_ENV" > "$RUNNER_TEMP/sequence.txt"
@@ -224,7 +225,7 @@ jobs:
               cp "$RUNNER_TEMP/base.hcl" "$RUNNER_TEMP/backend.hcl"
               printf '%s = "%s/%s"\n' "$STATE_KEY_NAME" "$INPUT_ENV" "$name" >> "$RUNNER_TEMP/backend.hcl"
               scripts/quiet.sh "init-$name" tofu -chdir="$ROOT" init -no-color -input=false -reconfigure -backend-config="$RUNNER_TEMP/backend.hcl"
-              scripts/quiet.sh "plan-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan"
+              scripts/quiet.sh "plan-$name" python3 -I scripts/cloudflare_credential.py "$name" -- python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan"
               scripts/quiet.sh "plan-text-$name" bash -c 'tofu -chdir="$ROOT" show -no-color "$RUNNER_TEMP/tfplan" > "$LOG_DIR/plan-'"$name"'.txt"'
               scripts/quiet.sh "plan-json-$name" bash -c 'tofu -chdir="$ROOT" show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"'
               set +e
@@ -234,7 +235,7 @@ jobs:
               rm -f "$RUNNER_TEMP/plan.json"
               case "$rc" in
                 0)
-                  scripts/quiet.sh "apply-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
+                  scripts/quiet.sh "apply-$name" python3 -I scripts/cloudflare_credential.py "$name" -- python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
                   echo "- layer \`$name\`: applied. $counts" >> "$GITHUB_STEP_SUMMARY"
                   echo "Layer $name applied. $counts"
                   ;;
@@ -373,6 +374,7 @@ jobs:
           # secret. A secret that is not set is left out. Down must pass what Up passes, or a layer's
           # plan differs between them. A test keeps this list the same as the variables of the layers:
           # add an entry when a layer gains a variable.
+          TF_VAR_additional_targets: ${{ secrets.TF_VAR_additional_targets }}
           TF_VAR_administrator_ssh_public_key: ${{ secrets.TF_VAR_administrator_ssh_public_key }}
           TF_VAR_azure_administrator_name: ${{ secrets.TF_VAR_azure_administrator_name }}
           TF_VAR_azure_administrator_object_id: ${{ secrets.TF_VAR_azure_administrator_object_id }}
@@ -382,6 +384,8 @@ jobs:
           TF_VAR_cell_kinds: ${{ secrets.TF_VAR_cell_kinds }}
           TF_VAR_certificate_validated: ${{ secrets.TF_VAR_certificate_validated }}
           TF_VAR_client_cidrs: ${{ secrets.TF_VAR_client_cidrs }}
+          TF_VAR_cloudflare_account_id: ${{ secrets.TF_VAR_cloudflare_account_id }}
+          TF_VAR_cloudflare_zone_id: ${{ secrets.TF_VAR_cloudflare_zone_id }}
           TF_VAR_control_plane: ${{ secrets.TF_VAR_control_plane }}
           TF_VAR_create_database_role: ${{ secrets.TF_VAR_create_database_role }}
           TF_VAR_databricks_account_id: ${{ secrets.TF_VAR_databricks_account_id }}
@@ -398,6 +402,7 @@ jobs:
           TF_VAR_migrate_database: ${{ secrets.TF_VAR_migrate_database }}
           TF_VAR_oidc_subject_prefix: ${{ secrets.TF_VAR_oidc_subject_prefix }}
           TF_VAR_open_to_internet: ${{ secrets.TF_VAR_open_to_internet }}
+          TF_VAR_public_name: ${{ secrets.TF_VAR_public_name }}
           TF_VAR_owner_email: ${{ secrets.TF_VAR_owner_email }}
           TF_VAR_plan_store: ${{ secrets.TF_VAR_plan_store }}
           TF_VAR_plan_store_encryption_arn: ${{ secrets.TF_VAR_plan_store_encryption_arn }}
@@ -431,6 +436,7 @@ jobs:
           DBX_AZURE_HOST: ${{ secrets.DATABRICKS_AZURE_HOST }}
           DBX_AZURE_CLIENT_ID: ${{ secrets.DATABRICKS_AZURE_CLIENT_ID }}
           DBX_AZURE_OAUTH_SECRET: ${{ secrets.DATABRICKS_AZURE_OAUTH_SECRET }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           set -euo pipefail
           python3 scripts/environment_sequence.py --down "$INPUT_ENV" > "$RUNNER_TEMP/sequence.txt"
@@ -461,7 +467,7 @@ jobs:
             [ "$has" -eq 0 ] || exit 1
             # First check that the state matches the code. A protection that is still on (it was made
             # before the environment was marked disposable) would block the destroy half way.
-            scripts/quiet.sh "current-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan"
+            scripts/quiet.sh "current-$name" python3 -I scripts/cloudflare_credential.py "$name" -- python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" plan -no-color -input=false -out="$RUNNER_TEMP/tfplan"
             scripts/quiet.sh "current-json-$name" bash -c 'tofu -chdir="$ROOT" show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"'
             set +e
             counts=$(python3 scripts/plan_gate.py --current "$RUNNER_TEMP/plan.json")
@@ -477,7 +483,7 @@ jobs:
               align=$?
               set -e
               if [ "$align" -eq 0 ]; then
-                scripts/quiet.sh "align-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
+                scripts/quiet.sh "align-$name" python3 -I scripts/cloudflare_credential.py "$name" -- python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
                 echo "- layer \`$name\`: brought into line first, in place only. $counts" >> "$GITHUB_STEP_SUMMARY"
                 echo "Layer $name was brought into line first, in place only. $counts"
                 rc=0
@@ -502,7 +508,7 @@ jobs:
               echo "::error::Layer $name does not match its code, so Down stopped before destroying it. $counts Run this workflow with up to bring it into line, then run down again."
               exit 1
             fi
-            scripts/quiet.sh "destroy-plan-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" plan -destroy -no-color -input=false -out="$RUNNER_TEMP/tfplan"
+            scripts/quiet.sh "destroy-plan-$name" python3 -I scripts/cloudflare_credential.py "$name" -- python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" plan -destroy -no-color -input=false -out="$RUNNER_TEMP/tfplan"
             scripts/quiet.sh "destroy-text-$name" bash -c 'tofu -chdir="$ROOT" show -no-color "$RUNNER_TEMP/tfplan" > "$LOG_DIR/destroy-'"$name"'.txt"'
             scripts/quiet.sh "destroy-json-$name" bash -c 'tofu -chdir="$ROOT" show -json "$RUNNER_TEMP/tfplan" > "$RUNNER_TEMP/plan.json"'
             set +e
@@ -512,7 +518,7 @@ jobs:
             rm -f "$RUNNER_TEMP/plan.json"
             case "$rc" in
               0)
-                scripts/quiet.sh "destroy-$name" python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
+                scripts/quiet.sh "destroy-$name" python3 -I scripts/cloudflare_credential.py "$name" -- python3 -I scripts/databricks_credential.py "$name" -- tofu -chdir="$ROOT" apply -no-color -input=false "$RUNNER_TEMP/tfplan"
                 echo "- layer \`$name\`: destroyed. $counts" >> "$GITHUB_STEP_SUMMARY"
                 echo "Layer $name destroyed. $counts"
                 ;;
