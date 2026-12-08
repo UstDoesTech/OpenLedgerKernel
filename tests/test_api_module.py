@@ -56,7 +56,8 @@ def test_outputs_are_references_and_never_a_secret(cloud):
     # Both also name the secret a Lakebase cell's Databricks sign-in is kept in (K-24bd): a name, never a value.
     # Google Cloud names the IAM database user of its service account on a managed cell (K-24bc): a name.
     # Azure names the one database principal of its machine's identity on a managed cell (K-24bb): ids and a role name.
-    identity = {"gcp": {"database_user"}, "aws": {"machine_role_arn", "machine_role_name", "databricks_secret_name"}, "azure": {"machine_principal_id", "machine_tenant_id", "secret_role_definition_id", "databricks_secret_name", "database_principal"}}.get(cloud, set())
+    # Google Cloud also gives the machine's link, zone and service account, for the load balancer in front (I-06a): links and an email, never a credential.
+    identity = {"gcp": {"database_user", "instance_self_link", "zone", "service_account_email"}, "aws": {"machine_role_arn", "machine_role_name", "databricks_secret_name"}, "azure": {"machine_principal_id", "machine_tenant_id", "secret_role_definition_id", "databricks_secret_name", "database_principal"}}.get(cloud, set())
     expected = {"address", "secret_ref", "secret_files", "tls_terminates"} | ({"instance_id"} if cloud == "aws" else set()) | identity
     assert set(re.findall(r'^output "(\w+)"', text, re.M)) == expected
 
