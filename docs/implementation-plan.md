@@ -64,6 +64,7 @@ These are human decisions. A task that lists one can still be built up to its in
 | **D-27** How a whole environment is stood up and torn down | Decided | Accepted as proposed. A person approves once, at the start of Up, after reading the list of layers, and not once for each layer. Down keeps its own approval and the typed environment name. (Ust Oldfield, 2026-12-03) | None |
 | **D-28** Whether a Lakebase cell may sign in with a client secret when federation of the machine's identity is not allowed | Decided | A state exception, for this case only. When federation is not allowed, the principals module makes a client secret and keeps it in a secret of its own that only the API machine may read. The secret is in OpenTofu's state, which is encrypted and readable only by the people and workflows that already hold the state. It is never an output, a variable or a log line, and federation stays the default and the preferred path. No other secret may be put in state. (Ust Oldfield, 2026-12-04) | None |
 | **D-29** Who signs in as a Lakebase project's administrator for the one-off role step, and where that sign-in lives | Decided | The project's administrator is a Databricks service principal, kept apart from the API's. Its credentials are held in GitHub secrets, in the same environment and in the same way as any other service principal's credentials (see docs/credentialed-workflows.md). They are never in OpenTofu state, an output, a variable or a log line, so D-28's state exception is not widened. Federation stays the preferred path where the account allows it. How the credentials reach the one-off unit at run time is not decided here and is recorded in K-24bo. (Ust Oldfield, 2026-12-08) | None |
+| **D-30** How a caller reaches the right cell | Decided | Decided 2026-12-08 by the owner. A caller uses one public name and never needs to know which cloud it reaches. The name is answered by health-checked DNS at Cloudflare, set to DNS only so each client address stays visible to the allow-list and the sign-in limits. Any cell may take a request. A cell that gets a command for an account it does not own forwards it to the home cell over the site-to-site links and relays the reply, and 421 wrong_home stays as the answer when the home cell cannot be reached directly. The name keeps working with any one whole cloud down: sign-in and reads are served by the remaining cells, and commands for accounts homed on the failed cloud follow the existing failover rules (accepted, then 503 home_unavailable). Forwarding keeps the tenant from the token, the idempotency key and the simulation hash unchanged. Each cell can check a token on its own. | None |
 <!-- /generated:decisions -->
 
 ## Tasks
@@ -71,7 +72,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-155 of 161 tasks done.
+155 of 164 tasks done.
 
 ```mermaid
 flowchart LR
@@ -232,6 +233,9 @@ flowchart LR
   I_01f["I-01f<br/>Apply the infrastructure to the three UK accounts"]
   I_02["I-02<br/>Region-to-region latency measurement"]
   I_03["I-03<br/>Failover drills on the UK clouds"]
+  K_26["K-26<br/>Forward a command for an account the cell does not own to its home cell"]
+  I_04["I-04<br/>One health-checked public name for the API, answered at Cloudflare"]
+  I_05["I-05<br/>Prove the public name through the loss of a whole cloud"]
   GATE_1{{"GATE-1<br/>Gate 1: stable open kernel"}}
   S_04["S-04<br/>Apache-2.0 licence for the repository"]
   S_05["S-05<br/>Publish the kernel and infrastructure to OpenLedgerKernel"]
@@ -471,6 +475,12 @@ flowchart LR
   I_01f --> I_03
   T_01 --> I_03
   C_02 --> I_03
+  K_25 --> K_26
+  C_02 --> K_26
+  K_26 --> I_04
+  I_04 --> I_05
+  I_03 --> I_05
+  I_05 --> GATE_1
   T_03 --> GATE_1
   I_02 --> GATE_1
   I_03 --> GATE_1
@@ -646,7 +656,10 @@ flowchart LR
 | **I-01f** Apply the infrastructure to the three UK accounts | Infrastructure | I-01e, I-01l | None | S | Human | To do |
 | **I-02** Region-to-region latency measurement | Infrastructure | I-01f, K-04, R-03 | D-14 | S | Agent | To do |
 | **I-03** Failover drills on the UK clouds | Infrastructure | I-01f, T-01, C-02 | None | M | Agent | To do |
-| **GATE-1** Gate 1: stable open kernel | Gates | T-03, I-02, I-03, K-11, K-12, K-13, K-14, K-15, K-16, K-17 | None | S | Human | To do |
+| **K-26** Forward a command for an account the cell does not own to its home cell | Ledger kernel | K-25, C-02 | D-30 | M | Agent | To do |
+| **I-04** One health-checked public name for the API, answered at Cloudflare | Infrastructure | K-26 | D-30 | M | Agent | To do |
+| **I-05** Prove the public name through the loss of a whole cloud | Infrastructure | I-04, I-03 | D-30 | S | Agent | To do |
+| **GATE-1** Gate 1: stable open kernel | Gates | I-05, T-03, I-02, I-03, K-11, K-12, K-13, K-14, K-15, K-16, K-17 | None | S | Human | To do |
 | **S-04** Apache-2.0 licence for the repository | Security and compliance | None | None | S | Agent | Done |
 | **S-05** Publish the kernel and infrastructure to OpenLedgerKernel | Security and compliance | S-04 | None | M | Agent | Done |
 | **S-07** Credentialed workflows for the public repository | Security and compliance | S-05 | D-16 | M | Agent | Done |
