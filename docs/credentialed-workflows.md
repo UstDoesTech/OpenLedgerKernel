@@ -1,6 +1,6 @@
 # Credentialed workflows
 
-Three workflows hold cloud access: `infra-apply` plans and applies one layer of one environment, `publish-images` copies a pinned container image into the three clouds' private registries, and `rotate-credentials` issues and rotates each API machine's certificates and cell credentials. Applying by hand, as in [`infrastructure.md`](infrastructure.md), still works. Use one or the other for a layer, never both at once.
+Four workflows hold cloud access: `infra-apply` plans and applies one layer of one environment, `publish-images` copies a pinned container image into the three clouds' private registries, `rotate-credentials` issues and rotates each API machine's certificates and cell credentials, and `lakebase-administrator` writes a Lakebase project's administrator credentials into the cell's cloud secret. Applying by hand, as in [`infrastructure.md`](infrastructure.md), still works. Use one or the other for a layer, never both at once.
 
 ## Why this repository needs more care
 
@@ -220,6 +220,27 @@ A managed cell's API signs in as its machine's identity, so its database needs o
 - **Running it again** changes nothing, and puts right a password or a power that has crept in. PostgreSQL lets a role change its own password, so the database cannot forbid that. On RDS, `rds_iam` membership makes the service refuse password sign-in for the role.
 - **What it prints.** One line of counts, `managed role: statements run: 10, failed: 0`. A failure names the step, never the database's own words, a host, a role or a token.
 - **What is not built yet.** The workflow that runs it with the administrator's secret and an approval, and a boot unit that makes the administrator's token on Azure and Google Cloud. Until then a person runs the command by hand for those two. Lakebase is made by `ledger-api managed-role` (K-24bj). The Azure step is proved against a stand-in for Entra's function and the Google Cloud step against a pre-made role, so the first run on a real Azure or Google Cloud server is the first proof of those two ties.
+
+### 8. Carrying a Lakebase administrator's credentials (`lakebase-administrator`, K-24bs)
+
+A Lakebase cell's one-off role step signs in as the project's administrator, a Databricks service principal apart from the API's (decision D-29). The step reads two files from a cloud secret that the `api` layer made empty. This workflow fills that secret from the environment's GitHub secrets, so nothing is copied by hand. It is `workflow_dispatch` only, runs from `main` for the repository's owner, and waits for a person to approve the `rotate-credentials` environment. It shares that environment, and so signs in as the rotation identity, by a person's decision on 2026-12-08. That identity may write the administrator's secret and may not read it (K-24bt). An agent never dispatches it.
+
+Put these as **secrets** of the `rotate-credentials` environment. They are credentials or they identify the project, so none is a variable:
+
+| Secret | Value |
+| --- | --- |
+| `LAKEBASE_ADMIN_WORKSPACE` | The Databricks workspace address, `https://` and no path. |
+| `LAKEBASE_ADMIN_CLIENT_ID` | The administrator service principal's application id, in lower case. |
+| `LAKEBASE_ADMIN_CLIENT_SECRET` | Its client secret, made with the all-APIs scope at the Read and Write level. Leave it out to sign in by federation instead. |
+| `LAKEBASE_ADMIN_FEDERATION_IDENTITY`, `LAKEBASE_ADMIN_FEDERATION_AUDIENCE` | Only without a client secret: the machine identity word and the federation audience. |
+| `LAKEBASE_ADMIN_ENDPOINT` | `projects/<project>/branches/<branch>/endpoints/<endpoint>`. |
+| `LAKEBASE_ADMIN_CONN` | One connection line with no password: `host=... port=5432 user=<the application id> dbname=databricks_postgres sslmode=require`. |
+| `LAKEBASE_ADMIN_AWS_SECRET` | The AWS secret to write: `<machine name>/databricks-administrator`, or its ARN. Needed for `cloud` set to `aws`. |
+| `LAKEBASE_ADMIN_AZURE_SECRET` | The Key Vault secret to write: `<machine name>-databricks-administrator`. Needed for `cloud` set to `azure`. The vault settings are the rotation's own. |
+
+What it does: a reviewed script (`scripts/lakebase_administrator_files.py`) builds the two files on the runner from those secrets, before any cloud sign-in, and refuses a workspace that is not `https`, an id that is not a lower-case application id, an endpoint of the wrong shape, a connection line that holds a password or does not name the administrator's id as its user, and a missing entry. Then the cloud's own tool writes both as one new version of the secret. The run prints one line of counts, the cloud tool's output goes to a log file kept in the plan store, and the file on the runner is removed even after a failure. It reads nothing back.
+
+Run it with the `api` layer applied and `create_database_role` on, which makes the empty secret, and before the API machine is replaced. To rotate the administrator's client secret, make a new one in Databricks, update the GitHub secret, then run it again. No run reads the administrator's secret.
 
 ## The Databricks account-level credential
 

@@ -21,4 +21,5 @@
 /scripts/proving_power.sh         @UstDoesTech
 /scripts/rotation_manifest.py        @UstDoesTech
 /scripts/fetch_database_ca.py        @UstDoesTech
+/scripts/lakebase_administrator_files.py @UstDoesTech
 /crates/pki/                      @UstDoesTech
