@@ -161,6 +161,10 @@ decisions:
   status: decided
   proposed: One public name that answers with the healthy cells, and any cell that gets a command for an account it does not own forwards it to the home cell.
   outcome: 'Decided 2026-12-08 by the owner. A caller uses one public name and never needs to know which cloud it reaches. The name is answered by health-checked DNS at Cloudflare, set to DNS only so each client address stays visible to the allow-list and the sign-in limits. Any cell may take a request. A cell that gets a command for an account it does not own forwards it to the home cell over the site-to-site links and relays the reply, and 421 wrong_home stays as the answer when the home cell cannot be reached directly. The name keeps working with any one whole cloud down: sign-in and reads are served by the remaining cells, and commands for accounts homed on the failed cloud follow the existing failover rules (accepted, then 503 home_unavailable). Forwarding keeps the tenant from the token, the idempotency key and the simulation hash unchanged. Each cell can check a token on its own.'
+- id: D-31
+  title: Where the Azure front gets its public certificate
+  status: open
+  proposed: The Azure front is an Application Gateway with a web application firewall. It reads its certificate from a Key Vault secret that a person puts there, so the Azure cell works with any certificate authority. Renewing it is a task of its own once the first one is in place.
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -3824,8 +3828,8 @@ tasks:
   refs:
   - docs/runbooks/exposing-the-api-in-aws.md
   - docs/infrastructure.md
-- id: I-06
-  title: Public addresses for the Azure and Google Cloud cells' APIs
+- id: I-06a
+  title: A public address for the Google Cloud cell's API, read by the public name
   phase: P1
   workstream: I
   size: M
@@ -3840,10 +3844,34 @@ tasks:
   - infra/envs/uk/public-name
   - docs/runbooks/public-name.md
   acceptance:
-  - The Azure cell and the Google Cloud cell each have a public address for their API, behind the same allow-list and sign-in limits as the AWS front, and it is off until a person sets a name. Shown by tests of the modules and the layer.
-  - The public-name layer reads each address from the api layer's outputs, so no address is typed by hand, and the name answers with every cell that has one. Shown by tests.
-  - The runbook says how to turn each front on and how to take it away.
-  notes: I-04 makes the public name but only the AWS cell has a public address today, so the name answers with one cell, plus any address a person adds in TF_VAR_additional_targets. The name cannot survive the loss of that one cloud until the other two have addresses. I-05 needs this.
+  - The Google Cloud cell has a public address for its API, behind an allow-list and a rate limit for each address, with the API told which ranges are the front's so each address keeps its own sign-in limit. It is off until a person sets a name. Shown by tests of the module and the layer.
+  - The public-name layer reads that address from the api layer's outputs, so none is typed by hand, and the name answers with every cell that has one. Shown by tests.
+  - The runbook says how to turn the front on and how to take it away.
+  notes: I-04 makes the public name but only the AWS cell has a public address today. This gives the second cloud one. The name cannot survive the loss of a cloud until I-06b gives the third one.
+  refs:
+  - docs/runbooks/exposing-the-api-in-aws.md
+  - docs/infrastructure.md
+- id: I-06b
+  title: A public address for the Azure cell's API, read by the public name
+  phase: P1
+  workstream: I
+  size: M
+  status: todo
+  depends_on:
+  - I-06a
+  decisions:
+  - D-30
+  - D-31
+  deliverables:
+  - infra/modules
+  - infra/envs/uk/api
+  - infra/envs/uk/public-name
+  - docs/runbooks/public-name.md
+  acceptance:
+  - The Azure cell has a public address for its API, behind an allow-list and a rate limit for each address, with the API told which ranges are the front's so each address keeps its own sign-in limit. It is off until a person sets a name. Shown by tests of the module and the layer.
+  - The public-name layer reads that address from the api layer's outputs, so none is typed by hand, and the name answers with all three cells. Shown by tests.
+  - The runbook says how to turn the front on and how to take it away.
+  notes: Where the certificate comes from is D-31. While it is open, build the front to read a certificate from a Key Vault secret, which is the proposed default, and nothing more.
   refs:
   - docs/runbooks/exposing-the-api-in-aws.md
   - docs/infrastructure.md
@@ -3855,7 +3883,7 @@ tasks:
   status: todo
   depends_on:
   - I-04
-  - I-06
+  - I-06b
   - I-03
   decisions:
   - D-30
