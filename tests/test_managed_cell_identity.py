@@ -385,3 +385,5 @@ def test_the_scope_is_documented_and_names_what_a_person_still_has_to_find():
     text = (ROOT / "docs" / "lakebase-fit.md").read_text()
     section = text.split("## The scope of the sign-in", 1)[1].split("\n## ", 1)[0]
     assert "`scope`" in section and "all-apis" in section and "K-24bq" in section
+    # The narrowest scope is named, with the call it covers.
+    assert "The narrowest scope is `postgres`" in section and "/api/2.0/postgres/credentials" in section
