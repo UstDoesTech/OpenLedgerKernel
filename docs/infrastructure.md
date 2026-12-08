@@ -80,7 +80,16 @@ Order: apply `cells` and `api` (the machine starts and waits for the secret), th
 
 `ledger-api managed-role` now also makes a Lakebase cell's application role, when the cell signs in as `lakebase_oauth`. The role is the service principal's application id, made by Databricks' own `databricks_create_role` function, which creates a role with LOGIN only. The step gives it the ledger's schema and nothing else: no superuser, no membership of `databricks_superuser` (a run takes it away if it finds it), no other schema. Run again, it changes nothing.
 
-It signs in as the project's administrator with a short-lived token, from that administrator's own service principal file, `LEDGER_ADMIN_OAUTH_FILE`. The token stays in memory for the run. The step refuses to run if that file is the API's own `LEDGER_DB_OAUTH_FILE`, so the administrator's credential can never be what the API reads. `LEDGER_APPLICATION_ROLE` must be set to the application id. A person runs the step by hand: no boot unit runs it for Lakebase yet. Whether the administrator may call the function on a real project is checked by a person before this is relied on.
+It signs in as the project's administrator with a short-lived token, from that administrator's own service principal file, `LEDGER_ADMIN_OAUTH_FILE`. The token stays in memory for the run. The step refuses to run if that file is the API's own `LEDGER_DB_OAUTH_FILE`, so the administrator's credential can never be what the API reads. `LEDGER_APPLICATION_ROLE` must be set to the application id. A person runs the step by hand: no boot unit runs it for Lakebase yet.
+
+**Checked on a real project (2026-12-08).** A person ran the step against a throwaway Lakebase project with a public endpoint, from a developer's Linux machine, with an administrator service principal and the API's own, each with a client secret. The administrator could call the function. Two runs each sent 10 statements, and none failed. A check then showed the role can log in, is not a superuser, is not in `databricks_superuser` and owns the `ledger` schema. `ledger-api migrate` run as the API principal brought the schema to version 8, and a second run applied none. The run also found four gaps:
+
+- A role that the project permission had already made, before any step ran and in the Databricks superuser group, was skipped by the step and then refused when the step limited it, because the administrator did not make it. Deleting that role by hand and running the step again made one that passed.
+- A client secret made at the read level was refused, because the service always asks for the `all-apis` scope.
+- A slow name lookup of about five seconds made every token call exceed its five second limit, so a good answer was reported as no answer.
+- No boot unit makes the role from inside the network, which a project behind Private Link needs.
+
+Not yet checked: waking after scale to zero, a connection ending while the API runs, a first entry through the API, signing in by federation, and a project behind Private Link.
 
 ### What a credentials run writes for a Lakebase cell (K-24bm)
 
