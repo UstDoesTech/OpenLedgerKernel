@@ -3794,7 +3794,7 @@ tasks:
   - A command, and a read that asks for consistency=home, that reaches a cell which is not the account's home is sent to the home cell and its reply is returned unchanged. The caller sees no 421. Shown by a test against three real Postgres nodes and etcd.
   - The forwarded request keeps the tenant from the token, the idempotency key and the simulation hash. The same key sent to two cells commits once, and a changed body under the same key is refused as before. Shown by tests.
   - Forwarding uses the internal listener with mutual TLS and a tenant never crosses to a cell it does not own, shown by tests.
-  - When the home cell cannot be reached directly the answer is 421 wrong_home naming the home, and during a failover it is accepted or 503 home_unavailable as the API design says. A request is forwarded once and never again, so two cells cannot loop. Shown by tests.
+  - When the home cell does not answer, the reply is 503 home_unavailable, which the caller may retry with the same key. A cell that has no way to call the home answers as before, and never names the home of an account it has not confirmed is the caller's. A request is forwarded once and never again, so two cells cannot loop. Shown by tests. Queueing a command as accepted during a failover is not part of this task.
   - A cell checks a token by itself, so sign-in and reads work with the other clouds down. Shown by a test.
   notes: The design gives callers 421 and leaves them to resend. D-30 makes forwarding the default so a caller needs only one address. It adds a hop to a command, so I-02 measures it against the latency budget (D-14). It changes how requests cross tenants and cells, so it needs a person's review.
   refs:
