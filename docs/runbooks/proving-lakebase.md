@@ -161,7 +161,7 @@ With the API running and step 7 passing, end the connection from the project's s
 
 If the API cannot sign in again within its lease, it stops and says it "lost the connection to the cell's database and could not sign in again within the lease".
 
-**Not yet run against Lakebase.** K-24bk proves the recovery with a simulated token source. Nobody has watched it on a real project. The Lakebase module for a real cell sets scale to zero off, so this check shows the same recovery by a different route.
+**Not yet run against Lakebase.** K-24bk proves the recovery with a simulated token source. Nobody has watched it on a real project. The Lakebase module for a real cell sets scale to zero off, so this check shows the same recovery by a different route. Waking after scale to zero is a different check. It was run on 2026-12-08 and passed, and `docs/infrastructure.md` records it.
 
 ## 9. Delete everything
 
