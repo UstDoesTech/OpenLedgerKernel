@@ -18,7 +18,8 @@ use ledger_store::cross_cell::{self, Transfer};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::app::{AppState, ensure_prepared, in_transit_pair};
+use crate::app::{AppState, Forwarded, ensure_prepared, in_transit_pair, router};
+use crate::auth::Principal;
 use crate::error::ApiError;
 
 /// Every operation of the internal listener, as a method and a path. A test holds this list and
@@ -27,6 +28,7 @@ pub const INTERNAL_ROUTES: &[(&str, &str)] = &[
     ("get", "/internal/v1/accounts/{accountId}"),
     ("post", "/internal/v1/transfers/prepare"),
     ("post", "/internal/v1/transfers/receive"),
+    ("post", "/internal/v1/forward"),
 ];
 
 /// The internal routes.
@@ -35,6 +37,7 @@ pub fn internal_router<C: ControlPlane + 'static>(state: AppState<C>) -> Router 
         .route("/internal/v1/accounts/{account_id}", get(account::<C>))
         .route("/internal/v1/transfers/prepare", post(prepare::<C>))
         .route("/internal/v1/transfers/receive", post(receive::<C>))
+        .route("/internal/v1/forward", post(forward::<C>))
         .with_state(state)
 }
 
@@ -214,4 +217,94 @@ async fn receive<C: ControlPlane + 'static>(
     )
     .await?;
     Ok(Json(json!({"watermark": step.watermark, "replayed": step.replayed})).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Forward {
+    method: String,
+    path: String,
+    /// Who is accountable at the cell that took the request, so the key, and the journal made from
+    /// it, are the same wherever the request is made.
+    principal: String,
+    key: Option<String>,
+    body: Option<serde_json::Value>,
+}
+
+/// Whether a forwarded request names one of the few public operations that may be sent on: a
+/// transfer, an account and its balances. Nothing else is, and nothing is sent on twice.
+fn forwardable(method: &str, path: &str) -> bool {
+    let id = |s: &str| {
+        s.strip_prefix("acc_")
+            .is_some_and(|r| !r.is_empty() && r.bytes().all(|b| b.is_ascii_alphanumeric()))
+    };
+    match (method, path) {
+        ("POST", "/v1/transfers") => true,
+        ("GET", p) => match p.strip_prefix("/v1/accounts/") {
+            Some(rest) => match rest.strip_suffix("/balances") {
+                Some(account) => id(account),
+                None => id(rest),
+            },
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+/// `POST /internal/v1/forward`: a request that another cell took for an account homed here. It is
+/// run exactly as if the principal had made it to this cell, by the public handlers, for the
+/// tenant the credential names, and the reply is handed back whole. It is never sent on again.
+async fn forward<C: ControlPlane + 'static>(
+    State(s): State<AppState<C>>,
+    caller: PeerCaller,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let request: Forward = parse(&body)?;
+    let name_ok = !request.principal.is_empty()
+        && request.principal.len() <= 64
+        && request
+            .principal
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-');
+    if !name_ok || !forwardable(&request.method, &request.path) {
+        return Err(ApiError::invalid("that request cannot be sent on"));
+    }
+    let mut builder = axum::http::Request::builder()
+        .method(request.method.as_str())
+        .uri(request.path.as_str())
+        .header("content-type", "application/json");
+    if let Some(key) = &request.key {
+        builder = builder.header("idempotency-key", key.as_str());
+    }
+    let payload = request.body.map(|b| b.to_string()).unwrap_or_default();
+    let mut forwarded = builder
+        .body(axum::body::Body::from(payload))
+        .map_err(|_| ApiError::invalid("that request cannot be sent on"))?;
+    forwarded.extensions_mut().insert(Forwarded(Principal {
+        tenant: caller.tenant,
+        name: request.principal,
+    }));
+    let answer = tower::ServiceExt::oneshot(router(s), forwarded)
+        .await
+        .map_err(|_| ApiError::internal())?;
+    let (parts, reply_body) = answer.into_parts();
+    let bytes = http_body_util::BodyExt::collect(reply_body)
+        .await
+        .map_err(|_| ApiError::internal())?
+        .to_bytes();
+    let header = |name: &str| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned)
+    };
+    Ok(Json(json!({
+        "status": parts.status.as_u16(),
+        "content_type": header("content-type"),
+        "replayed": header("idempotent-replayed").as_deref() == Some("true"),
+        "retry_after": header("retry-after"),
+        "body": serde_json::from_slice::<serde_json::Value>(&bytes).unwrap_or(serde_json::Value::Null),
+    }))
+    .into_response())
 }

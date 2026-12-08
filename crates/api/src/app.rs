@@ -66,6 +66,9 @@ pub(crate) struct Inner<C> {
     /// The ranges whose forwarded client address is believed, for the limits on sign-in. None by
     /// default, so a caller cannot choose its own address.
     pub(crate) trusted_proxies: TrustedProxies,
+    /// Whether a request for an account homed at another cell is sent on to that cell (D-30). Off
+    /// by default, so a cell that is not told to forward answers as it always did.
+    pub(crate) forwarding: bool,
     /// The pairs of cells already made ready for in-transit value, so each is done once.
     pub(crate) prepared: Mutex<HashSet<(String, String, String, String)>>,
 }
@@ -99,6 +102,7 @@ impl<C: ControlPlane> AppState<C> {
                 peer_auth: None,
                 login: None,
                 trusted_proxies: TrustedProxies::none(),
+                forwarding: false,
                 prepared: Mutex::new(HashSet::new()),
             }),
         }
@@ -146,6 +150,18 @@ impl<C: ControlPlane> AppState<C> {
         Arc::get_mut(&mut self.inner)
             .expect("trusted proxies are set before the state is shared")
             .trusted_proxies = trusted;
+        self
+    }
+
+    /// Sends a command, or a read, for an account homed at another cell on to that cell, and gives
+    /// back its reply, so a caller needs one address and never sees `wrong_home` (D-30, K-26). The
+    /// cell it is sent to answers for its own tenant check, so another tenant's account is still
+    /// a `404`. A request is sent on once and never again. Call it before the state is shared.
+    #[must_use]
+    pub fn with_forwarding(mut self) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("forwarding is set before the state is shared")
+            .forwarding = true;
         self
     }
 
@@ -198,6 +214,22 @@ async fn no_store(mut response: Response) -> Response {
     response
 }
 
+/// Set only inside this process, by the internal `forward` endpoint, once a peer cell's credential
+/// has been checked. A client cannot send one: it is not a header.
+#[derive(Clone)]
+pub(crate) struct Forwarded(pub(crate) Principal);
+
+/// Whether this request was sent on by another cell, so it is never sent on again.
+struct WasForwarded(bool);
+
+impl<C: ControlPlane + 'static> FromRequestParts<AppState<C>> for WasForwarded {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &AppState<C>) -> Result<Self, ApiError> {
+        Ok(WasForwarded(parts.extensions.get::<Forwarded>().is_some()))
+    }
+}
+
 /// The caller, from the bearer token. A request without one never reaches a handler.
 struct Caller(Principal);
 
@@ -205,6 +237,9 @@ impl<C: ControlPlane + 'static> FromRequestParts<AppState<C>> for Caller {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState<C>) -> Result<Self, ApiError> {
+        if let Some(Forwarded(principal)) = parts.extensions.get::<Forwarded>() {
+            return Ok(Caller(principal.clone()));
+        }
         let token = parts
             .headers
             .get(AUTHORIZATION)
@@ -415,8 +450,15 @@ async fn serve<C: ControlPlane + 'static>(
 async fn get_account<C: ControlPlane + 'static>(
     State(s): State<AppState<C>>,
     Caller(caller): Caller,
+    WasForwarded(was_forwarded): WasForwarded,
     Path(raw): Path<String>,
-) -> Result<Json<AccountView>, ApiError> {
+) -> Result<Response, ApiError> {
+    let path = format!("/v1/accounts/{raw}");
+    if let Some(reply) =
+        forward_if_elsewhere(&s, &caller, was_forwarded, &raw, "GET", &path, None, None).await?
+    {
+        return Ok(reply);
+    }
     let (account, record, epoch) = serve(&s, &caller.tenant, &raw).await?;
     Ok(Json(AccountView {
         account_id: account.to_string(),
@@ -427,7 +469,8 @@ async fn get_account<C: ControlPlane + 'static>(
             cell: s.inner.node.to_string(),
             epoch,
         },
-    }))
+    })
+    .into_response())
 }
 
 #[derive(Serialize)]
@@ -443,8 +486,15 @@ struct Balances {
 async fn get_balances<C: ControlPlane + 'static>(
     State(s): State<AppState<C>>,
     Caller(caller): Caller,
+    WasForwarded(was_forwarded): WasForwarded,
     Path(raw): Path<String>,
-) -> Result<Json<Balances>, ApiError> {
+) -> Result<Response, ApiError> {
+    let path = format!("/v1/accounts/{raw}/balances");
+    if let Some(reply) =
+        forward_if_elsewhere(&s, &caller, was_forwarded, &raw, "GET", &path, None, None).await?
+    {
+        return Ok(reply);
+    }
     let (account, record, _) = serve(&s, &caller.tenant, &raw).await?;
     let available =
         holds::available(&s.inner.db.get(), &s.inner.schema, &caller.tenant, &account).await?;
@@ -456,7 +506,8 @@ async fn get_balances<C: ControlPlane + 'static>(
         held: money(held, &record.currency)?,
         available: money(available, &record.currency)?,
         arranged_overdraft: money(record.overdraft_limit, &record.currency)?,
-    }))
+    })
+    .into_response())
 }
 
 #[derive(Serialize)]
@@ -545,12 +596,29 @@ struct TransferView {
 async fn post_transfer<C: ControlPlane + 'static>(
     State(s): State<AppState<C>>,
     Caller(caller): Caller,
+    WasForwarded(was_forwarded): WasForwarded,
     headers: HeaderMap,
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let key = idempotency_key(&headers)?;
     let request: NewTransfer =
         serde_json::from_slice(&body).map_err(|e| ApiError::invalid(e.to_string()))?;
+    // A payer homed at another cell: that cell takes the transfer, claims the key and posts it, so
+    // the key is used once, at the cell that owns the payer.
+    if let Some(reply) = forward_if_elsewhere(
+        &s,
+        &caller,
+        was_forwarded,
+        &request.payer_account_id,
+        "POST",
+        "/v1/transfers",
+        Some(&key),
+        serde_json::from_slice::<Value>(&body).ok().as_ref(),
+    )
+    .await?
+    {
+        return Ok(reply);
+    }
     let payer: AccountId = request
         .payer_account_id
         .parse()
@@ -864,6 +932,55 @@ pub(crate) async fn peer_call(
         },
         _ => ApiError::home_unavailable("the payee's cell could not complete the transfer"),
     })
+}
+
+/// D-30: the account is not at this cell but is homed at one this cell can call. Sends the request
+/// there and returns that cell's reply as it came, with its status, its `Idempotent-Replayed` mark
+/// and its `Retry-After`. None means this request is not to be sent on: forwarding is off, this
+/// request was itself sent on, the account is here, its home is unknown or is this cell, or there
+/// is no way to call the home. Those all go on as they did before, so nothing new is said about an
+/// account that is not the caller's. If the home does not answer, the reply is `home_unavailable`,
+/// which the caller may retry with the same key.
+#[allow(clippy::too_many_arguments)]
+async fn forward_if_elsewhere<C: ControlPlane + 'static>(
+    s: &AppState<C>,
+    caller: &Principal,
+    was_forwarded: bool,
+    raw_account: &str,
+    method: &str,
+    path: &str,
+    key: Option<&str>,
+    body: Option<&Value>,
+) -> Result<Option<Response>, ApiError> {
+    let i = &s.inner;
+    if !i.forwarding || was_forwarded {
+        return Ok(None);
+    }
+    let Ok(account) = raw_account.parse::<AccountId>() else {
+        return Ok(None);
+    };
+    if accounts::get(&i.db.get(), &i.schema, &caller.tenant, &account)
+        .await?
+        .is_some()
+    {
+        return Ok(None);
+    }
+    let Ok((home, _)) = i.cp.home(&account).await else {
+        return Ok(None);
+    };
+    let peers = i.peers.get();
+    let Some(peer) = peers.get(home.as_str()).filter(|_| home != i.node) else {
+        return Ok(None);
+    };
+    let _ticket = i
+        .admission
+        .enter()
+        .map_err(|_| ApiError::home_unavailable("this cell is draining"))?;
+    let reply = peer
+        .forward(&caller.tenant, &caller.name, method, path, key, body)
+        .await
+        .map_err(|_| ApiError::home_unavailable("the account's home cell did not answer"))?;
+    Ok(Some(reply.into_response()))
 }
 
 /// The payer is not at this cell. If it is the caller's own account, homed at a cell this one can
