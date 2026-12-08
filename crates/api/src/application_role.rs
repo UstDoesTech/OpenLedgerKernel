@@ -28,6 +28,9 @@ pub enum RoleError {
     Name(&'static str),
     /// A statement was refused. The text is the fixed name of the step.
     Step(&'static str),
+    /// The role already exists and the administrator has no right to alter it (K-24bp). Nothing was
+    /// changed. The text names the step and says what a person does.
+    NotAlterable,
 }
 
 impl std::fmt::Display for RoleError {
@@ -35,11 +38,39 @@ impl std::fmt::Display for RoleError {
         match self {
             RoleError::Name(why) => write!(f, "{why}"),
             RoleError::Step(doing) => write!(f, "the database refused a statement while {doing}"),
+            RoleError::NotAlterable => write!(f, "{NOT_ALTERABLE}"),
         }
     }
 }
 
 impl std::error::Error for RoleError {}
+
+/// The step that finds a role the administrator may not alter, and what a person does about it.
+/// Fixed text: it holds no host, role name or id. The check runs before any statement that changes
+/// the role, so nothing is half limited, and a second run stops in the same place.
+const NOT_ALTERABLE: &str = "the step checking the administrator may alter the role stopped: the role already exists and \
+the administrator did not make it, so PostgreSQL will not let it limit the role; nothing was changed. \
+A person deletes the role in the project's Roles page and runs the step again";
+
+/// The name of the step that makes the role, after which a Lakebase run checks the right to alter it.
+const MAKING: &str = "making the role";
+
+/// What a run needs of its database: one statement that may fail, and one question with a yes or no.
+/// A real connection is one; a test makes a stand-in that refuses.
+pub trait RoleDb {
+    fn run(&self, sql: &str) -> impl std::future::Future<Output = Result<(), ()>> + Send;
+    fn flag(&self, sql: &str) -> impl std::future::Future<Output = Result<bool, ()>> + Send;
+}
+
+impl RoleDb for Client {
+    async fn run(&self, sql: &str) -> Result<(), ()> {
+        self.batch_execute(sql).await.map_err(|_| ())
+    }
+    async fn flag(&self, sql: &str) -> Result<bool, ()> {
+        let row = self.query_one(sql, &[]).await.map_err(|_| ())?;
+        row.try_get::<_, bool>(0).map_err(|_| ())
+    }
+}
 
 /// How the role is tied to an identity. The same statements make the rest of the role on every
 /// cloud, so only this part differs.
@@ -188,6 +219,24 @@ impl Plan {
         })
     }
 
+    /// For a Lakebase role: a question that is true when the role does not exist yet, or the
+    /// administrator may alter it (is a superuser, or holds the ADMIN option on it, which the
+    /// creator of a role gets and no one else does). PostgreSQL 16 refuses to alter any other role,
+    /// so a role the project's permission made first stops the step at the limiting statement.
+    pub fn alter_check(&self) -> Option<String> {
+        if self.tie != Tie::Lakebase {
+            return None;
+        }
+        let r = &self.role;
+        Some(format!(
+            "select not exists (select 1 from pg_roles where rolname = '{r}') \
+             or (select rolsuper from pg_roles where rolname = current_user) \
+             or exists (select 1 from pg_auth_members m \
+                join pg_roles t on t.oid = m.roleid join pg_roles me on me.oid = m.member \
+                where t.rolname = '{r}' and me.rolname = current_user and m.admin_option)"
+        ))
+    }
+
     /// The statements, each with the fixed name of the step it is. They are the same on every run.
     pub fn statements(&self) -> Steps {
         let (r, d, s) = (&self.role, &self.database, &self.schema);
@@ -325,12 +374,23 @@ impl Plan {
 
 /// Runs the plan as the administrator. The error names the step, never the database's own words.
 pub async fn apply(admin: &Client, plan: &Plan) -> Result<Report, RoleError> {
+    apply_with(admin, plan).await
+}
+
+/// `apply` over anything that can run a statement, so a test can stand in for the database.
+pub async fn apply_with<D: RoleDb>(admin: &D, plan: &Plan) -> Result<Report, RoleError> {
     let steps = plan.statements();
     for (doing, sql) in &steps {
-        admin
-            .batch_execute(sql)
-            .await
-            .map_err(|_| RoleError::Step(doing))?;
+        admin.run(sql).await.map_err(|_| RoleError::Step(doing))?;
+        if *doing == MAKING
+            && let Some(question) = plan.alter_check()
+            && !admin
+                .flag(&question)
+                .await
+                .map_err(|_| RoleError::Step("checking the administrator may alter the role"))?
+        {
+            return Err(RoleError::NotAlterable);
+        }
     }
     Ok(Report {
         statements_run: steps.len(),
@@ -543,5 +603,83 @@ mod tests {
             assert_eq!(grants.len(), 2, "{grants:?}");
             assert!(!sql.contains("to public") && !sql.contains("on schema public"));
         }
+    }
+
+    // ---- K-24bp: a role that already exists and the administrator may not alter ----
+
+    use std::sync::Mutex;
+
+    /// A stand-in database. It keeps every statement it was asked to run, and answers the question
+    /// about the right to alter as it is told.
+    struct Stand {
+        may_alter: bool,
+        ran: Mutex<Vec<String>>,
+    }
+
+    impl RoleDb for Stand {
+        async fn run(&self, sql: &str) -> Result<(), ()> {
+            self.ran.lock().unwrap().push(sql.to_owned());
+            Ok(())
+        }
+        async fn flag(&self, _sql: &str) -> Result<bool, ()> {
+            Ok(self.may_alter)
+        }
+    }
+
+    fn stand(may_alter: bool) -> Stand {
+        Stand {
+            may_alter,
+            ran: Mutex::new(Vec::new()),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_role_the_administrator_may_not_alter_stops_the_step_before_anything_limits_it() {
+        let db = stand(false);
+        let error = apply_with(&db, &lakebase()).await.unwrap_err();
+        assert_eq!(error, RoleError::NotAlterable);
+        let ran = db.ran.lock().unwrap().clone();
+        // Only the extension and the making of the role ran: nothing alters, grants or takes away.
+        assert_eq!(ran.len(), 2, "{ran:?}");
+        for sql in &ran {
+            assert!(
+                !sql.contains("alter role") && !sql.contains("grant") && !sql.contains("revoke")
+            );
+        }
+        // A second run stops in the same place and changes nothing more.
+        let again = apply_with(&db, &lakebase()).await.unwrap_err();
+        assert_eq!(again, RoleError::NotAlterable);
+        assert_eq!(db.ran.lock().unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn the_message_names_the_step_says_what_a_person_does_and_holds_no_name_or_id() {
+        let text = RoleError::NotAlterable.to_string();
+        assert!(text.contains("checking the administrator may alter the role"));
+        assert!(text.contains(
+            "A person deletes the role in the project's Roles page and runs the step again"
+        ));
+        assert!(!text.contains(APP) && !text.contains("127.0.0.1"));
+        assert_eq!(text, RoleError::NotAlterable.to_string());
+    }
+
+    #[tokio::test]
+    async fn a_role_the_administrator_may_alter_runs_every_step_as_before() {
+        let db = stand(true);
+        let report = apply_with(&db, &lakebase()).await.unwrap();
+        assert_eq!(report.statements_run, lakebase().statements().len());
+        assert_eq!(db.ran.lock().unwrap().len(), report.statements_run);
+    }
+
+    #[test]
+    fn only_a_lakebase_run_asks_and_the_question_names_the_admin_option_and_no_other_cloud_changes()
+    {
+        let q = lakebase().alter_check().unwrap();
+        assert!(q.contains("admin_option") && q.contains("rolsuper") && q.contains(APP));
+        assert!(azure().alter_check().is_none() && gcp().alter_check().is_none());
+        let aws = Plan::new(Tie::AwsIam, "ledger_api", "ledger_db", "ledger").unwrap();
+        assert!(aws.alter_check().is_none());
+        // The steps themselves are the same as before for every cloud.
+        assert_eq!(lakebase().statements().len(), 10);
     }
 }
