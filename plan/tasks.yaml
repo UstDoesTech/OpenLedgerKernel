@@ -1799,7 +1799,7 @@ tasks:
   phase: P1
   workstream: K
   size: S
-  status: in_progress
+  status: done
   depends_on:
   - K-24bj
   - K-24bl
