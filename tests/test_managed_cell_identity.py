@@ -381,9 +381,10 @@ def test_the_lakebase_sign_in_takes_its_scope_from_the_file_and_defaults_to_all_
     assert "TokenError::Malformed" in fn and "len() <= 200" in fn
 
 
-def test_the_scope_is_documented_and_names_what_a_person_still_has_to_find():
+def test_the_scope_is_documented_with_the_narrowest_scope_and_the_by_hand_check():
     text = (ROOT / "docs" / "lakebase-fit.md").read_text()
     section = text.split("## The scope of the sign-in", 1)[1].split("\n## ", 1)[0]
-    assert "`scope`" in section and "all-apis" in section and "K-24bq" in section
+    assert "`scope`" in section and "all-apis" in section
+    assert "Checked on 2026-12-08 by a person on a throwaway project" in section
     # The narrowest scope is named, with the call it covers.
     assert "The narrowest scope is `postgres`" in section and "/api/2.0/postgres/credentials" in section
