@@ -151,6 +151,10 @@ decisions:
   status: decided
   proposed: Federation only. A Lakebase cell requires the Databricks account to allow federation of the API machine's own identity, and the fallback that makes a client secret is cut, because a client secret made by OpenTofu is a value in its state.
   outcome: A state exception, for this case only. When federation is not allowed, the principals module makes a client secret and keeps it in a secret of its own that only the API machine may read. The secret is in OpenTofu's state, which is encrypted and readable only by the people and workflows that already hold the state. It is never an output, a variable or a log line, and federation stays the default and the preferred path. No other secret may be put in state. (Ust Oldfield, 2026-12-04)
+- id: D-29
+  title: Who signs in as a Lakebase project's administrator for the one-off role step, and where that sign-in lives
+  status: open
+  proposed: A second service principal for each Lakebase project, the project's administrator, kept apart from the API's. The one-off unit on the API machine signs in as it by federation of the machine's own identity when the account allows it, and otherwise by a client secret held in a secret of its own that only the one-off unit may read, and only while the setting that switches the unit on is set. Either way the sign-in file is on memory-backed storage for the run and is never in the API's secret, as D-24 requires. A client secret for the administrator is a second exception to the rule that no secret is in state, so a person decides that too.
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -1808,11 +1812,102 @@ tasks:
   - The page gives, in order, what a person does against one throwaway Lakebase project, with its own administrator service principal and the API's service principal: the two sign-in files, `ledger-api managed-role`, `ledger-api migrate`, a first entry, and the failover check. Every setting it names is one the code reads, shown by a test.
   - It says what each step must print and what a failure looks like, and none of it shows a host, a role, a token or a secret.
   - It says how to check that the role is made by the Databricks function, is not in the Databricks superuser group and owns only the ledger's schema, and that a second run changes nothing.
-  - It names what is still not proven after the by-hand run: no boot unit makes the role from inside the network for a Lakebase cell, and federation is checked on a real account.
-  notes: Found finishing K-24bj, whose code is merged and whose last line (the creating role may call the Databricks function) needs a person on a real project. A Lakebase project in a workspace with Private Link can be reached only from inside the network, so the by-hand run uses a throwaway project with its own public endpoint, and a person deletes it afterwards. The step that makes the role from inside the network, for a Lakebase cell, is a later task, decided by what this run shows.
+  - It says what must be in place before the first step, as found on the first by-hand run. Both service principals are members of the workspace, and each one's secret is made with all APIs at the Read and Write level, because a read-only secret is refused with a message that the all-apis scope is not assigned. It also says how to tell a slow name lookup from a refusal when sign-in fails.
+  - It says what happens when the API principal's role already exists and the administrator did not make it. The step stops at limiting the role, and the page says what a person does about it, until K-24bp settles it.
+  - It names what is still not proven after the by-hand run, each with the task that closes it. No boot unit makes the role from inside the network for a Lakebase cell (K-24bo), a pre-made role is not handled (K-24bp), the sign-in cannot ask for a narrower scope (K-24bq), the token calls have a short limit and no retry (K-24br), and federation is checked on a real account.
+  notes: Found finishing K-24bj, whose code is merged and whose last line (the creating role may call the Databricks function) needs a person on a real project. A Lakebase project in a workspace with Private Link can be reached only from inside the network, so the by-hand run uses a throwaway project with its own public endpoint, and a person deletes it afterwards. A person made that run on 2026-12-08, and the K-24bj pull request records it. The administrator made the role by the Databricks function, the role was limited and owned the ledger schema, a second run changed nothing, and the API principal signed in with its own token and migrated the schema to version 8. The run found the four gaps named in the last acceptance line, and this page is written from it. The step that makes the role from inside the network, for a Lakebase cell, is K-24bo.
   refs:
   - docs/lakebase-fit.md
   - docs/infrastructure.md
+- id: K-24bo
+  title: Let a Lakebase cell's API machine make its application role, once
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-24bn
+  - K-24cda
+  decisions:
+  - D-29
+  deliverables:
+  - crates/api
+  - infra/modules/api-boot
+  - infra/envs/uk/api
+  - tests/test_managed_role_step.py
+  - docs/runbooks/applying-the-ledger-schema.md
+  acceptance:
+  - For a Lakebase cell the one-off unit runs `ledger-api managed-role` before the schema step, switched on by the same setting as on the other clouds, which is off by default, and with it off there is no such unit and no grant, shown by tests of the modules.
+  - The unit signs in as the project's administrator service principal, never the API's own, from a file that only the unit can read, on memory-backed storage that the API container never mounts and that is removed when the unit ends, even after a failure. Nothing of it is written to the API's secret, an output or a value, shown by tests.
+  - The unit sets the sign-in word to `lakebase_oauth` and the application role to the API principal's application id, and it refuses to run if the administrator's file is the API's own, shown by a test of the rendered boot configuration.
+  - It prints counts and the name of a step that failed, never a host, role or token.
+  - A person runs it once on a throwaway project behind Private Link and records the result before the task is marked done.
+  notes: Found by the by-hand run in K-24bn. A project behind Private Link can be reached only from inside the network, and no boot unit makes the role for Lakebase today, so a real UK Lakebase cell cannot finish. Where the administrator's sign-in lives is D-29. Until a person decides it, build only up to an interface and put the proposed default behind it in memory. The unit widens an identity, so it needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/runbooks/applying-the-ledger-schema.md
+  - docs/lakebase-fit.md
+- id: K-24bp
+  title: Let the Lakebase role step cope with a role that already exists
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-24bn
+  decisions: []
+  deliverables:
+  - crates/api/src/application_role.rs
+  - tests/test_managed_cell_identity.py
+  - docs/lakebase-fit.md
+  acceptance:
+  - A person finds out, on a throwaway Lakebase project, what makes a service principal's Postgres role (giving the principal its project permission, or the role function), what each holds (group memberships, replication and inherit flags) and who may alter it, and the answers are written in docs/lakebase-fit.md without a host, a role name or an id.
+  - When the role already exists and the administrator may not alter it, the step stops with a fixed message that names the step and says what a person does. It leaves nothing half limited and changes nothing on a second run, shown by a test with a stand-in that refuses the statement.
+  - On a first apply of an environment the role step works whichever of the project permission and the role function makes the role first, shown by a test of the order that the layers and the one-off unit run in.
+  notes: Found by the by-hand run in K-24bn. The Roles page showed the API principal's role two minutes after a person gave it its project permission, before any step had made it, in the Databricks superuser group and with replication. The step skipped making it and was then refused while limiting it, because the administrator did not make it and so has no ADMIN option on it, which PostgreSQL 16 requires to alter another role. Deleting the role and running the step again made a role that the step could limit, and all three checks passed. That the permission made the role is the reading of the timing and is not yet shown. In the UK order the access layer gives the permission before the one-off unit runs, so this would stop a first apply.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
+- id: K-24bq
+  title: Let the Lakebase sign-in file name the scope it asks for
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-24bn
+  decisions: []
+  deliverables:
+  - crates/api/src/dbauth.rs
+  - tests/test_managed_cell_identity.py
+  - docs/lakebase-fit.md
+  acceptance:
+  - The sign-in file may hold a `scope`. When it does, that text is sent as the scope of the token request. When it does not, the request asks for `all-apis` as it does now, shown by tests with a simulated token endpoint.
+  - A person finds, from Databricks' list of API scopes and on a throwaway project, the narrowest scope that lets the service ask for a database credential, and writes its name in docs/lakebase-fit.md.
+  - A secret limited to that scope signs in on a throwaway project, and a secret limited to read access is refused with a fixed message that does not carry a token or a secret, shown by a test and checked by a person.
+  notes: Found by the by-hand run in K-24bn. A secret made at the read level was refused, because the service always asks for all-apis, and Databricks does not issue a token wider than the secret. So a least-privilege secret cannot be used today. The access layer's principals module makes the client secret when federation is not allowed (D-28), and a later change there should make it with the narrow scope once this task has found it.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
+- id: K-24br
+  title: Give the sign-in token calls a longer limit and a retry
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-24bk
+  decisions: []
+  deliverables:
+  - crates/api/src/dbauth.rs
+  - tests/test_managed_cell_identity.py
+  acceptance:
+  - Each call to an identity service, for Lakebase, AWS, Azure and Google Cloud, has a limit that a name lookup taking five seconds does not exceed, shown by a test with a simulated endpoint that answers after six seconds.
+  - An unavailable answer is tried again a small fixed number of times with a pause, and a refused or malformed answer never is, shown by tests that count the calls.
+  - A sign-in still ends within a fixed total time, and its error still names no host, user or token, shown by tests.
+  notes: Found by the by-hand run in K-24bn. A slow name lookup took every call 5.5 seconds, just over the 5 second limit, so the sign-in failed with "the identity service did not answer" although every answer was good. The API machines reach their workspaces through private endpoints, and one slow second should not stop a sign-in or a reconnect (K-24bk).
+  refs:
+  - docs/lakebase-fit.md
 - id: K-24bk
   title: Prove the API recovers when a Lakebase connection ends
   phase: P1

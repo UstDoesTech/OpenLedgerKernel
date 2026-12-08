@@ -63,6 +63,7 @@ These are human decisions. A task that lists one can still be built up to its in
 | **D-26** Who creates a cell's Databricks workspace, its networking and its principals | Decided | Accepted as proposed, with this addition. There are no Databricks accounts yet, and one is needed for each cloud that has a Lakebase cell (AWS and Azure). The account owner is Ust Oldfield. The owner's email address is never in the repository. It reaches the OpenTofu as a TF_VAR secret, so anyone who runs this on their own clouds supplies their own. (Ust Oldfield, 2026-12-03) | None |
 | **D-27** How a whole environment is stood up and torn down | Decided | Accepted as proposed. A person approves once, at the start of Up, after reading the list of layers, and not once for each layer. Down keeps its own approval and the typed environment name. (Ust Oldfield, 2026-12-03) | None |
 | **D-28** Whether a Lakebase cell may sign in with a client secret when federation of the machine's identity is not allowed | Decided | A state exception, for this case only. When federation is not allowed, the principals module makes a client secret and keeps it in a secret of its own that only the API machine may read. The secret is in OpenTofu's state, which is encrypted and readable only by the people and workflows that already hold the state. It is never an output, a variable or a log line, and federation stays the default and the preferred path. No other secret may be put in state. (Ust Oldfield, 2026-12-04) | None |
+| **D-29** Who signs in as a Lakebase project's administrator for the one-off role step, and where that sign-in lives | Open | A second service principal for each Lakebase project, the project's administrator, kept apart from the API's. The one-off unit on the API machine signs in as it by federation of the machine's own identity when the account allows it, and otherwise by a client secret held in a secret of its own that only the one-off unit may read, and only while the setting that switches the unit on is set. Either way the sign-in file is on memory-backed storage for the run and is never in the API's secret, as D-24 requires. A client secret for the administrator is a second exception to the rule that no secret is in state, so a person decides that too. | K-24bo |
 <!-- /generated:decisions -->
 
 ## Tasks
@@ -70,7 +71,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-147 of 155 tasks done.
+147 of 159 tasks done.
 
 ```mermaid
 flowchart LR
@@ -148,6 +149,10 @@ flowchart LR
   I_01vf["I-01vf<br/>Refuse a Lakebase cell in a region where Lakebase is not offered"]
   K_24bj["K-24bj<br/>Make a Lakebase cell's application role and give it only the ledger's schema"]
   K_24bn["K-24bn<br/>Write the runbook for proving a Lakebase cell on a real project by hand"]
+  K_24bo["K-24bo<br/>Let a Lakebase cell's API machine make its application role, once"]
+  K_24bp["K-24bp<br/>Let the Lakebase role step cope with a role that already exists"]
+  K_24bq["K-24bq<br/>Let the Lakebase sign-in file name the scope it asks for"]
+  K_24br["K-24br<br/>Give the sign-in token calls a longer limit and a retry"]
   K_24bk["K-24bk<br/>Prove the API recovers when a Lakebase connection ends"]
   K_24bl["K-24bl<br/>Let the API sign in to Lakebase by federation of its own identity, with no client secret"]
   K_24bm["K-24bm<br/>Write a Lakebase cell's db.conn and db-sign-in when rotate-credentials runs"]
@@ -339,6 +344,11 @@ flowchart LR
   K_24bj --> K_24bn
   K_24bl --> K_24bn
   K_24bm --> K_24bn
+  K_24bn --> K_24bo
+  K_24cda --> K_24bo
+  K_24bn --> K_24bp
+  K_24bn --> K_24bq
+  K_24bk --> K_24br
   K_24a --> K_24bk
   K_24bd --> K_24bl
   K_24bd --> K_24bm
@@ -548,6 +558,10 @@ flowchart LR
 | **I-01vf** Refuse a Lakebase cell in a region where Lakebase is not offered | Infrastructure | I-01vb | D-25 | S | Agent | Done |
 | **K-24bj** Make a Lakebase cell's application role and give it only the ledger's schema | Ledger kernel | K-24bd, K-24ca | D-24 | M | Agent | In progress |
 | **K-24bn** Write the runbook for proving a Lakebase cell on a real project by hand | Ledger kernel | K-24bj, K-24bl, K-24bm | None | S | Agent | To do |
+| **K-24bo** Let a Lakebase cell's API machine make its application role, once | Ledger kernel | K-24bn, K-24cda | D-29 | M | Agent | To do |
+| **K-24bp** Let the Lakebase role step cope with a role that already exists | Ledger kernel | K-24bn | None | S | Agent | To do |
+| **K-24bq** Let the Lakebase sign-in file name the scope it asks for | Ledger kernel | K-24bn | None | S | Agent | To do |
+| **K-24br** Give the sign-in token calls a longer limit and a retry | Ledger kernel | K-24bk | None | S | Agent | To do |
 | **K-24bk** Prove the API recovers when a Lakebase connection ends | Ledger kernel | K-24a | None | S | Agent | Done |
 | **K-24bl** Let the API sign in to Lakebase by federation of its own identity, with no client secret | Ledger kernel | K-24bd | D-28 | M | Agent | Done |
 | **K-24bm** Write a Lakebase cell's db.conn and db-sign-in when rotate-credentials runs | Ledger kernel | K-24bd | None | S | Agent | Done |
