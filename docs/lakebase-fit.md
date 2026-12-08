@@ -36,7 +36,7 @@ The AWS cell that now runs (eu-north-1) therefore cannot move its database to La
 ## Risks and how each is handled
 
 1. **Commit durability is stated, but the README note is stale.** `infra/README.md` said Lakebase's commit behaviour was not documented. The Databricks pages describe the log being held by a majority of storage nodes before a commit returns. Prove it with a failover test against a real project, not from the page alone.
-2. **Role creation differs.** A Lakebase role comes from a Databricks function in an extension. The administrator role must be able to call it. K-24bj built the step, and on 2026-12-08 a person confirmed on a real project that the administrator can call it. What the run showed, and the gaps it found, are in `docs/infrastructure.md`.
+2. **Role creation differs.** A Lakebase role comes from a Databricks function in an extension. The administrator role must be able to call it. K-24bj built the step, and on 2026-12-08 a person confirmed on a real project that the administrator can call it. What the run showed, and the gaps it found, are in `docs/infrastructure.md`. The steps are in [Proving a Lakebase cell on a real project, by hand](runbooks/proving-lakebase.md).
 3. **Sign-in secret.** The API's `lakebase_oauth` source reads a client secret from a file. AWS federation would remove the file. K-24bd decides this per cloud and keeps the secret out of any output.
 4. **Connection life and failover.** The kernel must open a fresh connection with a fresh token and must not retry a write that may have happened unless it is idempotent. K-24bk.
 5. **Workspace settings.** Private Link and the key are set once per workspace by a person. The module keeps refusing a Lakebase cell until the caller states both.
