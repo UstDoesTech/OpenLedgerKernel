@@ -331,3 +331,37 @@ def test_the_server_id_reaches_the_api_layer_for_a_managed_azure_cell_only():
     cells_out = code(CELLS_LAYER / "outputs.tf")
     assert "database_resource_id = one(module.cell_azure[*].database_resource_id)" in cells_out
     assert "database_resource_id = local.cell.azure.database_resource_id" in cells_out
+
+
+# ---- K-24br: the sign-in token calls have a longer limit, a retry and a fixed total time -------------------------
+
+DBAUTH = (ROOT / "crates" / "api" / "src" / "dbauth.rs").read_text()
+
+
+def test_each_identity_call_has_a_limit_a_five_second_lookup_does_not_exceed_and_a_fixed_number_of_tries():
+    assert "attempt_limit: Duration::from_secs(15)" in DBAUTH and "attempts: 3," in DBAUTH
+    assert "pause: Duration::from_millis(500)" in DBAUTH
+    assert "Duration::from_secs(5), work" not in DBAUTH
+    assert "tokio::time::timeout(limit, work)" in DBAUTH
+    # Every call, for every cloud, goes through the one function that has the limit and the retry.
+    assert DBAUTH.count("call_once(") == 2  # its definition and the one place it is used
+    assert "call_with(CALL_POLICY, method, url, headers, body).await" in DBAUTH
+
+
+def test_only_an_unavailable_answer_is_tried_again_and_a_refused_or_malformed_one_never_is():
+    body = DBAUTH.split("async fn call_with(", 1)[1].split("async fn call_once(", 1)[0]
+    assert "Err(TokenError::Unavailable) if tries < policy.attempts" in body
+    assert "reply.status >= 500 && tries < policy.attempts" in body
+    assert "Refused" not in body and "Malformed" not in body
+    assert "other => return other" in body
+
+
+def test_every_sign_in_source_is_wrapped_in_the_fixed_total_time_and_the_error_text_is_unchanged():
+    wrapper = DBAUTH.split("pub fn source_for(", 1)[1].split("fn unbounded_source_for(", 1)[0]
+    assert "Arc::new(Bounded {" in wrapper and "limit: SIGN_IN_LIMIT" in wrapper
+    assert "pub const SIGN_IN_LIMIT: Duration = Duration::from_secs(60);" in DBAUTH
+    for text in ("the identity service did not answer", "the identity service refused this machine's identity",
+                 "the identity service gave an answer that is not a token"):
+        assert f'"{text}"' in DBAUTH
+    # The refusal text names no host, user or token.
+    assert not re.search(r'TokenError::\w+ => "[^"]*(\{|host|user|token:)', DBAUTH.split("pub fn text(", 1)[1].split("}", 2)[0])
