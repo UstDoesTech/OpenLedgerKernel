@@ -1852,7 +1852,7 @@ tasks:
   phase: P1
   workstream: K
   size: S
-  status: in_progress
+  status: done
   depends_on:
   - K-24bn
   decisions: []
@@ -1865,29 +1865,6 @@ tasks:
   - When the role already exists and the administrator may not alter it, the step stops with a fixed message that names the step and says what a person does. It leaves nothing half limited and changes nothing on a second run, shown by a test with a stand-in that refuses the statement.
   - On a first apply of an environment the role step works whichever of the project permission and the role function makes the role first, shown by a test of the order that the layers and the one-off unit run in.
   notes: Found by the by-hand run in K-24bn. The Roles page showed the API principal's role two minutes after a person gave it its project permission, before any step had made it, in the Databricks superuser group and with replication. The step skipped making it and was then refused while limiting it, because the administrator did not make it and so has no ADMIN option on it, which PostgreSQL 16 requires to alter another role. Deleting the role and running the step again made a role that the step could limit, and all three checks passed. That the permission made the role is the reading of the timing and is not yet shown. In the UK order the access layer gives the permission before the one-off unit runs, so this would stop a first apply.
-  refs:
-  - docs/lakebase-fit.md
-  - docs/infrastructure.md
-- id: K-24bu
-  title: Give the API's service principal its project permission after the role step has made its role
-  phase: P1
-  workstream: I
-  size: M
-  status: todo
-  depends_on:
-  - K-24bp
-  decisions: []
-  deliverables:
-  - infra/envs/uk/lakebase-access-aws
-  - infra/envs/uk/lakebase-access-azure
-  - infra/modules/databricks-project-access
-  - docs/infrastructure.md
-  - docs/runbooks/proving-lakebase.md
-  acceptance:
-  - The Lakebase access layers make the API's service principal and its sign-in secret, and do not give it the project permission. The principal is still made and assigned to the cell's workspace first, because it needs workspace access before the database can know it. A separate step gives the project permission, and it runs only after the one-off role step has made the role. The order is principal, workspace access, role step, project permission. Shown by tests of the layers' files and of the order written in docs/infrastructure.md.
-  - On a first apply the role is made by the project's administrator (decision D-29), which holds the ADMIN option on it, so the role step limits it and finishes. Shown by a person on a throwaway project, and by the K-24bp tests that stop a role the administrator did not make.
-  - After the permission is given, the API signs in and reads and writes the ledger as before, shown by a person on a throwaway project.
-  notes: Follows K-24bp. The by-hand run in K-24bn suggests that giving the API's principal access, either its workspace assignment or its project permission, makes its Postgres role at once, owned by Databricks and not by the administrator, so the role step could not limit it. The permission is given in the access layer, which runs before the one-off unit. Which of the two makes the role, and whether the permission is needed before the role exists, is not known; if it is the workspace assignment, the role step cannot run before it and K-24bu does not help, so a person finds this out first (K-24bp line 1); the role step names the role by the principal's application id, which the access layer makes, so the principal comes first and the permission after the step. If K-24bp finds that the role function can make the role even when the permission has made it first, this task is not needed.
   refs:
   - docs/lakebase-fit.md
   - docs/infrastructure.md
