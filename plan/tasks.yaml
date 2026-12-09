@@ -2925,6 +2925,7 @@ tasks:
   - docs/api-design.md says query values are percent-decoded.
   notes: Found while building the Overview screen, which sends the time unencoded to work around it. Once this lands the page can encode it like any client.
   refs:
+  - docs/api-design.md#reads
 - id: UI-04
   title: Give the page a shell, themes and shared money formatting
   phase: P1
