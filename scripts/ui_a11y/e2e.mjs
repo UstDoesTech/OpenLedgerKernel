@@ -95,26 +95,38 @@ try {
   expect(listed.includes("0.00 GBP"), "the list showed balances");
   expect((await text("list-empty")).length > 0 && (await page.$eval("#list-empty", (e) => e.hidden)), "the empty state was hidden");
 
-  // A transfer, then the same details again.
+  // A transfer in three steps: details, review, receipt. Then the same details again.
   await go("move");
   await set("payer", payer);
   await set("payee", payee);
-  await set("amount", "2500");
+  await set("amount", "25.00");
   await page.click("#move-button");
-  await shown("moved");
+  await shown("review");
   const key = await text("key");
+  expect(/^[0-9a-f-]{36}$/.test(key), "the review showed the request key the page made");
+  expect((await text("r-amount")) === "25.00 GBP 2500 GBP in minor units", "the review showed the amount in pounds");
+  expect((await text("r-payer")) === payer && (await text("r-payee")) === payee, "the review showed from and to");
+  // Going back keeps what was typed, and the same details keep the same key.
+  await page.click("#review-back");
+  await shown("step-details");
+  expect((await page.$eval("#amount", (e) => e.value)) === "25.00", "going back kept the amount typed");
+  await page.click("#move-button");
+  await shown("review");
+  expect((await text("key")) === key, "going back and forward kept the key");
+  await page.click("#send-button");
+  await shown("moved");
   const journal = await text("m-journal");
-  expect(/^[0-9a-f-]{36}$/.test(key) && (await text("m-key")) === key, "the page made and showed a request key");
+  expect((await text("m-key")) === key, "the receipt showed the same key");
   expect(/^jr_/.test(journal), "a journal was named");
   expect((await text("m-status")) === "posted", "the transfer was posted");
-  expect((await text("m-amount")) === "25.00 GBP 2500 GBP in minor units", "the amount was shown in pounds with the minor units beneath");
-  expect((await text("moved-repeat")).includes("was posted"), "the first press was not a repeat");
+  expect((await text("m-amount")) === "25.00 GBP 2500 GBP in minor units", "the receipt showed the amount in pounds");
+  expect((await text("moved-repeat")).includes("was posted"), "the first send was not a repeat");
 
-  await page.click("#move-button");
+  await page.click("#move-again");
   await page.waitForFunction(() => document.getElementById("moved-repeat").textContent.includes("repeat of"), {
     timeout: 15000,
   });
-  expect((await text("key")) === key, "the second press sent the same key");
+  expect((await text("m-key")) === key, "sending again used the same key");
   expect((await text("m-journal")) === journal, "the repeat named the same journal");
 
   // The money moved once, not twice.
@@ -134,24 +146,37 @@ try {
 
   // A different amount is a new request with its own key and journal.
   await go("move");
+  await page.click("#move-new");
+  await shown("step-details");
   await set("payer", payer);
   await set("payee", payee);
-  await set("amount", "100");
+  await set("amount", "1");
   await page.click("#move-button");
-  await page.waitForFunction(() => document.getElementById("m-amount").textContent.startsWith("1.00 GBP"), { timeout: 15000 });
+  await shown("review");
   expect((await text("key")) !== key, "a changed amount made a new key");
+  await page.click("#send-button");
+  await page.waitForFunction(() => document.getElementById("m-amount").textContent.startsWith("1.00 GBP"), { timeout: 15000 });
   expect((await text("m-journal")) !== journal, "a changed amount made a new journal");
   expect((await balance(payee)) === "26.00 GBP 2600 GBP in minor units", "the second transfer was added");
-  await go("move");
 
-  // A transfer the cell declines is said in the page's words.
+  // An amount the currency cannot hold is refused before it is sent.
+  await go("move");
+  await page.click("#move-new");
   await set("payer", payee);
   await set("payee", payer);
-  await set("amount", "999999");
+  await set("amount", "1.005");
   await page.click("#move-button");
   await page.waitForFunction(() => !document.getElementById("move-error").hidden, { timeout: 15000 });
-  expect((await text("move-error")).includes("declined"), "a transfer without enough was declined");
-  expect(!(await text("move-error")).includes(payer), "no account number was repeated in the error");
+  expect((await text("move-error")).includes("decimal places"), "too many decimals were refused before review");
+
+  // A transfer the cell declines is said in the page's words, on the review step.
+  await set("amount", "9999.99");
+  await page.click("#move-button");
+  await shown("review");
+  await page.click("#send-button");
+  await page.waitForFunction(() => !document.getElementById("send-error").hidden, { timeout: 15000 });
+  expect((await text("send-error")).includes("declined"), "a transfer without enough was declined");
+  expect(!(await text("send-error")).includes(payer), "no account number was repeated in the error");
 } finally {
   await browser.close();
 }

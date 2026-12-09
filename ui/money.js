@@ -79,3 +79,20 @@ export function renderMoney(element, value) {
   }
   return true;
 }
+
+// What a person typed as an amount, in the currency's usual units, as whole minor units: { ok: true,
+// digits } with the minor units as digits, or { ok: false, reason } where the reason is "shape" (not
+// a plain number), "decimals" (more places than the currency has), "zero" or "large" (more than 15
+// digits). It is text and BigInt-free integer string work only, so 25.50 is "2550" and never a float.
+// A currency with no listed exponent takes whole minor units.
+export function parseAmount(text, currency) {
+  const exponent = exponentOf(currency) ?? 0;
+  const found = /^([0-9]{1,16})(?:\.([0-9]+))?$/.exec(typeof text === "string" ? text : "");
+  if (found === null) return { ok: false, reason: "shape" };
+  const fraction = found[2] ?? "";
+  if (fraction.length > exponent) return { ok: false, reason: "decimals" };
+  const digits = `${found[1]}${fraction.padEnd(exponent, "0")}`.replace(/^0+(?=[0-9])/, "");
+  if (digits === "0") return { ok: false, reason: "zero" };
+  if (digits.length > 15) return { ok: false, reason: "large" };
+  return { ok: true, digits };
+}

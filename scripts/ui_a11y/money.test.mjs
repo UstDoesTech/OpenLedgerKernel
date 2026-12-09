@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exponentOf, formatMoney } from "../../ui/money.js";
+import { exponentOf, formatMoney, parseAmount } from "../../ui/money.js";
 
 const gbp = (minor) => formatMoney({ minor, currency: "GBP" });
 
@@ -80,5 +80,43 @@ test("no step uses floating point: every figure is exact against bigint arithmet
       const fraction = exponent === 0 ? "" : `.${(abs % scale).toString().padStart(exponent, "0")}`;
       assert.equal(shown.main, `${n < 0n ? "-" : ""}${whole}${fraction}`, `${n} ${code}`);
     }
+  }
+});
+
+test("a typed amount becomes integer minor units, by the currency's exponent", () => {
+  const minor = (text, currency) => parseAmount(text, currency).digits;
+  assert.equal(minor("25.50", "GBP"), "2550");
+  assert.equal(minor("25.5", "GBP"), "2550");
+  assert.equal(minor("25", "GBP"), "2500");
+  assert.equal(minor("0.01", "GBP"), "1");
+  assert.equal(minor("007.10", "GBP"), "710");
+  assert.equal(minor("1234", "JPY"), "1234");
+  assert.equal(minor("1.234", "KWD"), "1234");
+  assert.equal(minor("1.2345", "CLF"), "12345");
+  // 0.1 + 0.2 style values stay exact because nothing is a float.
+  assert.equal(minor("0.30", "GBP"), "30");
+  assert.equal(minor("9007199254740.99", "GBP"), "900719925474099");
+  // A currency with no listed exponent takes whole minor units.
+  assert.equal(minor("500", "XAU"), "500");
+});
+
+test("a typed amount that does not fit the currency is refused with a reason", () => {
+  const why = (text, currency = "GBP") => {
+    const r = parseAmount(text, currency);
+    assert.equal(r.ok, false, text);
+    return r.reason;
+  };
+  assert.equal(why("25.555"), "decimals");
+  assert.equal(why("1.5", "JPY"), "decimals");
+  assert.equal(why("1.2345", "KWD"), "decimals");
+  assert.equal(why("5.5", "XAU"), "decimals");
+  assert.equal(why("0"), "zero");
+  assert.equal(why("0.00"), "zero");
+  assert.equal(why("0", "JPY"), "zero");
+  assert.equal(why("9007199254740.991"), "decimals");
+  assert.equal(why("10000000000000.00"), "large");
+  assert.equal(why("1000000000000000", "JPY"), "large");
+  for (const text of ["", " ", "abc", "1,000", "1e3", "-5", "+5", ".5", "5.", "1.2.3", "0x10", "£5", "5 ", " 5", "1_000", "١٢٣", "17976931348623157", null, undefined, 5]) {
+    assert.equal(why(text), text === "17976931348623157" ? "shape" : "shape", String(text));
   }
 });

@@ -491,70 +491,104 @@ try {
     if ((await said("read-error")).includes("acc_broken")) problems.push(`${scheme}: a failed read repeated an identifier`);
     await audit(page, `${scheme} read: failed`);
 
-    // Move money: mistakes caught at once, one the cell declines, a transfer, and its repeat.
+    // Move money, in three steps: mistakes caught at once, a review, one the cell declines, back with
+    // the details kept, a transfer, its repeat, and a changed amount with a key of its own.
     await go("move");
     const fill = async (id, text) => {
       await page.$eval(`#${id}`, (e) => (e.value = ""));
       await type(page, `#${id}`, text);
     };
+    const focused = () => page.evaluate(() => document.activeElement.id);
+    const onStep = async (id, heading, what) => {
+      await waitFor(id);
+      if ((await focused()) !== heading) problems.push(`${scheme}: focus did not move to ${what}`);
+    };
     await fill("payer", "acc_test1");
     await fill("payee", "acc_test1");
-    await fill("amount", "2500");
+    await fill("amount", "25.00");
     await page.click("#move-button");
     await waitFor("move-error");
     if (!(await said("move-error")).includes("two different")) problems.push(`${scheme}: same account not refused`);
     await audit(page, `${scheme} move: same account`);
     await fill("payee", "acc_test2");
-    await fill("amount", "25.50");
+    await fill("amount", "25.555");
     await page.click("#move-button");
-    await page.waitForFunction(() => document.getElementById("move-error").textContent.includes("whole number"));
+    await page.waitForFunction(() => document.getElementById("move-error").textContent.includes("decimal places"));
     await audit(page, `${scheme} move: amount mistake`);
-    await fill("payee", "acc_declined");
-    await fill("amount", "2500");
+    await fill("amount", "2,500");
     await page.click("#move-button");
-    await page.waitForFunction(() => document.getElementById("move-error").textContent.includes("declined"));
-    if ((await said("move-error")).includes("acc_declined")) {
+    await page.waitForFunction(() => document.getElementById("move-error").textContent.includes("No commas"));
+    await fill("amount", "0.00");
+    await page.click("#move-button");
+    await page.waitForFunction(() => document.getElementById("move-error").textContent.includes("more than 0"));
+    if (await visible("review")) problems.push(`${scheme}: a mistake reached the review step`);
+
+    // Review, then a send the cell declines. The details stay on the review step.
+    await fill("payee", "acc_declined");
+    await fill("amount", "25.00");
+    await page.click("#move-button");
+    await onStep("review", "review-heading", "the review heading");
+    if (await visible("move-error")) problems.push(`${scheme}: an old error was left showing`);
+    if (await visible("step-details")) problems.push(`${scheme}: the details were still showing on review`);
+    const reviewed = await page.$eval("#review", (e) => e.textContent);
+    if (!reviewed.includes("acc_test1") || !reviewed.includes("acc_declined") || !reviewed.includes("25.00 GBP")) {
+      problems.push(`${scheme}: the review did not show from, to and amount`);
+    }
+    await audit(page, `${scheme} move: review`);
+    await page.click("#send-button");
+    await page.waitForFunction(() => document.getElementById("send-error").textContent.includes("declined"));
+    if ((await said("send-error")).includes("acc_declined") && !(await said("send-error")).includes("The cell declined")) {
       problems.push(`${scheme}: the server's own words were shown`);
     }
-    if (await visible("moved")) problems.push(`${scheme}: a transfer was shown for a declined one`);
+    if (await visible("moved")) problems.push(`${scheme}: a receipt was shown for a declined transfer`);
     await audit(page, `${scheme} move: declined by the cell`);
+    // Back keeps what was typed.
+    await page.click("#review-back");
+    await onStep("step-details", "move-heading", "the details heading");
+    const kept = await page.evaluate(() => [payer.value, payee.value, amount.value, document.getElementById("move-currency").value].join());
+    if (kept !== "acc_test1,acc_declined,25.00,GBP") problems.push(`${scheme}: going back lost what was typed: ${kept}`);
+    await audit(page, `${scheme} move: back to details`);
+
+    // A good transfer: review, back, review again with the same key, then send.
     await fill("payee", "acc_test2");
     await page.keyboard.press("Enter");
-    await waitFor("moved");
-    if (await visible("move-error")) problems.push(`${scheme}: an old error was left showing`);
+    await onStep("review", "review-heading", "the review heading");
     const first = await said("key");
-    if (!/^[0-9a-f-]{36}$/.test(first) || (await said("m-key")) !== first) {
-      problems.push(`${scheme}: the request key was not made and shown`);
-    }
+    if (!/^[0-9a-f-]{36}$/.test(first)) problems.push(`${scheme}: the request key was not made and shown`);
+    await page.click("#review-back");
+    await onStep("step-details", "move-heading", "the details heading");
+    await page.click("#move-button");
+    await onStep("review", "review-heading", "the review heading");
+    if ((await said("key")) !== first) problems.push(`${scheme}: going back and forward changed the key`);
+    await page.click("#send-button");
+    await onStep("moved", "moved-heading", "the receipt heading");
+    if ((await said("m-key")) !== first) problems.push(`${scheme}: the receipt showed a different key`);
     if ((await said("m-amount")) !== "25.00 GBP 2500 GBP in minor units" || !(await said("moved-repeat")).includes("was posted")) {
       problems.push(`${scheme}: the first transfer was not shown as posted`);
-    }
-    if ((await page.evaluate(() => document.activeElement.id)) !== "moved-heading") {
-      problems.push(`${scheme}: focus did not move to the transfer`);
     }
     if ((await page.$$eval("#m-watermarks tr", (rows) => rows.length)) !== 2) {
       problems.push(`${scheme}: the watermarks were not listed`);
     }
-    await audit(page, `${scheme} move: posted`);
+    await audit(page, `${scheme} move: receipt`);
     // The same details again: the same key, and the cell says it is a repeat.
-    await page.click("#move-button");
+    await page.click("#move-again");
     await page.waitForFunction(() => document.getElementById("moved-repeat").textContent.includes("repeat of"));
-    if ((await said("key")) !== first || (await said("m-key")) !== first) {
-      problems.push(`${scheme}: a second press made a new key`);
-    }
+    if ((await said("m-key")) !== first) problems.push(`${scheme}: sending again made a new key`);
     await audit(page, `${scheme} move: repeat`);
-    // A different amount is a different request, with a key of its own.
-    await fill("amount", "100");
-    await page.click("#move-button");
-    await page.waitForFunction(() => document.getElementById("m-amount").textContent.startsWith("1.00 GBP"));
-    if ((await said("key")) === first) problems.push(`${scheme}: a changed amount kept the old key`);
-    if (!(await said("moved-repeat")).includes("was posted")) {
-      problems.push(`${scheme}: a changed amount was shown as a repeat`);
-    }
+    // New transfer, a different amount: a key of its own, and not a repeat.
     await page.click("#move-new");
-    if (await visible("moved")) problems.push(`${scheme}: an old transfer was left showing`);
-    if ((await page.evaluate(() => document.activeElement.id)) !== "payer") {
-      problems.push(`${scheme}: focus did not move to the start of the form`);
+    await onStep("step-details", "move-heading", "the details heading");
+    if (await visible("moved")) problems.push(`${scheme}: an old receipt was left showing`);
+    await fill("payer", "acc_test1");
+    await fill("payee", "acc_test2");
+    await fill("amount", "1");
+    await page.keyboard.press("Enter");
+    await onStep("review", "review-heading", "the review heading");
+    if ((await said("key")) === first) problems.push(`${scheme}: a changed amount kept the old key`);
+    await page.click("#send-button");
+    await onStep("moved", "moved-heading", "the receipt heading");
+    if (!(await said("m-amount")).startsWith("1.00 GBP") || !(await said("moved-repeat")).includes("was posted")) {
+      problems.push(`${scheme}: a changed amount was shown as a repeat`);
     }
     await audit(page, `${scheme} move: new transfer`);
 

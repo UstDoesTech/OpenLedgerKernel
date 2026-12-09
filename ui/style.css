@@ -124,7 +124,7 @@ h3 { font-size: 1.1rem; margin: 0 0 0.75rem; }
 .card.narrow { max-width: 26rem; margin: 2rem auto; }
 .card.empty { color: var(--muted); }
 .card.empty p:first-child { margin-top: 0; color: var(--ink); font-weight: 600; }
-.card section { border-top: 1px solid var(--line); margin-top: 1.25rem; padding-top: 1.25rem; }
+.card section:not(.step) { border-top: 1px solid var(--line); margin-top: 1.25rem; padding-top: 1.25rem; }
 
 /* Forms */
 .field { margin: 0 0 1rem; }
@@ -192,3 +192,8 @@ td { text-align: right; }
 .money-minor { display: block; color: var(--muted); font-size: 0.85rem; font-weight: 400; }
 
 .offscreen { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
+
+.steps { display: flex; flex-wrap: wrap; gap: 0.5rem; list-style: none; margin: 0 0 1rem; padding: 0; }
+.steps li { padding: 0.125rem 0.75rem; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.steps li[aria-current="step"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); font-weight: 700; }
+.step button + button { margin-left: 0.5rem; }
