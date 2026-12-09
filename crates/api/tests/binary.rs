@@ -662,7 +662,8 @@ async fn two_cells_move_value_through_the_real_binaries_over_mutual_tls() {
         ExtendedKeyUsagePurpose::ServerAuth,
         ExtendedKeyUsagePurpose::ClientAuth,
     ];
-    let cert = params.signed_by(&key, &ca, &ca_key).unwrap();
+    let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
+    let cert = params.signed_by(&key, &ca_issuer).unwrap();
     let write = |name: &str, text: String| {
         let p = dir.join(name);
         std::fs::write(&p, text).unwrap();

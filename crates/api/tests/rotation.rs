@@ -34,7 +34,7 @@ impl Drop for Running {
 
 struct Authority {
     cert: rcgen::Certificate,
-    key: KeyPair,
+    issuer: rcgen::Issuer<'static, KeyPair>,
 }
 
 fn authority() -> Authority {
@@ -43,7 +43,8 @@ fn authority() -> Authority {
     params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     let cert = params.self_signed(&key).unwrap();
-    Authority { cert, key }
+    let issuer = rcgen::Issuer::new(params, key);
+    Authority { cert, issuer }
 }
 
 /// A new certificate and key for `localhost`, signed by the authority.
@@ -54,7 +55,7 @@ fn leaf(ca: &Authority) -> (String, String) {
         ExtendedKeyUsagePurpose::ServerAuth,
         ExtendedKeyUsagePurpose::ClientAuth,
     ];
-    let cert = params.signed_by(&key, &ca.cert, &ca.key).unwrap();
+    let cert = params.signed_by(&key, &ca.issuer).unwrap();
     (cert.pem(), key.serialize_pem())
 }
 

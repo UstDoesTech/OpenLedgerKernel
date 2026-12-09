@@ -16,7 +16,7 @@ use rcgen::{
 
 struct Authority {
     cert: Certificate,
-    key: KeyPair,
+    issuer: rcgen::Issuer<'static, KeyPair>,
 }
 
 fn authority(name: &str) -> Authority {
@@ -25,7 +25,8 @@ fn authority(name: &str) -> Authority {
     params.distinguished_name.push(DnType::CommonName, name);
     let key = KeyPair::generate().unwrap();
     let cert = params.self_signed(&key).unwrap();
-    Authority { cert, key }
+    let issuer = rcgen::Issuer::new(params, key);
+    Authority { cert, issuer }
 }
 
 /// A leaf certificate, as a pair of PEM files in `dir`. Returns (cert path, key path).
@@ -43,7 +44,7 @@ fn leaf(
     ];
     params.extended_key_usages = vec![usage];
     let key = KeyPair::generate().unwrap();
-    let cert = params.signed_by(&key, &ca.cert, &ca.key).unwrap();
+    let cert = params.signed_by(&key, &ca.issuer).unwrap();
     let (c, k) = (
         dir.join(format!("{name}.crt")),
         dir.join(format!("{name}.key")),
