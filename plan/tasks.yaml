@@ -2798,19 +2798,19 @@ tasks:
   phase: P1
   workstream: K
   size: M
-  status: todo
+  status: in_progress
   depends_on:
   - K-12
   deliverables:
   - crates/api
-  - ledger
+  - docs/conformance.md
   - docs/api-design.md
   - api
   acceptance:
   - GET /v1/accounts returns the accounts of the caller's tenant, taken from the token, with product, home cell, status, currency and the freshness headers, and never personal data.
   - The list pages by an opaque cursor and never by offset, so a page does not skip or repeat an account while new accounts arrive, shown by a test that opens accounts between two pages.
   - A caller never sees an account of another tenant, shown by a test with two tenants against real Postgres.
-  - The Python reference in ledger/ gives the same answers, and the conformance suite runs both and compares them.
+  - The Python reference models no tenants, currencies or products, so it has no list to compare with. The Rust answers are shown by tests against real Postgres instead, and docs/conformance.md says why this read has no Python pair.
   - The OpenAPI document and docs/api-design.md describe the route, and the OpenAPI test passes.
   notes: Supports the Overview and Accounts screens, which have no way to list accounts today. Read-only, so it adds no write path.
   refs:
@@ -2871,7 +2871,7 @@ tasks:
   deliverables:
   - crates/ledger-core
   - crates/api
-  - ledger
+  - docs/conformance.md
   - docs/api-design.md
   - api
   acceptance:
@@ -2880,7 +2880,7 @@ tasks:
   - The payee's sort code and account number reach the rail and are never in the ledger, the payment record, a log or an error, shown by a test that searches all four for a known value.
   - A returned payment adds a new reversing journal and changes no existing entry, shown by a test on the entries.
   - Paying with too little available balance is refused in plain words and writes nothing, shown against real Postgres.
-  - The Python reference gives the same answers and the conformance suite compares them.
+  - The Python reference has no payments, settlement accounts or tenants, so this has no Python pair. The Rust behaviour is shown by tests against three real Postgres nodes, and docs/conformance.md says so.
   notes: Built behind the trait with the proposed default until D-33 is decided. A real rail is the private add-on's work and implements the same trait.
   refs:
   - docs/api-design.md#command-catalogue
@@ -2896,14 +2896,14 @@ tasks:
   - D-33
   deliverables:
   - crates/api
-  - ledger
+  - docs/conformance.md
   - docs/api-design.md
   - api
   acceptance:
   - GET /v1/payments/{id} and a list of the caller's payments return the reference, amount, currency, state, journal ids and the freshness headers, and never the payee's bank details.
   - In a cell started in simulator mode, a person can ask the simulator to settle or return a payment, and a cell not in that mode refuses and says so, shown by a test of each.
   - The states move only held, sent, then settled or returned, and any other move is refused, shown by a test of every pair.
-  - The Python reference gives the same answers and the conformance suite compares them.
+  - The Python reference has no payments, so this has no Python pair. The Rust behaviour is shown by tests against real Postgres, and docs/conformance.md says so.
   notes: Supports the status line on Pay another bank. The simulator controls never exist in a cell started without the mode.
   refs:
   - docs/api-design.md

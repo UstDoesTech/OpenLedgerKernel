@@ -671,7 +671,7 @@ flowchart LR
 | **UI-01** Serve a basic page from the API, with sign-in | Basic UI | K-21 | D-20, D-21 | M | Agent | Done |
 | **UI-02** Check a cell, open an account and read its balances in the page | Basic UI | UI-01 | D-20 | M | Agent | Done |
 | **UI-03** Make a transfer in the page | Basic UI | UI-02 | D-20 | S | Agent | Done |
-| **K-27** List the accounts a person can see | Ledger kernel | K-12 | None | M | Agent | To do |
+| **K-27** List the accounts a person can see | Ledger kernel | K-12 | None | M | Agent | In progress |
 | **K-28** Read an account's entries and a journal | Ledger kernel | K-12 | None | M | Agent | To do |
 | **K-29** Say whether a transfer was new or a repeat, and what a cell's status holds | Ledger kernel | K-12 | None | S | Agent | Done |
 | **K-30** Pay another bank through a settlement account and a simulated rail | Ledger kernel | K-27, K-29 | D-33 | M | Agent | To do |
