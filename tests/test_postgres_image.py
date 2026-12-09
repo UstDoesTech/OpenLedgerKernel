@@ -12,9 +12,15 @@ def code(path: Path) -> str:
     return "\n".join(l for l in path.read_text().splitlines() if not l.lstrip().startswith("#"))
 
 
-def test_the_runtime_is_the_official_postgres_16_image():
+def test_the_runtime_is_the_official_postgres_18_image_on_debian_13():
+    # Debian 13 has OpenSSL 3.5, which has the hybrid ML-KEM key exchange (D-34).
     froms = re.findall(r"^FROM\s+(\S+)", code(DOCKERFILE), re.M)
-    assert froms[-1].startswith("postgres:16"), froms
+    assert froms[-1] == "postgres:18-trixie", froms
+    assert froms[0].endswith("-trixie") or "trixie" in froms[0], froms
+
+
+def test_the_agent_is_told_where_postgres_18_keeps_its_programs():
+    assert "ENV LEDGER_PG_BIN=/usr/lib/postgresql/18/bin" in code(DOCKERFILE)
 
 
 def test_the_image_runs_as_a_named_non_root_user_and_stops_fast():

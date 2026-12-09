@@ -1,19 +1,24 @@
-# The cell's Postgres node as a container image: vanilla PostgreSQL 16 plus the node agent.
+# The cell's Postgres node as a container image: vanilla PostgreSQL 18 on Debian 13 plus the node agent.
 # It runs on any OCI host (Docker, Podman, Kubernetes) inside a customer's own network.
 #
 #   docker build -f images/postgres/Dockerfile -t ledger-postgres .
 #
-# What the image holds: PostgreSQL 16 from the official image, with no added extensions, and
+# What the image holds: PostgreSQL 18 from the official image, with no added extensions, and
 # the agent at /usr/local/bin/ledger-node. What it never holds: a password, a key or a
 # certificate. Those are mounted when the container starts (see images/postgres/README.md).
 
-FROM rust:1.100-bookworm AS build
+FROM rust:1.100-trixie AS build
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 RUN cargo build --release --locked -p node-agent
 
-FROM postgres:16-bookworm
+# Debian 13 (trixie) carries OpenSSL 3.5, which has the hybrid post-quantum key exchange
+# X25519MLKEM768 (D-34). Debian 12 has OpenSSL 3.0, which does not.
+FROM postgres:18-trixie
+
+# Where PostgreSQL 18 puts its programs. The agent starts them from here.
+ENV LEDGER_PG_BIN=/usr/lib/postgresql/18/bin
 
 COPY --from=build /src/target/release/ledger-node /usr/local/bin/ledger-node
 # The agent reaches a cloud's secret store over HTTPS and must verify its certificate. The

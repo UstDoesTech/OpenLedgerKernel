@@ -305,7 +305,8 @@ pub fn prepare(
     fs::write(paths.hba(), plan::hba()).map_err(io("writing pg_hba.conf"))?;
     secure_dir(&paths.data)?;
 
-    let state = plan::data_state(&paths.data).map_err(NodeError::Refused)?;
+    let state =
+        plan::data_state(&paths.data, config.postgres_version).map_err(NodeError::Refused)?;
     plan::check_role(config, &state).map_err(NodeError::Refused)?;
     if state == DataState::Empty {
         // A node that cannot write the API secret stops here, before it makes anything.

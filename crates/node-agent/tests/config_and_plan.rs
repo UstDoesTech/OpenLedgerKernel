@@ -245,19 +245,30 @@ fn temp(name: &str) -> PathBuf {
 #[test]
 fn the_data_directory_is_classified() {
     let dir = temp("state");
-    assert_eq!(plan::data_state(&dir).unwrap(), DataState::Empty);
+    assert_eq!(plan::data_state(&dir, 16).unwrap(), DataState::Empty);
     std::fs::write(dir.join("stray"), "x").unwrap();
     assert!(
-        plan::data_state(&dir).is_err(),
+        plan::data_state(&dir, 16).is_err(),
         "never initialise over unknown files"
     );
     std::fs::remove_file(dir.join("stray")).unwrap();
     std::fs::write(dir.join("PG_VERSION"), "15\n").unwrap();
-    assert!(plan::data_state(&dir).is_err(), "wrong major version");
+    assert!(plan::data_state(&dir, 16).is_err(), "wrong major version");
     std::fs::write(dir.join("PG_VERSION"), "16\n").unwrap();
-    assert_eq!(plan::data_state(&dir).unwrap(), DataState::Primary);
+    assert_eq!(plan::data_state(&dir, 16).unwrap(), DataState::Primary);
     std::fs::write(dir.join("standby.signal"), "").unwrap();
-    assert_eq!(plan::data_state(&dir).unwrap(), DataState::Standby);
+    assert_eq!(plan::data_state(&dir, 16).unwrap(), DataState::Standby);
+    // The data must match the version the configuration names, whichever of 16 and 18 it is.
+    assert!(
+        plan::data_state(&dir, 18).is_err(),
+        "16 data under an 18 node"
+    );
+    std::fs::write(dir.join("PG_VERSION"), "18\n").unwrap();
+    assert_eq!(plan::data_state(&dir, 18).unwrap(), DataState::Standby);
+    assert!(
+        plan::data_state(&dir, 16).is_err(),
+        "18 data under a 16 node"
+    );
 }
 
 #[test]
@@ -472,4 +483,32 @@ mod application_role {
             )
         );
     }
+}
+
+#[test]
+fn postgres_16_and_18_are_accepted_and_17_is_not() {
+    for version in ["16", "18"] {
+        assert!(
+            NodeConfig::from_json(&PRIMARY.replace("16", version)).is_ok(),
+            "version {version}"
+        );
+    }
+    assert!(NodeConfig::from_json(&PRIMARY.replace("16", "17")).is_err());
+}
+
+#[test]
+fn ssl_groups_prefers_the_hybrid_group_on_18_and_is_left_out_on_16() {
+    let paths = paths();
+    let on_18 = plan::server_args(
+        &NodeConfig::from_json(&PRIMARY.replace("16", "18")).unwrap(),
+        &paths,
+    );
+    let on_16 = plan::server_args(&NodeConfig::from_json(PRIMARY).unwrap(), &paths);
+    assert!(
+        on_18
+            .iter()
+            .any(|a| a == "ssl_groups=X25519MLKEM768:X25519"),
+        "{on_18:?}"
+    );
+    assert!(on_16.iter().all(|a| !a.contains("ssl_groups")), "{on_16:?}");
 }

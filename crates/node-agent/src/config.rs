@@ -171,10 +171,10 @@ impl NodeConfig {
                 "must be lower-case letters, digits and hyphens, starting with a letter",
             ));
         }
-        if self.postgres_version != 16 {
+        if self.postgres_version != 16 && self.postgres_version != 18 {
             return Err(invalid(
                 "postgres_version",
-                "only PostgreSQL 16 is supported",
+                "only PostgreSQL 16 and 18 are supported",
             ));
         }
         if !valid_host(&self.primary_address) {

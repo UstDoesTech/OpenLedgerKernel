@@ -1,4 +1,4 @@
-//! The node agent: turns a node configuration into a running vanilla PostgreSQL 16 node.
+//! The node agent: turns a node configuration into a running vanilla PostgreSQL 16 or 18 node.
 //!
 //! A node is a primary or a standby. The primary commits once any one of its standbys has the
 //! change (`ANY 1 (...)`), so losing a zone loses nothing. Standbys join by physical streaming
