@@ -461,6 +461,7 @@ flowchart LR
   K_30 --> UI_10
   K_31 --> UI_10
   UI_05 --> UI_11
+  K_30 --> UI_11
   UI_10 --> UI_12
   UI_06 --> UI_13
   UI_08 --> UI_13
@@ -686,7 +687,7 @@ flowchart LR
 | **UI-08** Activity screen | Basic UI | UI-07, K-28 | D-20 | S | Agent | Done |
 | **UI-09** First-run walkthrough | Basic UI | UI-07, UI-05 | D-20 | S | Agent | Done |
 | **UI-10** Pay another bank screen | Basic UI | UI-07, K-30, K-31 | D-33 | M | Agent | To do |
-| **UI-11** Products screen | Basic UI | UI-05 | D-20 | S | Agent | To do |
+| **UI-11** Products screen | Basic UI | UI-05, K-30 | D-20 | S | Agent | To do |
 | **UI-12** Payees and limits screen, kept in the page | Basic UI | UI-10 | D-20 | S | Agent | To do |
 | **UI-13** Check every screen end to end, and update the README | Basic UI | UI-06, UI-08, UI-09, UI-10, UI-11, UI-12 | D-20 | S | Agent | To do |
 | **K-19da** Let the node agent set one entry of a cell's API secret | Ledger kernel | K-19b | D-19 | M | Agent | Done |

@@ -3087,6 +3087,7 @@ tasks:
   status: todo
   depends_on:
   - UI-05
+  - K-30
   decisions:
   - D-20
   deliverables:
