@@ -85,7 +85,8 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
         Arc::new(StaticTokens::new()),
     )
     .with_login(login)
-    .with_trusted_proxies(TrustedProxies::none());
+    .with_trusted_proxies(TrustedProxies::none())
+    .with_simulator(Arc::new(ledger_api::rail::Simulator::new()));
     let app = router(state);
 
     // Serve it for real, on a port the operating system picks.
@@ -151,11 +152,71 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
         .get(0);
     assert_eq!(journals, 4, "a repeat must not have made a journal");
     let accounts: i64 = db
-        .query_one(&format!("select count(*) from {schema}.account"), &[])
+        .query_one(
+            &format!("select count(*) from {schema}.account where kind = 'customer'"),
+            &[],
+        )
         .await
         .unwrap()
         .get(0);
     assert_eq!(accounts, 6, "two by hand and two for each walkthrough");
+
+    // The page also made two payments to another bank: one settled, one returned. The returned one
+    // has a journal of its own, and the cell made one settlement account for them.
+    let count = |sql: String| {
+        let db = &db;
+        async move { db.query_one(&sql, &[]).await.unwrap().get::<_, i64>(0) }
+    };
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.journal where type = 'payment.send'"
+        ))
+        .await,
+        2
+    );
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.journal where type = 'payment.return'"
+        ))
+        .await,
+        1
+    );
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.payment where state = 'sent'"
+        ))
+        .await,
+        0
+    );
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.payment where state = 'settled'"
+        ))
+        .await,
+        1
+    );
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.payment where state = 'returned'"
+        ))
+        .await,
+        1
+    );
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.account where kind = 'settlement'"
+        ))
+        .await,
+        1
+    );
+    // The settlement account holds the settled payment's 10.00 and nothing of the returned one.
+    assert_eq!(
+        count(format!(
+            "select balance from {schema}.account where kind = 'settlement'"
+        ))
+        .await,
+        1000
+    );
 
     server.abort();
     db.batch_execute(&format!("drop schema if exists {schema} cascade"))

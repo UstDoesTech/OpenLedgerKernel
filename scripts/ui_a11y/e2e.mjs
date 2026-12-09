@@ -42,6 +42,13 @@ try {
   page.on("console", (m) => {
     if (/content security policy/i.test(m.text())) problems.push("the page broke its own content security policy");
   });
+  // What the page saw, so the payee's details can be searched for in it afterwards.
+  const logged = [];
+  const replies = [];
+  page.on("console", (m) => logged.push(m.text()));
+  page.on("response", async (r) => {
+    if (r.url().includes("/v1/")) replies.push(await r.text().catch(() => ""));
+  });
   const text = (id) => page.$eval(`#${id}`, (e) => e.textContent);
   const shown = (id) => page.waitForFunction((i) => !document.getElementById(i).hidden, { timeout: 15000 }, id);
   const set = async (id, value) => {
@@ -216,6 +223,61 @@ try {
   await page.waitForFunction(() => !document.getElementById("send-error").hidden, { timeout: 15000 });
   expect((await text("send-error")).includes("declined"), "a transfer without enough was declined");
   expect(!(await text("send-error")).includes(payer), "no account number was repeated in the error");
+
+  // Pay another bank, in a cell that runs the simulator: send a payment, settle it, send another and
+  // return it. The payer's balance shows each. The payee's details are searched for in the page's
+  // storage, its address, its log and every reply, and found nowhere.
+  const SORT = "20-45-67";
+  const NUMBER = "13572468";
+  await go("pay");
+  expect((await text("pay-notice")).includes("No real money moves"), "the pay screen said the rail is simulated");
+  const pay = async (amount) => {
+    await set("pay-payer", payer);
+    await set("pay-sort", SORT);
+    await set("pay-number", NUMBER);
+    await set("pay-amount", amount);
+    await page.click("#pay-button");
+    await shown("pay-review");
+    expect((await text("pr-payee")).includes(SORT), "the review showed the sort code for checking");
+    await page.click("#pay-send");
+    await shown("pay-receipt");
+  };
+  await pay("10.00");
+  expect(/^pay_[a-z0-9]+$/.test(await text("pm-ref")), "the receipt named the payment");
+  expect((await text("pay-state")).startsWith("Sent"), "the state line said sent");
+  expect((await text("pm-payee")).includes("not kept"), "the receipt did not show the payee's details");
+  await page.waitForFunction(() => !document.getElementById("pay-sim").hidden, { timeout: 15000 });
+  await page.click("#pay-settle");
+  await page.waitForFunction(() => document.getElementById("pay-state").textContent.startsWith("Settled"), { timeout: 15000 });
+  await page.click("#pay-refresh");
+  await page.waitForFunction(() => document.getElementById("pm-read").textContent.includes("As of"), { timeout: 15000 });
+  expect((await text("pay-state")).startsWith("Settled"), "reading the payment again still said settled");
+  expect((await balance(payer)) === "-36.00 GBP -3600 GBP in minor units", "the settled payment took 10.00 from the payer");
+  await go("pay");
+  await page.click("#pay-new");
+  await pay("5.00");
+  await page.waitForFunction(() => !document.getElementById("pay-sim").hidden, { timeout: 15000 });
+  await page.click("#pay-return");
+  await page.waitForFunction(() => document.getElementById("pay-state").textContent.startsWith("Returned"), { timeout: 15000 });
+  expect(/^jr_/.test(await text("pm-return")), "the receipt named the journal that returned the payment");
+  expect((await balance(payer)) === "-36.00 GBP -3600 GBP in minor units", "the returned payment gave its 5.00 back");
+  await go("pay");
+  const inPage = await page.evaluate(() => ({
+    storage: JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]),
+    address: location.href,
+    words: document.body.innerText,
+  }));
+  const hunt = (what, haystack) => {
+    for (const secret of [SORT, SORT.replaceAll("-", ""), NUMBER]) {
+      expect(!haystack.includes(secret), `the payee's details were not in ${what}`);
+    }
+  };
+  hunt("storage", inPage.storage);
+  hunt("the address", inPage.address);
+  hunt("the page after sending", inPage.words);
+  hunt("the log", logged.join("\n"));
+  hunt("any reply", replies.join("\n"));
+  expect(replies.length > 10 && replies.some((r) => r.includes("pay_")), "the replies searched were real ones");
 
   // The walkthrough, twice. Each run opens two new accounts, sends one transfer and its repeat.
   // The earlier accounts are not touched.

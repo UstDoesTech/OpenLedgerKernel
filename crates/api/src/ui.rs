@@ -281,6 +281,8 @@ mod tests {
             "/v1/accounts/",
             "/v1/transfers",
             "/v1/journals/",
+            "/v1/payments",
+            "/v1/payments/",
         ]
         .iter()
         .map(|p| (*p).to_owned())
@@ -316,6 +318,52 @@ mod tests {
         assert!(SCRIPT.contains("showStep(2, true)"));
         // The key is made when the details are reviewed, and kept while they stay the same.
         assert!(SCRIPT.contains("moving.form !== form"));
+    }
+
+    #[test]
+    fn the_pay_screen_says_it_is_simulated_and_keeps_bank_details_only_for_one_payment() {
+        // The screen says so in its notice, on the form, on the review and on the receipt.
+        let screen = &INDEX[INDEX.find("id=\"screen-pay\"").unwrap()
+            ..INDEX.find("id=\"screen-products\"").unwrap()];
+        assert!(screen.contains("id=\"pay-notice\""));
+        // The notice, the form, the review and the receipt each say so.
+        assert!(
+            screen.to_lowercase().matches("no real money move").count() >= 4,
+            "{screen}"
+        );
+        assert!(screen.contains("Simulated: no real money moved."));
+        for id in [
+            "pay-details",
+            "pay-review",
+            "pay-receipt",
+            "pay-heading",
+            "pay-review-heading",
+            "pay-receipt-heading",
+        ] {
+            assert!(screen.contains(&format!("id=\"{id}\"")), "{id}");
+        }
+        for heading in ["pay-heading", "pay-review-heading", "pay-receipt-heading"] {
+            assert!(
+                screen.contains(&format!("<h3 id=\"{heading}\" tabindex=\"-1\">")),
+                "{heading} cannot take focus"
+            );
+        }
+        // The controls to settle or return exist only in a block that starts hidden, and the page
+        // shows it only when the cell runs the simulator.
+        assert!(screen.contains("<div id=\"pay-sim\" hidden>"));
+        assert!(SCRIPT.contains("$(\"pay-sim\").hidden = simulatorOn !== true;"));
+        // Bank details are written once, in the payment's own request, and wiped on every way out.
+        assert_eq!(SCRIPT.matches("sort_code").count(), 1);
+        assert_eq!(SCRIPT.matches("account_number").count(), 1);
+        assert!(SCRIPT.contains("function wipeBankDetails()"));
+        assert!(SCRIPT.contains("clearPayment();\n  simulatorOn = null;"));
+        assert!(SCRIPT.contains("if (name !== \"pay\") leavePay();"));
+        // Nothing prints, and nothing is stored but in variables.
+        for banned in ["console.", "sessionStorage", "document.cookie", "history."] {
+            assert!(!SCRIPT.contains(banned), "{banned}");
+        }
+        // The key is made at review and kept while the details stay the same.
+        assert!(SCRIPT.contains("paying.form !== form"));
     }
 
     #[test]
@@ -411,9 +459,19 @@ mod tests {
             );
         }
         assert_eq!(
-            inputs, 9,
-            "username, password, currency, overdraft, account, payer, payee, amount, move-currency"
+            inputs, 15,
+            "username, password, currency, overdraft, account, payer, payee, amount, move-currency, \
+             and the six text fields of the pay screen"
         );
+        // The two choices on the pay screen are radio buttons, each inside its own label.
+        for id in ["pay-route-bank", "pay-route-ledger"] {
+            let at = INDEX.find(&format!("id=\"{id}\"")).unwrap();
+            let before = &INDEX[..at];
+            assert!(
+                before.rfind("<label>").unwrap() > before.rfind("</label>").unwrap_or(0),
+                "{id} is not inside a label"
+            );
+        }
         for hint in [
             "currency-hint",
             "overdraft-hint",
@@ -422,6 +480,12 @@ mod tests {
             "payee-hint",
             "amount-hint",
             "move-currency-hint",
+            "pay-payer-hint",
+            "pay-sort-hint",
+            "pay-number-hint",
+            "pay-payee-hint",
+            "pay-amount-hint",
+            "pay-currency-hint",
         ] {
             assert!(
                 INDEX.contains(&format!("aria-describedby=\"{hint}\"")),

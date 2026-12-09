@@ -86,6 +86,12 @@ function showScreen(name, focus) {
   if (name === "accounts" && session.token !== null) loadAccounts(false);
   if (name === "overview" && session.token !== null) loadOverview();
   if (name === "activity" && session.token !== null) loadActivity();
+  // Asked each time the screen opens, so the controls follow the cell and are never remembered.
+  if (name === "pay" && session.token !== null) {
+    simulatorOn = null;
+    probeSimulator();
+  }
+  if (name !== "pay") leavePay();
   if (focus) $(name === "overview" ? "overview-heading" : `screen-${name}-heading`).focus();
 }
 
@@ -174,6 +180,8 @@ function forget() {
   clearTransfer();
   $("payer").value = "";
   $("payee").value = "";
+  clearPayment();
+  simulatorOn = null;
   $("opened").hidden = true;
   $("opened").textContent = "";
   listing += 1;
@@ -1197,6 +1205,295 @@ function newTransfer() {
   showStep(0, true);
 }
 
+// ---- Pay another bank ----
+
+// Three steps, as for Move money. The payment network on a cell is a simulator, and the page says so
+// at the top of the screen and on the form, the review and the receipt.
+//
+// The sort code and account number are held in `paying` for one payment and nowhere else. They are
+// not written to storage, the address, the log or a request that is not the payment. Once the cell
+// has answered, the page wipes them from its variables and its fields. If the send fails, they stay,
+// so the same key can be sent again, and leaving the screen before sending wipes them too.
+const PAY_STEPS = [
+  { id: "pay-details", heading: "pay-heading", mark: "pay-step-1" },
+  { id: "pay-review", heading: "pay-review-heading", mark: "pay-step-2" },
+  { id: "pay-receipt", heading: "pay-receipt-heading", mark: "pay-step-3" },
+];
+
+const PAY_STATE_WORDS = {
+  held: "Held: your money is set aside, and the payment has not been given to the simulated network yet.",
+  sent: "Sent: the simulated network has the payment. It has not settled yet.",
+  settled: "Settled: the simulated network says the payee's bank has the money.",
+  returned: "Returned: the payment came back, and the money went back to the paying account.",
+};
+
+let paying = null;
+// The payment on the receipt, so its state can be read and, in simulator mode, moved.
+let payment = null;
+// Whether this cell runs the payment simulator: null until asked, then true or false.
+let simulatorOn = null;
+// A payment reference that no cell has, to ask a cell whether it runs the simulator.
+const PROBE_PAYMENT = "pay_probe";
+
+function showPayStep(index, focus) {
+  PAY_STEPS.forEach((step, i) => {
+    $(step.id).hidden = i !== index;
+    if (i === index) $(step.mark).setAttribute("aria-current", "step");
+    else $(step.mark).removeAttribute("aria-current");
+  });
+  if (focus) $(PAY_STEPS[index].heading).focus();
+}
+
+function payRoute() {
+  return $("pay-route-ledger").checked ? "ledger" : "bank";
+}
+
+function drawPayRoute() {
+  const ledger = payRoute() === "ledger";
+  $("pay-bank-fields").hidden = ledger;
+  $("pay-ledger-fields").hidden = !ledger;
+}
+
+// Takes the bank details out of the page: the variables and the fields.
+function wipeBankDetails() {
+  if (paying !== null) {
+    paying.sort = null;
+    paying.number = null;
+  }
+  $("pay-sort").value = "";
+  $("pay-number").value = "";
+  $("pr-payee").textContent = "";
+}
+
+function clearPayment() {
+  wipeBankDetails();
+  paying = null;
+  payment = null;
+  for (const id of ["pay-payer", "pay-payee", "pay-amount"]) $(id).value = "";
+  $("pay-currency").value = "GBP";
+  $("pay-route-bank").checked = true;
+  drawPayRoute();
+  $("pay-key").textContent = "";
+  for (const id of ["pr-payer", "pr-amount", "pm-amount"]) $(id).replaceChildren();
+  for (const id of ["pay-state", "pm-ref", "pm-state", "pm-payer", "pm-payee", "pm-return", "pm-key", "pm-read"]) {
+    $(id).textContent = "";
+  }
+  $("pay-sim").hidden = true;
+  for (const id of ["pay-error", "pay-send-error", "pay-receipt-error"]) showError(id, "");
+  for (const id of ["pay-payer", "pay-sort", "pay-number", "pay-payee", "pay-amount", "pay-currency"]) {
+    $(id).removeAttribute("aria-invalid");
+  }
+  showPayStep(0, false);
+}
+
+// Leaving the screen takes unsent bank details with it. A receipt has none, so it stays.
+function leavePay() {
+  if (!$("pay-receipt").hidden) return;
+  if (paying !== null || $("pay-sort").value !== "" || $("pay-number").value !== "") clearPayment();
+}
+
+// A cell that runs the simulator answers an unknown payment with 404. Any other cell refuses the
+// controls with 403 before it looks. The request changes nothing either way.
+async function probeSimulator() {
+  if (simulatorOn !== null || session.token === null) return;
+  const result = await call(`/v1/payments/${PROBE_PAYMENT}/simulate`, {
+    method: "POST",
+    key: crypto.randomUUID(),
+    body: { outcome: "settle" },
+  });
+  if (result.status === 401) return;
+  simulatorOn = result.status === 404;
+}
+
+function payFail(errorId, result) {
+  if (result.status === 400) {
+    showError(errorId, "The cell did not accept that. Check the sort code, the account number and the amount.");
+    return;
+  }
+  fail(errorId, result);
+}
+
+const PAY_PAYER = /^acc_[A-Za-z0-9]{1,64}$/;
+
+// Step 1 to step 2: check what was typed, make the request key, and show it all for review.
+function reviewPayment(event) {
+  event.preventDefault();
+  showError("pay-error", "");
+  const fields = ["pay-payer", "pay-sort", "pay-number", "pay-payee", "pay-amount", "pay-currency"];
+  for (const id of fields) $(id).removeAttribute("aria-invalid");
+  const route = payRoute();
+  const payer = $("pay-payer").value.trim();
+  const payee = $("pay-payee").value.trim();
+  const sort = $("pay-sort").value.trim();
+  const number = $("pay-number").value.trim();
+  const currency = $("pay-currency").value.trim().toUpperCase();
+  const mistake = (id, text) => {
+    $(id).setAttribute("aria-invalid", "true");
+    showError("pay-error", text);
+    $(id).focus();
+  };
+  if (!PAY_PAYER.test(payer)) return mistake("pay-payer", "The account to pay from starts with acc_ and has no spaces.");
+  if (route === "bank") {
+    if (!/^([0-9]{6}|[0-9]{2}-[0-9]{2}-[0-9]{2})$/.test(sort)) {
+      return mistake("pay-sort", "A sort code is six digits, such as 12-34-56 or 123456.");
+    }
+    if (!/^[0-9]{8}$/.test(number)) return mistake("pay-number", "An account number is eight digits.");
+  } else {
+    if (!PAY_PAYER.test(payee)) return mistake("pay-payee", "The account to pay to starts with acc_ and has no spaces.");
+    if (payer === payee) return mistake("pay-payee", "Choose two different accounts.");
+  }
+  if (!/^[A-Z]{3}$/.test(currency)) return mistake("pay-currency", "A currency is three letters, such as GBP.");
+  const parsed = parseAmount($("pay-amount").value.trim(), currency);
+  if (!parsed.ok) return mistake("pay-amount", AMOUNT_MESSAGES[parsed.reason]);
+
+  const form = [route, payer, payee, sort, number, parsed.digits, currency].join(" ");
+  if (paying === null || paying.form !== form) {
+    paying = { form, key: crypto.randomUUID(), route, payer, payee, sort, number, digits: parsed.digits, currency };
+  }
+  $("pr-payer").textContent = payer;
+  $("pr-payee").textContent =
+    route === "bank" ? `Another bank: sort code ${sort}, account number ${number}` : `An account inside this ledger: ${payee}`;
+  renderMoney($("pr-amount"), { minor: parsed.digits, currency });
+  $("pay-key").textContent = paying.key;
+  showError("pay-send-error", "");
+  showPayStep(1, true);
+}
+
+function drawPaymentState(state) {
+  $("pay-state").textContent = PAY_STATE_WORDS[state];
+  $("pm-state").textContent = state;
+}
+
+// Whether a reply is a payment this page can show exactly.
+function paymentFits(body) {
+  return (
+    typeof body?.payment_id === "string" &&
+    typeof body?.state === "string" &&
+    Object.hasOwn(PAY_STATE_WORDS, body.state) &&
+    typeof body?.payer_account_id === "string" &&
+    typeof body?.journal_id === "string" &&
+    formatMoney(body?.amount) !== null
+  );
+}
+
+async function sendPayment() {
+  if (paying === null || paying.digits === undefined) return;
+  const button = $("pay-send");
+  showError("pay-send-error", "");
+  button.disabled = true;
+  const sending = paying;
+  const bank = sending.route === "bank";
+  const result = bank
+    ? await call("/v1/payments", {
+        method: "POST",
+        key: sending.key,
+        body: {
+          payer_account_id: sending.payer,
+          amount: { minor: sending.digits, currency: sending.currency },
+          payee: { sort_code: sending.sort, account_number: sending.number },
+        },
+      })
+    : await call("/v1/transfers", {
+        method: "POST",
+        key: sending.key,
+        body: {
+          payer_account_id: sending.payer,
+          payee_account_id: sending.payee,
+          amount: { minor: sending.digits, currency: sending.currency },
+        },
+      });
+  button.disabled = false;
+  if (paying !== sending) return;
+  if (result.status !== 201 && result.status !== 200) {
+    payFail("pay-send-error", result);
+    return;
+  }
+  const body = result.body;
+  if (bank ? !paymentFits(body) : typeof body?.journal_id !== "string" || formatMoney(body?.amount) === null) {
+    showError("pay-send-error", "The cell's answer could not be shown exactly. Check the accounts before you try again.");
+    return;
+  }
+  // The cell has the payment. The page no longer needs the bank details, so they go now.
+  wipeBankDetails();
+  await probeSimulator();
+  if (paying !== sending) return;
+  const key = sending.key;
+  const payer = sending.payer;
+  if (bank) {
+    payment = { id: body.payment_id };
+    $("pm-ref").textContent = body.payment_id;
+    drawPaymentState(body.state);
+    $("pm-payee").textContent = "Another bank (the details are not kept)";
+    $("pm-return").textContent = typeof body.return_journal_id === "string" ? body.return_journal_id : "Not returned";
+    $("pay-sim").hidden = simulatorOn !== true;
+    $("pay-refresh").hidden = false;
+  } else {
+    payment = null;
+    $("pm-ref").textContent = body.journal_id;
+    $("pay-state").textContent = "Posted: the money moved between two accounts in this ledger. This was a transfer, not a payment to a bank.";
+    $("pm-state").textContent = "posted";
+    $("pm-payee").textContent = sending.payee;
+    $("pm-return").textContent = "Not applicable";
+    $("pay-sim").hidden = true;
+    $("pay-refresh").hidden = true;
+  }
+  renderMoney($("pm-amount"), body.amount);
+  $("pm-payer").textContent = payer;
+  $("pm-key").textContent = key;
+  $("pm-read").textContent = "Not read again yet";
+  showError("pay-receipt-error", "");
+  showPayStep(2, true);
+}
+
+// Reads the payment again, or says what the simulated network did next, and shows the answer.
+async function updatePayment(result) {
+  if (result.status !== 200 || !paymentFits(result.body) || payment === null || result.body.payment_id !== payment.id) {
+    if (result.status === 403) {
+      simulatorOn = false;
+      $("pay-sim").hidden = true;
+      showError("pay-receipt-error", "This cell is not running the payment simulator, so the payment cannot be moved from here.");
+    } else if (result.status === 409) {
+      showError("pay-receipt-error", "That cannot happen now. A settled payment cannot come back, and a returned one cannot settle.");
+    } else if (result.status === 200) {
+      showError("pay-receipt-error", "The cell's answer could not be shown exactly. Check the payment again.");
+    } else {
+      fail("pay-receipt-error", result);
+    }
+    return;
+  }
+  showError("pay-receipt-error", "");
+  const body = result.body;
+  drawPaymentState(body.state);
+  $("pm-return").textContent = typeof body.return_journal_id === "string" ? body.return_journal_id : "Not returned";
+  $("pm-read").textContent = typeof result.asOf === "string" ? `As of ${whenText(result.asOf)}` : "The cell did not say when";
+}
+
+async function refreshPayment() {
+  if (payment === null) return;
+  const button = $("pay-refresh");
+  button.disabled = true;
+  const result = await call(`/v1/payments/${payment.id}`);
+  button.disabled = false;
+  await updatePayment(result);
+}
+
+async function simulatePayment(outcome, button) {
+  if (payment === null) return;
+  button.disabled = true;
+  const result = await call(`/v1/payments/${payment.id}/simulate`, {
+    method: "POST",
+    key: crypto.randomUUID(),
+    body: { outcome },
+  });
+  button.disabled = false;
+  await updatePayment(result);
+}
+
+function newPayment() {
+  clearPayment();
+  showPayStep(0, true);
+}
+
 for (const screen of SCREENS) $(`nav-${screen}`).addEventListener("click", () => showScreen(screen, true));
 $("theme").addEventListener("click", switchTheme);
 for (let i = 0; i < 4; i += 1) {
@@ -1238,4 +1535,13 @@ $("send-button").addEventListener("click", () => sendTransfer("send-error", $("s
 $("move-again").addEventListener("click", () => sendTransfer("moved-error", $("move-again")));
 $("review-back").addEventListener("click", () => showStep(0, true));
 $("move-new").addEventListener("click", newTransfer);
+$("pay-form").addEventListener("submit", reviewPayment);
+$("pay-route-bank").addEventListener("change", drawPayRoute);
+$("pay-route-ledger").addEventListener("change", drawPayRoute);
+$("pay-send").addEventListener("click", sendPayment);
+$("pay-back").addEventListener("click", () => showPayStep(0, true));
+$("pay-refresh").addEventListener("click", refreshPayment);
+$("pay-settle").addEventListener("click", () => simulatePayment("settle", $("pay-settle")));
+$("pay-return").addEventListener("click", () => simulatePayment("return", $("pay-return")));
+$("pay-new").addEventListener("click", newPayment);
 checkCell();

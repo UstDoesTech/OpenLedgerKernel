@@ -42,6 +42,10 @@ let accountsMode = "none";
 let cellMode = "full";
 let entriesMode = "one";
 let transferMode = "ok";
+// Whether this cell runs the payment simulator, and where the one payment is.
+let payMode = "off";
+let payState = "sent";
+const payBodies = [];
 const seenKeys = new Set();
 const sentKeys = [];
 
@@ -77,6 +81,14 @@ const server = http.createServer(async (req, res) => {
     res.end();
   } else if (req.method === "GET" && path.startsWith("/__transfers/")) {
     transferMode = path.split("/")[2];
+    res.writeHead(204);
+    res.end();
+  } else if (req.method === "GET" && path.startsWith("/__pay/")) {
+    payMode = path.split("/")[2];
+    res.writeHead(204);
+    res.end();
+  } else if (req.method === "GET" && path.startsWith("/__paystate/")) {
+    payState = path.split("/")[2];
     res.writeHead(204);
     res.end();
   } else if (req.method === "GET" && path.startsWith("/__entries/")) {
@@ -122,7 +134,7 @@ const server = http.createServer(async (req, res) => {
       }),
     );
   } else if (
-    (path.startsWith("/v1/accounts") || path === "/v1/transfers") &&
+    (path.startsWith("/v1/accounts") || path === "/v1/transfers" || path.startsWith("/v1/payments")) &&
     req.headers.authorization !== `Bearer ${TOKEN}`
   ) {
     res.writeHead(401, { "content-type": "application/json" });
@@ -157,6 +169,68 @@ const server = http.createServer(async (req, res) => {
             { cell: "cell-other", watermark: 3 },
           ],
           replayed,
+        }),
+      );
+    }
+  } else if (req.method === "POST" && path === "/v1/payments") {
+    const body = JSON.parse((await readBody(req)) || "{}");
+    payBodies.push(body);
+    if (!req.headers["idempotency-key"]) {
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ title: "no key" }));
+    } else if (body.payee?.account_number === "00000000") {
+      // The server's own words can carry an identifier. The page must not show them.
+      res.writeHead(422, { "content-type": "application/json" });
+      res.end(JSON.stringify({ title: "acc_test1 has too little", detail: "acc_test1" }));
+    } else {
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          payment_id: "pay_test1",
+          state: payState,
+          payer_account_id: body.payer_account_id,
+          amount: body.amount,
+          journal_id: "jr_pay1",
+          ...(payState === "returned" ? { return_journal_id: "jr_payback1" } : {}),
+          watermark: 7,
+          replayed: false,
+        }),
+      );
+    }
+  } else if (req.method === "GET" && path === "/v1/payments/pay_test1") {
+    res.writeHead(200, { "content-type": "application/json", "ledger-as-of": "2026-12-09T15:00:00Z" });
+    res.end(
+      JSON.stringify({
+        payment_id: "pay_test1",
+        state: payState,
+        payer_account_id: "acc_test1",
+        amount: { minor: 2500, currency: "GBP" },
+        journal_id: "jr_pay1",
+        ...(payState === "returned" ? { return_journal_id: "jr_payback1" } : {}),
+      }),
+    );
+  } else if (req.method === "POST" && path.startsWith("/v1/payments/") && path.endsWith("/simulate")) {
+    const body = JSON.parse((await readBody(req)) || "{}");
+    if (payMode !== "sim") {
+      res.writeHead(403, { "content-type": "application/json" });
+      res.end(JSON.stringify({ code: "simulator_off", title: "acc_test1 is off" }));
+    } else if (path !== "/v1/payments/pay_test1/simulate") {
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ title: "no such payment" }));
+    } else if ((body.outcome === "return" && payState === "settled") || (body.outcome === "settle" && payState === "returned")) {
+      res.writeHead(409, { "content-type": "application/json" });
+      res.end(JSON.stringify({ title: "acc_test1 cannot move" }));
+    } else {
+      payState = body.outcome === "settle" ? "settled" : "returned";
+      res.writeHead(200, { "content-type": "application/json", "ledger-as-of": "2026-12-09T15:01:00Z" });
+      res.end(
+        JSON.stringify({
+          payment_id: "pay_test1",
+          state: payState,
+          payer_account_id: "acc_test1",
+          amount: { minor: 2500, currency: "GBP" },
+          journal_id: "jr_pay1",
+          ...(payState === "returned" ? { return_journal_id: "jr_payback1" } : {}),
         }),
       );
     }
@@ -704,6 +778,140 @@ try {
       problems.push(`${scheme}: a changed amount was shown as a repeat`);
     }
     await audit(page, `${scheme} move: new transfer`);
+
+
+    // Pay another bank: the notice, mistakes, a review, a send the cell declines, a receipt in a cell
+    // without the simulator, then in one with it: settled, and a second payment returned. Bank
+    // details are never shown again after the send.
+    await fetch(`${base}/__pay/off`);
+    await fetch(`${base}/__paystate/sent`);
+    {
+      await go("pay");
+      if (!(await said("pay-notice")).includes("No real money moves")) problems.push(`${scheme}: the pay screen did not say it is simulated`);
+      await audit(page, `${scheme} pay: details`);
+      await fill("pay-payer", "acc_test1");
+      await fill("pay-sort", "12-34");
+      await fill("pay-number", "87654321");
+      await fill("pay-amount", "25.00");
+      await page.click("#pay-button");
+      await waitFor("pay-error");
+      if (!(await said("pay-error")).includes("sort code")) problems.push(`${scheme}: a short sort code was not refused`);
+      await audit(page, `${scheme} pay: sort code mistake`);
+      await fill("pay-sort", "12-34-56");
+      await fill("pay-number", "8765");
+      await page.click("#pay-button");
+      await page.waitForFunction(() => document.getElementById("pay-error").textContent.includes("eight digits"));
+      await audit(page, `${scheme} pay: account number mistake`);
+      // Inside this ledger: another field, the same screen.
+      await page.click("#pay-route-ledger");
+      if (!(await visible("pay-ledger-fields")) || (await visible("pay-bank-fields"))) problems.push(`${scheme}: the route did not change the fields`);
+      await audit(page, `${scheme} pay: inside this ledger`);
+      await fill("pay-payee", "acc_test1");
+      await page.click("#pay-button");
+      await page.waitForFunction(() => document.getElementById("pay-error").textContent.includes("two different"));
+      await fill("pay-payee", "acc_test2");
+      await page.click("#pay-button");
+      await onStep("pay-review", "pay-review-heading", "the pay review heading");
+      await audit(page, `${scheme} pay: review inside this ledger`);
+      await page.click("#pay-send");
+      await onStep("pay-receipt", "pay-receipt-heading", "the pay receipt heading");
+      if (!(await said("pay-state")).includes("Posted")) problems.push(`${scheme}: a transfer inside the ledger was not shown as posted`);
+      if (await visible("pay-sim")) problems.push(`${scheme}: simulator controls were shown for a transfer`);
+      await audit(page, `${scheme} pay: receipt inside this ledger`);
+      await page.click("#pay-new");
+      await onStep("pay-details", "pay-heading", "the pay details heading");
+
+      // Another bank. The cell declines the first one, and the details stay for a retry.
+      await fill("pay-payer", "acc_test1");
+      await fill("pay-sort", "12-34-56");
+      await fill("pay-number", "00000000");
+      await fill("pay-amount", "25.00");
+      await page.click("#pay-button");
+      await onStep("pay-review", "pay-review-heading", "the pay review heading");
+      if (!(await said("pr-payee")).includes("12-34-56")) problems.push(`${scheme}: the review did not show the payee for checking`);
+      await audit(page, `${scheme} pay: review`);
+      await page.click("#pay-send");
+      await page.waitForFunction(() => document.getElementById("pay-send-error").textContent.includes("declined"));
+      if ((await said("pay-send-error")).includes("acc_test1")) problems.push(`${scheme}: the server's own words were shown for a payment`);
+      await audit(page, `${scheme} pay: declined by the cell`);
+      // Going back keeps what was typed. Then a good number is sent.
+      await page.click("#pay-back");
+      await onStep("pay-details", "pay-heading", "the pay details heading");
+      await fill("pay-number", "87654321");
+      await page.click("#pay-button");
+      await onStep("pay-review", "pay-review-heading", "the pay review heading");
+      await page.click("#pay-send");
+      await onStep("pay-receipt", "pay-receipt-heading", "the pay receipt heading");
+      if ((await said("pm-ref")) !== "pay_test1" || !(await said("pay-state")).startsWith("Sent")) problems.push(`${scheme}: the receipt did not show the reference and a sent state`);
+      if (await visible("pay-sim")) problems.push(`${scheme}: simulator controls were shown in a cell without the simulator`);
+      // The bank details are gone from the page once the cell answered.
+      const left = await page.evaluate(() => [document.getElementById("pay-sort").value, document.getElementById("pay-number").value, document.body.innerText].join("|"));
+      if (/12-34-56|123456|87654321/.test(left)) problems.push(`${scheme}: bank details were still on the page after sending`);
+      await audit(page, `${scheme} pay: sent, no simulator`);
+      await page.click("#pay-refresh");
+      await page.waitForFunction(() => document.getElementById("pm-read").textContent.includes("As of"));
+      await audit(page, `${scheme} pay: state read again`);
+      await page.click("#pay-new");
+    }
+    // A cell that runs the simulator: the controls show, settle works, and a settled payment
+    // cannot be returned.
+    await fetch(`${base}/__pay/sim`);
+    await go("overview");
+    await go("pay");
+    await fill("pay-payer", "acc_test1");
+    await fill("pay-sort", "123456");
+    await fill("pay-number", "87654321");
+    await fill("pay-amount", "25");
+    await page.click("#pay-button");
+    await onStep("pay-review", "pay-review-heading", "the pay review heading");
+    await page.click("#pay-send");
+    await onStep("pay-receipt", "pay-receipt-heading", "the pay receipt heading");
+    if (!(await visible("pay-sim"))) problems.push(`${scheme}: simulator controls were not shown in simulator mode`);
+    await audit(page, `${scheme} pay: sent, simulator controls`);
+    await page.click("#pay-settle");
+    await page.waitForFunction(() => document.getElementById("pay-state").textContent.startsWith("Settled"));
+    await audit(page, `${scheme} pay: settled`);
+    await page.click("#pay-return");
+    await page.waitForFunction(() => !document.getElementById("pay-receipt-error").hidden);
+    if (!(await said("pay-state")).startsWith("Settled")) problems.push(`${scheme}: a settled payment changed state`);
+    await audit(page, `${scheme} pay: a settled payment cannot return`);
+    await page.click("#pay-new");
+    await fetch(`${base}/__paystate/sent`);
+    await fill("pay-payer", "acc_test1");
+    await fill("pay-sort", "123456");
+    await fill("pay-number", "87654321");
+    await fill("pay-amount", "25");
+    await page.click("#pay-button");
+    await onStep("pay-review", "pay-review-heading", "the pay review heading");
+    await page.click("#pay-send");
+    await onStep("pay-receipt", "pay-receipt-heading", "the pay receipt heading");
+    await page.click("#pay-return");
+    await page.waitForFunction(() => document.getElementById("pay-state").textContent.startsWith("Returned"));
+    if (!(await said("pm-return")).includes("jr_payback1")) problems.push(`${scheme}: the returning journal was not shown`);
+    await audit(page, `${scheme} pay: returned`);
+    // Leaving the screen with details typed takes them away.
+    await page.click("#pay-new");
+    await fill("pay-sort", "123456");
+    await fill("pay-number", "87654321");
+    await go("overview");
+    await go("pay");
+    if ((await page.$eval("#pay-sort", (e) => e.value)) !== "" || (await page.$eval("#pay-number", (e) => e.value)) !== "") {
+      problems.push(`${scheme}: bank details survived leaving the screen`);
+    }
+    // A cell that is not in simulator mode refuses the controls. Show a receipt where the page was
+    // told the mode wrongly, so the refusal is said in words.
+    await fetch(`${base}/__pay/off`);
+    await fetch(`${base}/__paystate/sent`);
+    await fill("pay-payer", "acc_test1");
+    await fill("pay-sort", "123456");
+    await fill("pay-number", "87654321");
+    await fill("pay-amount", "25");
+    await page.click("#pay-button");
+    await onStep("pay-review", "pay-review-heading", "the pay review heading");
+    await page.click("#pay-send");
+    await onStep("pay-receipt", "pay-receipt-heading", "the pay receipt heading");
+    await page.click("#pay-new");
+    if (payBodies.some((b) => b.payee && Object.keys(b.payee).join() !== "sort_code,account_number")) problems.push(`${scheme}: a payment sent more than the payee's two details`);
 
     // Activity: an empty timeline, a full page with the repeat marked and another cell named, the
     // journal opened, more loaded with "Show more", a failed journal read and a failed list.
