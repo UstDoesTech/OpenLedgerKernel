@@ -535,31 +535,51 @@ paths:
       tags: [Accounts]
       operationId: listEntries
       summary: Entries in (epoch, seq) order; cursors never skip or repeat across a failover
+      description: |
+        The account's entries from its home, oldest first, a page at a time. The cursor is an
+        (epoch, sequence) position, and a new home writes at a higher epoch, so a page never skips or
+        repeats an entry that survives a failover. An entry a fence voided is not shown. A page can
+        be limited to entries written at or after `posted_from` and before `posted_to`, which are
+        times in UTC such as `2026-12-09T14:30:00Z`. No personal data is returned: an entry names
+        its journal and no actor or command. `Ledger-Watermark` is the highest position the home
+        holds for the account.
       parameters:
         - $ref: '#/components/parameters/AccountId'
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/Limit'
-        - name: value_date_from
+        - name: cursor
           in: query
-          schema: { type: string, format: date }
-        - name: value_date_to
+          description: The `next_cursor` of the page before. Opaque.
+          schema: { type: string }
+        - name: limit
           in: query
-          schema: { type: string, format: date }
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: posted_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: posted_to
+          in: query
+          schema: { type: string, format: date-time }
       responses:
         '200':
-          description: A page of entries
+          description: A page of entries, which may be empty
           headers:
             Ledger-Watermark: { $ref: '#/components/headers/LedgerWatermark' }
+            Ledger-As-Of: { $ref: '#/components/headers/LedgerAsOf' }
           content:
             application/json:
               schema:
                 type: object
                 required: [items]
+                additionalProperties: false
                 properties:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/Entry' }
-                  next_cursor: { type: [string, 'null'] }
+                  next_cursor:
+                    type: string
+                    description: Absent on the last page
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 
   /v1/accounts/{accountId}/holds:
     get:
@@ -587,7 +607,12 @@ paths:
     get:
       tags: [Journals]
       operationId: getJournal
-      summary: A journal with its entries, command, actor, reason, evidence, decision and replication
+      summary: A journal with the legs the serving cell holds and its command
+      description: |
+        The journal's type, state, value date and command, and the legs the serving cell holds for
+        it. A journal across cells has its other legs at the other cell. No personal data. A journal
+        of another tenant is the same `404` as one that does not exist. The answer carries
+        `Ledger-As-Of` and no `Ledger-Watermark`, because its legs sit on different accounts.
       parameters:
         - name: journalId
           in: path
@@ -596,9 +621,12 @@ paths:
       responses:
         '200':
           description: The journal
+          headers:
+            Ledger-As-Of: { $ref: '#/components/headers/LedgerAsOf' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/JournalDetail' }
+        '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
 
   /v1/parties/{partyId}:
@@ -1050,7 +1078,7 @@ components:
 
     Entry:
       type: object
-      required: [entry_id, journal_id, account_id, epoch, seq, side, amount, posted_at, value_date]
+      required: [entry_id, journal_id, account_id, epoch, seq, side, amount, posted_at]
       properties:
         entry_id: { type: string }
         journal_id: { type: string }
@@ -1071,6 +1099,9 @@ components:
         - type: object
           properties:
             command_id: { $ref: '#/components/schemas/CommandId' }
+            state: { type: string, enum: [pending, posted, voided] }
+            posted_at: { type: string, format: date-time }
+            held_at: { type: string, description: The cell that served the read }
             actor: { $ref: '#/components/schemas/Actor' }
             reason: { type: string }
             evidence:

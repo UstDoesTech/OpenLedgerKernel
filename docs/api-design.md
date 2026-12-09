@@ -180,9 +180,9 @@ Reads are served by any region by default and always say how fresh they are; a c
 | `GET /v1/accounts` | The caller's accounts that the serving cell holds, oldest first, by cursor. Each says its home cell and epoch; no balance and no personal data. Carries `Ledger-As-Of`. Each account has its own `position` (epoch and sequence the cell holds), in place of the single-account `Ledger-Watermark`, since a list holds many positions and a cell has none of its own |
 | `GET /v1/accounts/{id}` | Product, home cell, epoch, standby, status; personal data never included |
 | `GET /v1/accounts/{id}/balances` | Posted, held, available, arranged overdraft, accrued interest |
-| `GET /v1/accounts/{id}/entries` | In (epoch, sequence) order; filter by posting time or value date |
+| `GET /v1/accounts/{id}/entries` | In (epoch, sequence) order, by cursor; filter by posting time (`posted_from`, `posted_to`). No actor or command: an entry names its journal |
 | `GET /v1/accounts/{id}/holds` | Active and recent holds |
-| `GET /v1/journals/{id}` | Entries, command, actor, reason, evidence, policy decision, replication acknowledgements |
+| `GET /v1/journals/{id}` | Type, state, value date, command and the legs the serving cell holds. Actor, reason, evidence, decision and replication are not built yet. `Ledger-As-Of` only: the legs sit on different accounts |
 | `GET /v1/parties/{id}` | Masked by default; `?reveal=true` needs a scope and a `reason`, and is logged |
 | `GET /v1/cells`, `GET /v1/cells/{id}` | Role, epoch, lease, standby position, lag, drills |
 | `GET /v1/agents`, `GET /v1/agents/{id}` | Version, owner, authority, limits, status, rolling exposure |

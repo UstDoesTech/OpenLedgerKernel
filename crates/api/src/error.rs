@@ -116,6 +116,17 @@ impl ApiError {
         )
     }
 
+    /// The same answer for a thing that is not there and one that belongs to another tenant.
+    pub fn not_found_of(what: &str) -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "Not found",
+            format!("no such {what} for this tenant"),
+            false,
+        )
+    }
+
     pub fn idempotency_conflict() -> Self {
         Self::new(
             StatusCode::CONFLICT,

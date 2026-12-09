@@ -16,6 +16,7 @@ use control_plane::{Admission, ControlError, ControlPlane, LeaseGuard, NodeId};
 use ledger_core::{AccountId, Currency, JournalId, Money, TenantId};
 use ledger_store::accounts::{self, AccountCursor, NewAccount};
 use ledger_store::cross_cell::{self, Pair};
+use ledger_store::entries::{self, EntryCursor};
 use ledger_store::holds;
 use ledger_store::requests::{self, Claim, Kind, Request};
 use ledger_store::same_cell::{self, SameCell};
@@ -185,6 +186,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/v1/accounts"),
     ("get", "/v1/accounts/{accountId}"),
     ("get", "/v1/accounts/{accountId}/balances"),
+    ("get", "/v1/accounts/{accountId}/entries"),
+    ("get", "/v1/journals/{journalId}"),
     ("post", "/v1/transfers"),
     ("post", "/v1/sessions"),
     ("post", "/v1/sessions:end"),
@@ -200,6 +203,8 @@ pub fn router<C: ControlPlane + 'static>(state: AppState<C>) -> Router {
         )
         .route("/v1/accounts/{account_id}", get(get_account::<C>))
         .route("/v1/accounts/{account_id}/balances", get(get_balances::<C>))
+        .route("/v1/accounts/{account_id}/entries", get(get_entries::<C>))
+        .route("/v1/journals/{journal_id}", get(get_journal::<C>))
         .route("/v1/transfers", post(post_transfer::<C>))
         .route("/v1/sessions", post(sign_in::<C>))
         .route("/v1/sessions:end", post(sign_out::<C>))
@@ -516,7 +521,8 @@ fn encode_cursor(c: &AccountCursor) -> String {
     hex(format!("{}:{}", c.created_micros, c.account).as_bytes())
 }
 
-fn decode_cursor(text: &str) -> Option<AccountCursor> {
+/// Hex back to text, for a cursor. `None` for anything that is not hex of reasonable length.
+fn unhex(text: &str) -> Option<String> {
     if text.is_empty() || !text.len().is_multiple_of(2) || text.len() > 200 || !text.is_ascii() {
         return None;
     }
@@ -524,7 +530,11 @@ fn decode_cursor(text: &str) -> Option<AccountCursor> {
         .step_by(2)
         .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
         .collect();
-    let decoded = String::from_utf8(bytes?).ok()?;
+    String::from_utf8(bytes?).ok()
+}
+
+fn decode_cursor(text: &str) -> Option<AccountCursor> {
+    let decoded = unhex(text)?;
     let (micros, account) = decoded.split_once(':')?;
     let account: AccountId = account.parse().ok()?;
     Some(AccountCursor {
@@ -608,6 +618,273 @@ async fn list_accounts<C: ControlPlane + 'static>(
     .into_response();
     if let Ok(now) = HeaderValue::from_str(&as_of_now()) {
         response.headers_mut().insert("ledger-as-of", now);
+    }
+    Ok(response)
+}
+
+/// The cursor of an entries page: the (epoch, sequence) the page ended at, in hex so a caller
+/// treats it as opaque.
+fn encode_entry_cursor(c: &EntryCursor) -> String {
+    hex(format!("{}:{}", c.epoch, c.seq).as_bytes())
+}
+
+fn decode_entry_cursor(text: &str) -> Option<EntryCursor> {
+    let decoded = unhex(text)?;
+    let (epoch, seq) = decoded.split_once(':')?;
+    let (epoch, seq): (i64, i64) = (epoch.parse().ok()?, seq.parse().ok()?);
+    (epoch >= 1 && seq >= 1).then_some(EntryCursor { epoch, seq })
+}
+
+/// Only `YYYY-MM-DDTHH:MM:SS`, an optional fraction of up to six digits, and `Z`. Anything else is
+/// refused, so a time that reaches the database always parses there.
+fn valid_utc_time(t: &str) -> bool {
+    let b = t.as_bytes();
+    if !t.is_ascii() || b.len() < 20 || b.len() > 27 || b[b.len() - 1] != b'Z' {
+        return false;
+    }
+    let separators = [
+        (4usize, b'-'),
+        (7, b'-'),
+        (10, b'T'),
+        (13, b':'),
+        (16, b':'),
+    ]
+    .iter()
+    .all(|(i, c)| b[*i] == *c);
+    let digits = [0usize, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18]
+        .iter()
+        .all(|i| b[*i].is_ascii_digit());
+    let tail = &t[19..t.len() - 1];
+    let fraction = tail.is_empty()
+        || (tail.starts_with('.')
+            && (2..=7).contains(&tail.len())
+            && tail[1..].bytes().all(|c| c.is_ascii_digit()));
+    if !(separators && digits && fraction) {
+        return false;
+    }
+    let num = |a: usize, z: usize| t[a..z].parse::<u32>().unwrap_or(99);
+    (1..=12).contains(&num(5, 7))
+        && (1..=31).contains(&num(8, 10))
+        && num(11, 13) <= 23
+        && num(14, 16) <= 59
+        && num(17, 19) <= 59
+}
+
+struct EntriesQuery {
+    limit: Option<i64>,
+    cursor: Option<String>,
+    posted_from: Option<String>,
+    posted_to: Option<String>,
+}
+
+fn parse_entries_query(raw: Option<&str>) -> Result<EntriesQuery, ApiError> {
+    let mut q = EntriesQuery {
+        limit: None,
+        cursor: None,
+        posted_from: None,
+        posted_to: None,
+    };
+    for pair in raw.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let slot = match name {
+            "limit" if q.limit.is_none() => {
+                q.limit = Some(
+                    value
+                        .parse()
+                        .map_err(|_| ApiError::invalid("limit must be a whole number"))?,
+                );
+                continue;
+            }
+            "cursor" => &mut q.cursor,
+            "posted_from" => &mut q.posted_from,
+            "posted_to" => &mut q.posted_to,
+            _ => {
+                return Err(ApiError::invalid(
+                    "the query may hold limit, cursor, posted_from and posted_to, once each",
+                ));
+            }
+        };
+        if name != "cursor" && !valid_utc_time(value) {
+            return Err(ApiError::invalid(
+                "posted_from and posted_to are times such as 2026-12-09T14:30:00Z",
+            ));
+        }
+        if slot.replace(value.to_owned()).is_some() {
+            return Err(ApiError::invalid(
+                "the query may hold limit, cursor, posted_from and posted_to, once each",
+            ));
+        }
+    }
+    Ok(q)
+}
+
+#[derive(Serialize)]
+struct EntryView {
+    entry_id: String,
+    journal_id: String,
+    account_id: String,
+    epoch: i64,
+    seq: i64,
+    side: String,
+    amount: Money,
+    posted_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value_date: Option<String>,
+}
+
+#[derive(Serialize)]
+struct EntryPageView {
+    items: Vec<EntryView>,
+    /// Pass this as `cursor` for the next page. Absent on the last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_cursor: Option<String>,
+}
+
+/// `GET /v1/accounts/{id}/entries`: the account's entries in (epoch, sequence) order, a page at a
+/// time, from the account's home. The cursor is a position, so a page never skips or repeats an
+/// entry that survives a failover. An entry a fence voided is not shown. `Ledger-Watermark` is the
+/// highest position the home holds for the account.
+async fn get_entries<C: ControlPlane + 'static>(
+    State(s): State<AppState<C>>,
+    Caller(caller): Caller,
+    WasForwarded(was_forwarded): WasForwarded,
+    Path(raw): Path<String>,
+    RawQuery(raw_query): RawQuery,
+) -> Result<Response, ApiError> {
+    let query = parse_entries_query(raw_query.as_deref())?;
+    let limit = match query.limit {
+        None => DEFAULT_PAGE,
+        Some(n) if (1..=MAX_PAGE).contains(&n) => n,
+        Some(_) => {
+            return Err(ApiError::invalid(format!(
+                "limit must be from 1 to {MAX_PAGE}"
+            )));
+        }
+    };
+    let after = match query.cursor.as_deref() {
+        None => None,
+        Some(text) => Some(
+            decode_entry_cursor(text)
+                .ok_or_else(|| ApiError::invalid("the cursor is not valid"))?,
+        ),
+    };
+    let mut path = format!("/v1/accounts/{raw}/entries");
+    if let Some(q) = raw_query.as_deref().filter(|q| !q.is_empty()) {
+        path.push('?');
+        path.push_str(q);
+    }
+    if let Some(reply) =
+        forward_if_elsewhere(&s, &caller, was_forwarded, &raw, "GET", &path, None, None).await?
+    {
+        return Ok(reply);
+    }
+    let (account, record, epoch) = serve(&s, &caller.tenant, &raw).await?;
+    let mut page = entries::page(
+        &s.inner.db.get(),
+        &s.inner.schema,
+        &caller.tenant,
+        &account,
+        entries::EntryFilter {
+            after,
+            posted_from: query.posted_from.as_deref(),
+            posted_to: query.posted_to.as_deref(),
+        },
+        limit + 1,
+    )
+    .await?;
+    let more = page.rows.len() as i64 > limit;
+    page.rows.truncate(limit as usize);
+    let next_cursor = if more {
+        page.rows.last().map(|r| {
+            encode_entry_cursor(&EntryCursor {
+                epoch: r.epoch,
+                seq: r.seq,
+            })
+        })
+    } else {
+        None
+    };
+    let mut items = Vec::with_capacity(page.rows.len());
+    for r in page.rows {
+        items.push(EntryView {
+            entry_id: r.entry,
+            journal_id: r.journal,
+            account_id: r.account,
+            epoch: r.epoch,
+            seq: r.seq,
+            side: r.side,
+            amount: money(r.amount, &record.currency)?,
+            posted_at: r.posted_at,
+            value_date: r.value_date,
+        });
+    }
+    let (w_epoch, w_seq) = page.high_water.unwrap_or((epoch as i64, 0));
+    let mut response = Json(EntryPageView { items, next_cursor }).into_response();
+    let h = response.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&format!("{};{w_epoch};{w_seq}", s.inner.node)) {
+        h.insert("ledger-watermark", v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&as_of_now()) {
+        h.insert("ledger-as-of", v);
+    }
+    Ok(response)
+}
+
+#[derive(Serialize)]
+struct JournalLegView {
+    account_id: String,
+    side: String,
+    amount: Money,
+}
+
+#[derive(Serialize)]
+struct JournalView {
+    journal_id: String,
+    #[serde(rename = "type")]
+    kind: String,
+    state: String,
+    value_date: String,
+    posted_at: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command_id: Option<String>,
+    /// The cell that served this read. A journal across cells has the legs on its side here.
+    held_at: String,
+    entries: Vec<JournalLegView>,
+}
+
+/// `GET /v1/journals/{id}`: a journal and the legs the serving cell holds for it. No personal
+/// data. A journal of another tenant is the same `404` as one that does not exist. It carries
+/// `Ledger-As-Of` and no watermark, because its legs sit on different accounts.
+async fn get_journal<C: ControlPlane + 'static>(
+    State(s): State<AppState<C>>,
+    Caller(caller): Caller,
+    Path(raw): Path<String>,
+) -> Result<Response, ApiError> {
+    let id: ledger_core::JournalId = raw.parse().map_err(|_| ApiError::not_found_of("journal"))?;
+    let journal = entries::journal(&s.inner.db.get(), &s.inner.schema, &caller.tenant, &id)
+        .await?
+        .ok_or_else(|| ApiError::not_found_of("journal"))?;
+    let mut legs = Vec::with_capacity(journal.legs.len());
+    for l in journal.legs {
+        legs.push(JournalLegView {
+            account_id: l.account,
+            side: l.side,
+            amount: money(l.amount, &l.currency)?,
+        });
+    }
+    let mut response = Json(JournalView {
+        journal_id: journal.journal,
+        kind: journal.kind,
+        state: journal.state,
+        value_date: journal.effective_date,
+        posted_at: journal.posted_at,
+        command_id: journal.command,
+        held_at: s.inner.node.to_string(),
+        entries: legs,
+    })
+    .into_response();
+    if let Ok(v) = HeaderValue::from_str(&as_of_now()) {
+        response.headers_mut().insert("ledger-as-of", v);
     }
     Ok(response)
 }
@@ -1306,6 +1583,68 @@ mod tests {
         assert_eq!((q.limit, q.cursor), (None, None));
         for bad in ["limit=x", "limit=1&limit=2", "page=2", "cursor=a&cursor=b"] {
             assert!(parse_list_query(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_entry_cursor_round_trips_and_junk_is_refused() {
+        let c = EntryCursor { epoch: 3, seq: 41 };
+        assert_eq!(decode_entry_cursor(&encode_entry_cursor(&c)), Some(c));
+        for bad in [
+            "",
+            "zz",
+            &hex(b"0:1"),
+            &hex(b"1:0"),
+            &hex(b"-1:5"),
+            &hex(b"1"),
+            &hex(b"a:b"),
+        ] {
+            assert_eq!(decode_entry_cursor(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_utc_times_in_one_shape_are_taken() {
+        for good in [
+            "2026-12-09T14:30:00Z",
+            "2026-12-09T14:30:00.5Z",
+            "2026-12-09T14:30:00.123456Z",
+        ] {
+            assert!(valid_utc_time(good), "{good}");
+        }
+        for bad in [
+            "",
+            "2026-12-09",
+            "2026-12-09T14:30:00",
+            "2026-12-09T14:30:00+01:00",
+            "2026-12-09 14:30:00Z",
+            "2026-13-09T14:30:00Z",
+            "2026-12-32T14:30:00Z",
+            "2026-12-09T24:30:00Z",
+            "2026-12-09T14:30:00.Z",
+            "2026-12-09T14:30:00.1234567Z",
+            "2026-12-09T14:30:00'; drop table entry;--Z",
+        ] {
+            assert!(!valid_utc_time(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_entries_query_holds_four_names_once_each() {
+        let q = parse_entries_query(Some(
+            "limit=5&cursor=ab&posted_from=2026-12-09T14:30:00Z&posted_to=2026-12-10T00:00:00Z",
+        ))
+        .unwrap();
+        assert_eq!(q.limit, Some(5));
+        assert!(q.posted_from.is_some() && q.posted_to.is_some());
+        for bad in [
+            "offset=1",
+            "posted_from=yesterday",
+            "posted_from=2026-12-09T14:30:00Z&posted_from=2026-12-09T14:30:00Z",
+            "cursor=a&cursor=b",
+            "limit=1&limit=2",
+        ] {
+            assert!(parse_entries_query(Some(bad)).is_err(), "{bad}");
         }
     }
 
