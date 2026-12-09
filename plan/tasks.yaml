@@ -2907,6 +2907,25 @@ tasks:
   notes: Supports the status line on Pay another bank. The simulator controls never exist in a cell started without the mode.
   refs:
   - docs/api-design.md
+- id: K-32
+  title: Decode percent signs in query values
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-28
+  deliverables:
+  - crates/api
+  - docs/api-design.md
+  acceptance:
+  - A query value on the list and entries routes is percent-decoded before it is checked, so posted_from=2026-12-09T14%3A30%3A00Z is read the same as posted_from=2026-12-09T14:30:00Z, shown by a test against each route.
+  - A malformed escape, a decoded value that is not valid UTF-8 and a decoded control character are each refused with 400, and a test shows each.
+  - The cursor is still opaque and still refused if it was altered.
+  - docs/api-design.md says query values are percent-decoded.
+  notes: Found while building the Overview screen, which sends the time unencoded to work around it. Once this lands the page can encode it like any client.
+  refs:
+  - docs/api-design.md#reads
 - id: UI-04
   title: Give the page a shell, themes and shared money formatting
   phase: P1
