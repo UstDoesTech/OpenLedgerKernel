@@ -515,6 +515,129 @@ async fn the_cell_status_names_the_cell_and_holds_counts_only() {
     c.drop_schema().await;
 }
 
+async fn page(c: &Cell, token: &str, query: &str) -> (StatusCode, axum::http::HeaderMap, Value) {
+    c.send(
+        "GET",
+        &format!("/v1/accounts{query}"),
+        Some(token),
+        None,
+        None,
+    )
+    .await
+}
+
+fn ids(body: &Value) -> Vec<String> {
+    body["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["account_id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431-5433"]
+async fn the_list_shows_the_callers_accounts_with_their_home_and_no_one_elses() {
+    let c = Cell::start("list_own").await;
+    let (status, headers, empty) = page(&c, ACME, "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty, json!({"accounts": []}));
+    assert!(headers["ledger-as-of"].to_str().unwrap().ends_with('Z'));
+
+    let first = c.open(ACME, "l-0001").await;
+    let second = c.open(ACME, "l-0002").await;
+    let theirs = c.open(ZED, "l-0003").await;
+
+    let (status, _, body) = page(&c, ACME, "").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(ids(&body), [first.clone(), second.clone()], "oldest first");
+    assert!(body.get("next_cursor").is_none());
+    let account = &body["accounts"][0];
+    assert_eq!(account["currency"], "GBP");
+    assert_eq!(account["status"], "open");
+    assert_eq!(account["home"]["cell"], "cell-a");
+    assert_eq!(account["home"]["epoch"], 1);
+    // The same fields as reading one account, and nothing about a person.
+    let (_, _, one) = c
+        .send(
+            "GET",
+            &format!("/v1/accounts/{first}"),
+            Some(ACME),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(account, &one);
+
+    let (_, _, zed) = page(&c, ZED, "").await;
+    assert_eq!(ids(&zed), std::slice::from_ref(&theirs));
+    assert!(!ids(&body).contains(&theirs));
+    c.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431-5433"]
+async fn paging_never_skips_or_repeats_an_account_while_new_ones_arrive() {
+    let c = Cell::start("list_pages").await;
+    let mut before = Vec::new();
+    for n in 0..5 {
+        before.push(c.open(ACME, &format!("p-{n:04}")).await);
+    }
+    let (_, _, first) = page(&c, ACME, "?limit=2").await;
+    assert_eq!(ids(&first), before[..2]);
+    let cursor = first["next_cursor"].as_str().unwrap().to_owned();
+
+    // Accounts arrive between the pages.
+    let late: Vec<String> = vec![c.open(ACME, "p-late1").await, c.open(ACME, "p-late2").await];
+
+    let mut seen = ids(&first);
+    let mut cursor = Some(cursor);
+    while let Some(next) = cursor {
+        let (status, _, body) = page(&c, ACME, &format!("?limit=2&cursor={next}")).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        seen.extend(ids(&body));
+        cursor = body["next_cursor"].as_str().map(str::to_owned);
+    }
+    let mut unique = seen.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(
+        unique.len(),
+        seen.len(),
+        "an account was repeated: {seen:?}"
+    );
+    assert_eq!(seen[..5], before[..], "an account was skipped or reordered");
+    assert_eq!(seen[5..], late[..], "new accounts come after the old ones");
+    c.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431-5433"]
+async fn the_list_refuses_a_bad_page_size_cursor_or_query_and_a_missing_token() {
+    let c = Cell::start("list_bad").await;
+    c.open(ACME, "b-0001").await;
+    for query in [
+        "?limit=0",
+        "?limit=201",
+        "?limit=-1",
+        "?limit=many",
+        "?cursor=nonsense",
+        "?cursor=",
+        "?offset=1",
+        "?limit=1&limit=2",
+    ] {
+        let (status, headers, body) = page(&c, ACME, query).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
+        problem(&headers, &body, status, "invalid_payload");
+    }
+    let (status, _, _) = c.send("GET", "/v1/accounts", None, None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // The largest page is allowed.
+    let (status, _, body) = page(&c, ACME, "?limit=200").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    c.drop_schema().await;
+}
+
 #[tokio::test]
 #[ignore = "needs Postgres on ports 5431-5433"]
 async fn a_draining_cell_takes_no_new_requests_and_says_so() {

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use axum::Json;
 use axum::Router;
 use axum::body::Bytes;
-use axum::extract::{ConnectInfo, FromRequestParts, Path, State};
+use axum::extract::{ConnectInfo, FromRequestParts, Path, RawQuery, State};
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -14,7 +14,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use control_plane::{Admission, ControlError, ControlPlane, LeaseGuard, NodeId};
 use ledger_core::{AccountId, Currency, JournalId, Money, TenantId};
-use ledger_store::accounts::{self, NewAccount};
+use ledger_store::accounts::{self, AccountCursor, NewAccount};
 use ledger_store::cross_cell::{self, Pair};
 use ledger_store::holds;
 use ledger_store::requests::{self, Claim, Kind, Request};
@@ -182,6 +182,7 @@ impl<C: ControlPlane> AppState<C> {
 pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/healthz"),
     ("post", "/v1/accounts"),
+    ("get", "/v1/accounts"),
     ("get", "/v1/accounts/{accountId}"),
     ("get", "/v1/accounts/{accountId}/balances"),
     ("post", "/v1/transfers"),
@@ -193,7 +194,10 @@ pub const ROUTES: &[(&str, &str)] = &[
 pub fn router<C: ControlPlane + 'static>(state: AppState<C>) -> Router {
     Router::new()
         .route("/healthz", get(healthz::<C>))
-        .route("/v1/accounts", post(open_account::<C>))
+        .route(
+            "/v1/accounts",
+            post(open_account::<C>).get(list_accounts::<C>),
+        )
         .route("/v1/accounts/{account_id}", get(get_account::<C>))
         .route("/v1/accounts/{account_id}/balances", get(get_balances::<C>))
         .route("/v1/transfers", post(post_transfer::<C>))
@@ -444,6 +448,172 @@ async fn serve<C: ControlPlane + 'static>(
         .ok_or_else(ApiError::not_found)?;
     let epoch = s.inner.guard.check(&*s.inner.cp, &account).await?;
     Ok((account, record, epoch.0))
+}
+
+struct ListQuery {
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+/// Reads `limit` and `cursor` from the query string. Both are plain (digits, hex), so nothing is
+/// percent-decoded, and any other name, or a name given twice, is refused.
+fn parse_list_query(raw: Option<&str>) -> Result<ListQuery, ApiError> {
+    let mut q = ListQuery {
+        limit: None,
+        cursor: None,
+    };
+    for pair in raw.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        match name {
+            "limit" if q.limit.is_none() => {
+                q.limit = Some(
+                    value
+                        .parse()
+                        .map_err(|_| ApiError::invalid("limit must be a whole number"))?,
+                );
+            }
+            "cursor" if q.cursor.is_none() => q.cursor = Some(value.to_owned()),
+            _ => {
+                return Err(ApiError::invalid(
+                    "the query may hold limit and cursor, once each",
+                ));
+            }
+        }
+    }
+    Ok(q)
+}
+
+#[derive(Serialize)]
+struct AccountList {
+    accounts: Vec<AccountView>,
+    /// Pass this as `cursor` for the next page. Absent on the last page.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_cursor: Option<String>,
+}
+
+const DEFAULT_PAGE: i64 = 50;
+const MAX_PAGE: i64 = 200;
+
+/// A cursor says where the last page ended. It is the creation time and the account id, in hex so
+/// that a caller treats it as opaque.
+fn encode_cursor(c: &AccountCursor) -> String {
+    hex(format!("{}:{}", c.created_micros, c.account).as_bytes())
+}
+
+fn decode_cursor(text: &str) -> Option<AccountCursor> {
+    if text.is_empty() || !text.len().is_multiple_of(2) || text.len() > 200 || !text.is_ascii() {
+        return None;
+    }
+    let bytes: Option<Vec<u8>> = (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect();
+    let decoded = String::from_utf8(bytes?).ok()?;
+    let (micros, account) = decoded.split_once(':')?;
+    let account: AccountId = account.parse().ok()?;
+    Some(AccountCursor {
+        created_micros: micros.parse().ok()?,
+        account: account.to_string(),
+    })
+}
+
+/// `GET /v1/accounts`: the caller's accounts that this cell holds, a page at a time. Each says
+/// which cell is home and at which epoch, as the control plane has it now. The answer is as of
+/// the time in `Ledger-As-Of`. It carries no `Ledger-Watermark`, because that names one account's
+/// position and a list has many.
+async fn list_accounts<C: ControlPlane + 'static>(
+    State(s): State<AppState<C>>,
+    Caller(caller): Caller,
+    RawQuery(raw): RawQuery,
+) -> Result<Response, ApiError> {
+    let query = parse_list_query(raw.as_deref())?;
+    let limit = match query.limit {
+        None => DEFAULT_PAGE,
+        Some(n) if (1..=MAX_PAGE).contains(&n) => n,
+        Some(_) => {
+            return Err(ApiError::invalid(format!(
+                "limit must be from 1 to {MAX_PAGE}"
+            )));
+        }
+    };
+    let after = match query.cursor.as_deref() {
+        None => None,
+        Some(text) => {
+            Some(decode_cursor(text).ok_or_else(|| ApiError::invalid("the cursor is not valid"))?)
+        }
+    };
+    let mut rows = accounts::list(
+        &s.inner.db.get(),
+        &s.inner.schema,
+        &caller.tenant,
+        after.as_ref(),
+        limit + 1,
+    )
+    .await?;
+    let more = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
+    let next_cursor = if more {
+        rows.last().map(|r| {
+            encode_cursor(&AccountCursor {
+                created_micros: r.created_micros,
+                account: r.account.clone(),
+            })
+        })
+    } else {
+        None
+    };
+    let mut accounts = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id: AccountId = row.account.parse().map_err(|_| ApiError::internal())?;
+        match s.inner.cp.home(&id).await {
+            Ok((home, epoch)) => accounts.push(AccountView {
+                account_id: row.account,
+                product: "unassigned",
+                currency: row.currency,
+                status: "open",
+                home: Home {
+                    cell: home.to_string(),
+                    epoch: epoch.0,
+                },
+            }),
+            // Held here but not known to the control plane: not an account anyone can use.
+            Err(ControlError::UnknownAccount(_)) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let mut response = Json(AccountList {
+        accounts,
+        next_cursor,
+    })
+    .into_response();
+    if let Ok(now) = HeaderValue::from_str(&as_of_now()) {
+        response.headers_mut().insert("ledger-as-of", now);
+    }
+    Ok(response)
+}
+
+/// The time now, as RFC 3339 in UTC to the second.
+fn as_of_now() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs()) as i64;
+    let (days, rem) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    // Civil date from days since 1970-01-01 (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        rem / 3_600,
+        rem % 3_600 / 60,
+        rem % 60
+    )
 }
 
 /// `GET /v1/accounts/{id}`.
@@ -1081,4 +1251,51 @@ async fn sign_out<C: ControlPlane + 'static>(
         login.sign_out(token);
     }
     StatusCode::NO_CONTENT
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cursor_round_trips_and_junk_is_refused() {
+        let c = AccountCursor {
+            created_micros: 1_765_000_000_123_456,
+            account: "acc_0123456789abcdef".to_owned(),
+        };
+        assert_eq!(decode_cursor(&encode_cursor(&c)), Some(c));
+        for bad in [
+            "",
+            "zz",
+            "abc",
+            "313a",
+            &"61".repeat(150),
+            // Valid hex and text, but the account part is not an account id.
+            &hex(b"1:not-an-account"),
+            &hex(b"x:acc_0123456789abcdef"),
+        ] {
+            assert_eq!(decode_cursor(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_query_holds_limit_and_cursor_once_each() {
+        let q = parse_list_query(Some("limit=5&cursor=ab")).unwrap();
+        assert_eq!((q.limit, q.cursor.as_deref()), (Some(5), Some("ab")));
+        let q = parse_list_query(None).unwrap();
+        assert_eq!((q.limit, q.cursor), (None, None));
+        for bad in ["limit=x", "limit=1&limit=2", "page=2", "cursor=a&cursor=b"] {
+            assert!(parse_list_query(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_as_of_time_is_rfc_3339() {
+        let t = as_of_now();
+        assert_eq!(t.len(), 20, "{t}");
+        assert!(
+            t.starts_with("20") && t.ends_with('Z') && &t[10..11] == "T",
+            "{t}"
+        );
+    }
 }

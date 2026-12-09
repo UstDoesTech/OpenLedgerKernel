@@ -369,6 +369,49 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '421': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+    get:
+      tags: [Accounts]
+      operationId: listAccountsSkeleton
+      summary: List the caller's accounts that this cell holds (write path skeleton)
+      description: |
+        The customer accounts of the token's tenant that the serving cell holds, oldest first, a page
+        at a time. Another tenant's accounts and the cell's own internal accounts are never in it.
+        Each account says which cell is home and at which epoch, as the control plane has it now. A
+        page ends where the cursor says, so an account made while a caller pages arrives after the
+        accounts that were there when the first page was read, and no account is skipped or repeated.
+        The answer carries `Ledger-As-Of` and no `Ledger-Watermark`, because a watermark names one
+        account's position and a list holds many. No personal data and no balance is returned: read
+        balances one account at a time.
+      x-skeleton: true
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          description: The `next_cursor` of the page before. Opaque.
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of accounts, which may be empty
+          headers:
+            Ledger-As-Of: { $ref: '#/components/headers/LedgerAsOf' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts]
+                additionalProperties: false
+                properties:
+                  accounts:
+                    type: array
+                    items: { $ref: '#/components/schemas/Account' }
+                  next_cursor:
+                    type: string
+                    description: Absent on the last page
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
 
   /v1/transfers:
     post:

@@ -177,6 +177,7 @@ Reads are served by any region by default and always say how fresh they are; a c
 
 | Resource | Notes |
 | --- | --- |
+| `GET /v1/accounts` | The caller's accounts that the serving cell holds, oldest first, by cursor. Each says its home cell and epoch; no balance and no personal data. Carries `Ledger-As-Of` but no watermark, which names one account's position |
 | `GET /v1/accounts/{id}` | Product, home cell, epoch, standby, status; personal data never included |
 | `GET /v1/accounts/{id}/balances` | Posted, held, available, arranged overdraft, accrued interest |
 | `GET /v1/accounts/{id}/entries` | In (epoch, sequence) order; filter by posting time or value date |

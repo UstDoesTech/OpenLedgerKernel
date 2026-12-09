@@ -84,3 +84,62 @@ pub async fn get(
         overdraft_limit: r.get(3),
     }))
 }
+
+/// One account in a list. Only what a list shows: no balance and no personal data.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountSummary {
+    pub account: String,
+    pub currency: String,
+    /// When the account was made at this cell, in microseconds since 1970. Part of the cursor.
+    pub created_micros: i64,
+}
+
+/// Where the next page starts: after this account, in (creation time, id) order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccountCursor {
+    pub created_micros: i64,
+    pub account: String,
+}
+
+/// The tenant's accounts held at this cell, oldest first and by id within the same instant, at most
+/// `limit` of them, starting after `after`. An account made while a caller pages through arrives
+/// after the last one made before it, so a page never skips or repeats an account that was there
+/// when the first page was read. Another tenant's accounts, and the cell's own internal accounts,
+/// are never in the list.
+pub async fn list(
+    client: &Client,
+    schema: &str,
+    tenant: &TenantId,
+    after: Option<&AccountCursor>,
+    limit: i64,
+) -> Result<Vec<AccountSummary>, LegError> {
+    validate_schema_name(schema)?;
+    let (micros, id) = after.map_or((None, None), |c| {
+        (Some(c.created_micros), Some(c.account.as_str()))
+    });
+    let rows = client
+        .query(
+            &format!(
+                "select id::text, currency::text, \
+                        floor(extract(epoch from created_at) * 1000000)::bigint as micros \
+                 from {schema}.account \
+                 where tenant_id = $1::text and kind = 'customer' \
+                   and ($2::bigint is null or \
+                        (floor(extract(epoch from created_at) * 1000000)::bigint, id::text collate \"C\") \
+                          > ($2::bigint, $3::text collate \"C\")) \
+                 order by micros, id::text collate \"C\" \
+                 limit $4"
+            ),
+            &[&tenant.as_str(), &micros, &id, &limit],
+        )
+        .await
+        .map_err(classify)?;
+    Ok(rows
+        .into_iter()
+        .map(|r| AccountSummary {
+            account: r.get(0),
+            currency: r.get(1),
+            created_micros: r.get(2),
+        })
+        .collect())
+}
