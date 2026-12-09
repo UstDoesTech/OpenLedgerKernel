@@ -11,7 +11,7 @@
 
 use axum::Json;
 use axum::body::Bytes;
-use axum::extract::State;
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use control_plane::ControlPlane;
@@ -22,7 +22,10 @@ use ledger_store::requests::{self, Claim, Kind, Request};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::app::{AppState, Caller, derived_id, hex, idempotency_key, payer_elsewhere, replayed};
+use crate::app::{
+    AppState, Caller, DEFAULT_PAGE, MAX_PAGE, as_of_now, derived_id, hex, idempotency_key,
+    parse_list_query, payer_elsewhere, replayed, unhex,
+};
 use crate::auth::Principal;
 use crate::error::ApiError;
 use crate::rail::{BankDetails, RailError, RailPayment, RailState};
@@ -310,4 +313,193 @@ pub async fn sync_payment<C: ControlPlane + 'static>(
         .await?
         .ok_or_else(ApiError::internal)?;
     Ok(state_name(after.state))
+}
+
+/// A payment as a read shows it. It has the reference, the amount, the state and the journals, and
+/// never the payee's details, which the cell does not hold.
+#[derive(Serialize)]
+struct PaymentRecordView {
+    payment_id: String,
+    state: &'static str,
+    payer_account_id: String,
+    amount: Money,
+    journal_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    return_journal_id: Option<String>,
+}
+
+fn record_view(p: &payments::Payment) -> PaymentRecordView {
+    PaymentRecordView {
+        payment_id: p.id.to_string(),
+        state: state_name(p.state),
+        payer_account_id: p.payer.to_string(),
+        amount: p.amount,
+        journal_id: p.journal.to_string(),
+        return_journal_id: p.return_journal.as_ref().map(ToString::to_string),
+    }
+}
+
+fn freshness(response: &mut Response, watermark: Option<String>) {
+    let h = response.headers_mut();
+    if let Some(w) = watermark
+        && let Ok(v) = axum::http::HeaderValue::from_str(&w)
+    {
+        h.insert("ledger-watermark", v);
+    }
+    if let Ok(v) = axum::http::HeaderValue::from_str(&as_of_now()) {
+        h.insert("ledger-as-of", v);
+    }
+}
+
+/// `GET /v1/payments/{paymentId}`: one payment, as this cell holds it now. The watermark says how
+/// far this cell's copy of the payer's account has got.
+pub(crate) async fn get_payment<C: ControlPlane + 'static>(
+    State(s): State<AppState<C>>,
+    Caller(caller): Caller,
+    Path(raw): Path<String>,
+) -> Result<Response, ApiError> {
+    let id: PaymentId = raw.parse().map_err(|_| ApiError::not_found_of("payment"))?;
+    let i = &s.inner;
+    let record = payments::get(&i.db.get(), &i.schema, &caller.tenant, &id)
+        .await?
+        .ok_or_else(|| ApiError::not_found_of("payment"))?;
+    let position =
+        payments::position(&i.db.get(), &i.schema, &caller.tenant, &record.payer).await?;
+    let mut response = Json(record_view(&record)).into_response();
+    let (epoch, seq) = position.unwrap_or((1, 0));
+    freshness(&mut response, Some(format!("{};{epoch};{seq}", i.node)));
+    Ok(response)
+}
+
+#[derive(Serialize)]
+struct PaymentList {
+    payments: Vec<PaymentRecordView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_cursor: Option<String>,
+}
+
+fn encode_cursor(c: &payments::PaymentCursor) -> String {
+    hex(format!("{}:{}", c.created_micros, c.payment).as_bytes())
+}
+
+fn decode_cursor(text: &str) -> Option<payments::PaymentCursor> {
+    let decoded = unhex(text)?;
+    let (micros, payment) = decoded.split_once(':')?;
+    let payment: PaymentId = payment.parse().ok()?;
+    Some(payments::PaymentCursor {
+        created_micros: micros.parse().ok()?,
+        payment: payment.to_string(),
+    })
+}
+
+/// `GET /v1/payments`: the caller's payments held at this cell, oldest first, in pages.
+pub(crate) async fn list_payments<C: ControlPlane + 'static>(
+    State(s): State<AppState<C>>,
+    Caller(caller): Caller,
+    RawQuery(raw): RawQuery,
+) -> Result<Response, ApiError> {
+    let query = parse_list_query(raw.as_deref())?;
+    let limit = match query.limit {
+        None => DEFAULT_PAGE,
+        Some(n) if (1..=MAX_PAGE).contains(&n) => n,
+        Some(_) => {
+            return Err(ApiError::invalid(format!(
+                "limit must be from 1 to {MAX_PAGE}"
+            )));
+        }
+    };
+    let after = match query.cursor.as_deref() {
+        None => None,
+        Some(text) => {
+            Some(decode_cursor(text).ok_or_else(|| ApiError::invalid("the cursor is not valid"))?)
+        }
+    };
+    let i = &s.inner;
+    let mut rows = payments::list(
+        &i.db.get(),
+        &i.schema,
+        &caller.tenant,
+        after.as_ref(),
+        limit + 1,
+    )
+    .await?;
+    let more = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
+    let next_cursor = if more {
+        rows.last().map(|r| {
+            encode_cursor(&payments::PaymentCursor {
+                created_micros: r.created_micros,
+                payment: r.payment.id.to_string(),
+            })
+        })
+    } else {
+        None
+    };
+    let mut response = Json(PaymentList {
+        payments: rows.iter().map(|r| record_view(&r.payment)).collect(),
+        next_cursor,
+    })
+    .into_response();
+    freshness(&mut response, None);
+    Ok(response)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Simulate {
+    outcome: String,
+}
+
+/// `POST /v1/payments/{paymentId}/simulate`: in simulator mode, says the payment settled or came
+/// back (`{"outcome": "settle"}` or `{"outcome": "return"}`), then brings the payment up to date.
+/// A cell not in simulator mode refuses. A settled payment cannot return, and a returned one
+/// cannot settle.
+pub(crate) async fn simulate_payment<C: ControlPlane + 'static>(
+    State(s): State<AppState<C>>,
+    Caller(caller): Caller,
+    Path(raw): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let Some(simulator) = s.inner.simulator.clone() else {
+        return Err(ApiError::simulator_off());
+    };
+    // Like every write it carries a key. It is checked and not stored: settling a payment that has
+    // settled changes nothing, so a repeat needs no record.
+    idempotency_key(&headers)?;
+    let request: Simulate = serde_json::from_slice(&body).map_err(|_| {
+        ApiError::invalid("the body must be {\"outcome\": \"settle\"} or {\"outcome\": \"return\"}")
+    })?;
+    let id: PaymentId = raw.parse().map_err(|_| ApiError::not_found_of("payment"))?;
+    let i = &s.inner;
+    payments::get(&i.db.get(), &i.schema, &caller.tenant, &id)
+        .await?
+        .ok_or_else(|| ApiError::not_found_of("payment"))?;
+    let moved = match request.outcome.as_str() {
+        "settle" => simulator.settle(&id),
+        "return" => simulator.return_payment(&id),
+        _ => {
+            return Err(ApiError::invalid("the outcome is settle or return"));
+        }
+    };
+    match moved {
+        Ok(()) => {}
+        Err(RailError::Unknown) => {
+            return Err(ApiError::payment_state(
+                "the payment has not been sent, so it cannot settle or come back yet",
+            ));
+        }
+        Err(_) => {
+            return Err(ApiError::payment_state(
+                "the payment has already settled or come back, and cannot move again",
+            ));
+        }
+    }
+    sync_payment(&s, &caller.tenant, &caller.name, &id).await?;
+    let record = payments::get(&i.db.get(), &i.schema, &caller.tenant, &id)
+        .await?
+        .ok_or_else(ApiError::internal)?;
+    let mut response = Json(record_view(&record)).into_response();
+    freshness(&mut response, None);
+    Ok(response)
 }

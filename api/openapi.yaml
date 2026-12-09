@@ -573,6 +573,137 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
 
+    get:
+      tags: [Commands]
+      operationId: listPayments
+      summary: List the caller's payments held at this cell
+      description: |
+        Oldest first, in pages. Each payment shows its reference, amount, state and journal ids, and
+        never the payee's details, which the cell does not hold. `Ledger-As-Of` says when this
+        cell answered.
+      x-skeleton: true
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of payments
+          headers:
+            Ledger-As-Of: { $ref: '#/components/headers/LedgerAsOf' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payments]
+                additionalProperties: false
+                properties:
+                  payments:
+                    type: array
+                    items:
+                      type: object
+                      required: [payment_id, state, payer_account_id, amount, journal_id]
+                      properties:
+                        payment_id: { type: string }
+                        state: { type: string, enum: [held, sent, settled, returned] }
+                        payer_account_id: { type: string }
+                        amount: { $ref: '#/components/schemas/Money' }
+                        journal_id: { type: string }
+                        return_journal_id: { type: string }
+                  next_cursor: { type: string, description: Absent on the last page }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /v1/payments/{paymentId}:
+    get:
+      tags: [Commands]
+      operationId: getPayment
+      summary: Get a payment
+      description: |
+        The reference, amount, state and journal ids, as this cell holds them now. Never the payee's
+        details. `Ledger-Watermark` says how far this cell's copy of the payer's account has got.
+      x-skeleton: true
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^pay_[a-z0-9]+$' }
+      responses:
+        '200':
+          description: The payment
+          headers:
+            Ledger-Watermark: { $ref: '#/components/headers/LedgerWatermark' }
+            Ledger-As-Of: { $ref: '#/components/headers/LedgerAsOf' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payment_id, state, payer_account_id, amount, journal_id]
+                properties:
+                  payment_id: { type: string }
+                  state: { type: string, enum: [held, sent, settled, returned] }
+                  payer_account_id: { type: string }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  journal_id: { type: string }
+                  return_journal_id: { type: string, description: Present once the payment has been returned }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /v1/payments/{paymentId}/simulate:
+    post:
+      tags: [Commands]
+      operationId: simulatePayment
+      summary: In simulator mode, settle a payment or return it
+      description: |
+        Only a cell started with `LEDGER_PAYMENT_SIMULATOR=on` acts on this. Any other cell answers
+        `403 simulator_off`. A payment that has been sent can settle or return once; a settled
+        payment cannot return, and a returned one cannot settle (`409 payment_state`). A return
+        writes a new journal that mirrors the payment's own, and changes no entry. Like every write it
+        carries an Idempotency-Key, which is checked and not stored, because moving to the state a
+        payment is already in changes nothing. The answer is the payment as it now stands.
+      x-skeleton: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: paymentId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^pay_[a-z0-9]+$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              additionalProperties: false
+              properties:
+                outcome: { type: string, enum: [settle, return] }
+      responses:
+        '200':
+          description: The payment after the move
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payment_id, state, payer_account_id, amount, journal_id]
+                properties:
+                  payment_id: { type: string }
+                  state: { type: string, enum: [held, sent, settled, returned] }
+                  payer_account_id: { type: string }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  journal_id: { type: string }
+                  return_journal_id: { type: string, description: Present once the payment has been returned }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
   /v1/accounts/{accountId}:
     get:
       tags: [Accounts]

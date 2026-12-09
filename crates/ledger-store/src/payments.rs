@@ -221,3 +221,83 @@ pub async fn get(
         },
     }))
 }
+
+/// Where a page of payments starts: after this payment, in (creation time, id) order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaymentCursor {
+    pub created_micros: i64,
+    pub payment: String,
+}
+
+/// A payment and when it was made, in microseconds since 1970. The time is part of the cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub payment: Payment,
+    pub created_micros: i64,
+}
+
+/// The tenant's payments held at this cell, oldest first, from after the cursor. Asks for `limit`
+/// rows, so a caller that wants a page asks for one more to learn whether there is another.
+pub async fn list(
+    client: &Client,
+    schema: &str,
+    tenant: &TenantId,
+    after: Option<&PaymentCursor>,
+    limit: i64,
+) -> Result<Vec<Listed>, LegError> {
+    validate_schema_name(schema)?;
+    let (micros, id) = after.map_or((None, None), |c| {
+        (Some(c.created_micros), Some(c.payment.as_str()))
+    });
+    let rows = client
+        .query(
+            &format!(
+                "select id::text, floor(extract(epoch from created_at) * 1000000)::bigint as micros \
+                 from {schema}.payment \
+                 where tenant_id = $1::text \
+                   and ($2::bigint is null or \
+                        (floor(extract(epoch from created_at) * 1000000)::bigint, id::text collate \"C\") \
+                          > ($2::bigint, $3::text collate \"C\")) \
+                 order by micros, id::text collate \"C\" \
+                 limit $4"
+            ),
+            &[&tenant.as_str(), &micros, &id, &limit],
+        )
+        .await
+        .map_err(classify)?;
+    let mut out = Vec::with_capacity(rows.len());
+    for r in rows {
+        let id: String = r.get(0);
+        let created_micros: i64 = r.get(1);
+        let pay: PaymentId = id.parse().map_err(|_| LegError::BadId(id.clone()))?;
+        if let Some(payment) = get(client, schema, tenant, &pay).await? {
+            out.push(Listed {
+                payment,
+                created_micros,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// The highest (epoch, sequence) this cell holds an entry for on the account, which says how far
+/// this cell's copy has got. `None` when it holds no entry.
+pub async fn position(
+    client: &Client,
+    schema: &str,
+    tenant: &TenantId,
+    account: &AccountId,
+) -> Result<Option<(i64, i64)>, LegError> {
+    validate_schema_name(schema)?;
+    let row = client
+        .query_opt(
+            &format!(
+                "select epoch, seq from {schema}.entry where tenant_id = $1::text and account_id = $2::text \
+                 order by epoch desc, seq desc limit 1"
+            ),
+            &[&tenant.as_str(), &account.as_str()],
+        )
+        .await
+        .map_err(classify)?;
+    Ok(row.map(|r| (r.get(0), r.get(1))))
+}

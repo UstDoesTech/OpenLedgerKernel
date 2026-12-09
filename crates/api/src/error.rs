@@ -137,6 +137,28 @@ impl ApiError {
         )
     }
 
+    /// A simulator control was used in a cell that was not started in simulator mode.
+    pub fn simulator_off() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "simulator_off",
+            "This cell is not running the payment simulator",
+            "the simulator controls only work in a cell started in simulator mode",
+            false,
+        )
+    }
+
+    /// The payment is not in a state the move needs.
+    pub fn payment_state(detail: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            "payment_state",
+            "The payment cannot move like that",
+            detail,
+            false,
+        )
+    }
+
     pub fn insufficient_funds(detail: impl Into<String>) -> Self {
         Self::new(
             StatusCode::UNPROCESSABLE_ENTITY,

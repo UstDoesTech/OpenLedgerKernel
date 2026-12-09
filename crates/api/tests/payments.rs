@@ -15,7 +15,7 @@ use ledger_api::rail::Simulator;
 use ledger_api::{AppState, router, sync_payment};
 use ledger_core::{PaymentId, TenantId};
 use ledger_store::migrate;
-use ledger_store::payments::{self, Return};
+use ledger_store::payments::{self, NewPayment, Return, State};
 use serde_json::{Value, json};
 use tokio_postgres::{Client, NoTls};
 use tower::ServiceExt;
@@ -52,6 +52,11 @@ struct Cell {
 
 impl Cell {
     async fn start(name: &str) -> Cell {
+        Self::start_mode(name, false).await
+    }
+
+    /// `simulator` starts the cell in simulator mode, as `LEDGER_PAYMENT_SIMULATOR=on` does.
+    async fn start_mode(name: &str, simulator: bool) -> Cell {
         let schema = format!("pay_{name}");
         let mut db = connect().await;
         db.batch_execute(&format!("drop schema if exists {schema} cascade"))
@@ -76,8 +81,12 @@ impl Cell {
             .with(ZED, "ten_zed".parse().unwrap(), "usr_zed")
             .unwrap();
         let rail = Arc::new(Simulator::new());
-        let state = AppState::new(node, &schema, connect().await, cp, guard, Arc::new(tokens))
-            .with_rail(rail.clone());
+        let state = AppState::new(node, &schema, connect().await, cp, guard, Arc::new(tokens));
+        let state = if simulator {
+            state.with_simulator(rail.clone())
+        } else {
+            state.with_rail(rail.clone())
+        };
         Cell {
             app: router(state.clone()),
             state,
@@ -676,4 +685,351 @@ async fn the_payment_schema_applies_on_all_three_nodes() {
             .await
             .unwrap();
     }
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431-5433"]
+async fn a_payment_is_read_by_reference_and_listed_in_pages_without_the_payees_details() {
+    let c = Cell::start("reads").await;
+    let payer = c.open(ACME, "open-0001", 100_000).await;
+    let mut ids = Vec::new();
+    for n in 1..=3 {
+        let (status, _, body) = c.pay(&format!("pay-000{n}"), &payer, 100 * n).await;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        ids.push(body["payment_id"].as_str().unwrap().to_owned());
+    }
+    let (status, headers, one) = c
+        .send("GET", &format!("/v1/payments/{}", ids[1]), ACME, None, None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{one}");
+    assert_eq!(one["payment_id"], ids[1]);
+    assert_eq!(one["state"], "sent");
+    assert_eq!(one["payer_account_id"], payer);
+    assert_eq!(one["amount"], json!({"minor": 200, "currency": "GBP"}));
+    assert!(one["journal_id"].as_str().unwrap().starts_with("jr_"));
+    assert!(one.get("return_journal_id").is_none());
+    assert!(
+        headers["ledger-watermark"]
+            .to_str()
+            .unwrap()
+            .starts_with("cell-a;1;")
+    );
+    assert!(headers["ledger-as-of"].to_str().unwrap().ends_with('Z'));
+    assert_without_details("a payment read", &one.to_string());
+
+    // Another tenant, and a name that is not a payment, find nothing.
+    let (status, _, _) = c
+        .send("GET", &format!("/v1/payments/{}", ids[1]), ZED, None, None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = c.send("GET", "/v1/payments/nope", ACME, None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A list, in pages, oldest first, and each payment once.
+    let (status, headers, page1) = c
+        .send("GET", "/v1/payments?limit=2", ACME, None, None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{page1}");
+    assert!(headers.get("ledger-as-of").is_some());
+    let got: Vec<_> = page1["payments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["payment_id"].clone())
+        .collect();
+    assert_eq!(got, vec![json!(ids[0]), json!(ids[1])]);
+    let cursor = page1["next_cursor"].as_str().unwrap();
+    let (_, _, page2) = c
+        .send(
+            "GET",
+            &format!("/v1/payments?limit=2&cursor={cursor}"),
+            ACME,
+            None,
+            None,
+        )
+        .await;
+    let got: Vec<_> = page2["payments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["payment_id"].clone())
+        .collect();
+    assert_eq!(got, vec![json!(ids[2])]);
+    assert!(page2.get("next_cursor").is_none());
+    assert_without_details("a payment list", &format!("{page1}{page2}"));
+    let (_, _, other) = c.send("GET", "/v1/payments", ZED, None, None).await;
+    assert_eq!(other["payments"], json!([]));
+    for bad in [
+        "limit=0",
+        "limit=201",
+        "cursor=zz",
+        "limit=1&limit=2",
+        "after=1",
+    ] {
+        let (status, headers, body) = c
+            .send("GET", &format!("/v1/payments?{bad}"), ACME, None, None)
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+        problem(&headers, &body, StatusCode::BAD_REQUEST, "invalid_payload");
+    }
+    c.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431-5433"]
+async fn in_simulator_mode_a_payment_can_be_settled_or_returned_and_otherwise_the_controls_refuse()
+{
+    let c = Cell::start_mode("sim_on", true).await;
+    let payer = c.open(ACME, "open-0001", 100_000).await;
+    let (_, _, a) = c.pay("pay-0001", &payer, 1_000).await;
+    let (_, _, b) = c.pay("pay-0002", &payer, 700).await;
+    let (a, b) = (
+        a["payment_id"].as_str().unwrap(),
+        b["payment_id"].as_str().unwrap(),
+    );
+    let control = |id: &str| format!("/v1/payments/{id}/simulate");
+
+    let (status, _, got) = c
+        .send(
+            "POST",
+            &control(a),
+            ACME,
+            Some("sim-0001"),
+            Some(json!({"outcome": "settle"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["state"], "settled");
+    // Settled cannot come back, and asking to settle again is no change.
+    let (status, headers, body) = c
+        .send(
+            "POST",
+            &control(a),
+            ACME,
+            Some("sim-0001"),
+            Some(json!({"outcome": "return"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    problem(&headers, &body, StatusCode::CONFLICT, "payment_state");
+    let (status, _, again) = c
+        .send(
+            "POST",
+            &control(a),
+            ACME,
+            Some("sim-0001"),
+            Some(json!({"outcome": "settle"})),
+        )
+        .await;
+    assert_eq!(
+        (status, again["state"].clone()),
+        (StatusCode::OK, json!("settled"))
+    );
+
+    let (status, _, got) = c
+        .send(
+            "POST",
+            &control(b),
+            ACME,
+            Some("sim-0001"),
+            Some(json!({"outcome": "return"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["state"], "returned");
+    assert!(
+        got["return_journal_id"]
+            .as_str()
+            .unwrap()
+            .starts_with("jr_")
+    );
+    let (status, _, _) = c
+        .send(
+            "POST",
+            &control(b),
+            ACME,
+            Some("sim-0001"),
+            Some(json!({"outcome": "settle"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(c.balance(&payer).await, -1_000);
+    // A read now shows the new state.
+    let (_, _, read) = c
+        .send("GET", &format!("/v1/payments/{b}"), ACME, None, None)
+        .await;
+    assert_eq!(read["state"], "returned");
+
+    // A write carries a key, even this one.
+    let (status, headers, body) = c
+        .send(
+            "POST",
+            &control(a),
+            ACME,
+            None,
+            Some(json!({"outcome": "settle"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    problem(&headers, &body, StatusCode::BAD_REQUEST, "invalid_payload");
+
+    // Bad outcome, odd body, another tenant's payment, unknown payment.
+    for body in [
+        json!({"outcome": "explode"}),
+        json!({"outcome": "settle", "x": 1}),
+        json!({}),
+    ] {
+        let (status, _, _) = c
+            .send("POST", &control(a), ACME, Some("sim-0001"), Some(body))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, _, _) = c
+        .send(
+            "POST",
+            &control(a),
+            ZED,
+            Some("sim-0001"),
+            Some(json!({"outcome": "settle"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    c.drop_schema().await;
+
+    // A cell that was not started in the mode refuses, and says why.
+    let off = Cell::start("sim_off").await;
+    let payer = off.open(ACME, "open-0001", 100_000).await;
+    let (_, _, p) = off.pay("pay-0001", &payer, 1_000).await;
+    let id = p["payment_id"].as_str().unwrap();
+    let (status, headers, body) = off
+        .send(
+            "POST",
+            &control(id),
+            ACME,
+            Some("sim-0001"),
+            Some(json!({"outcome": "settle"})),
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    problem(&headers, &body, StatusCode::FORBIDDEN, "simulator_off");
+    assert!(body["detail"].as_str().unwrap().contains("simulator mode"));
+    let (_, _, read) = off
+        .send("GET", &format!("/v1/payments/{id}"), ACME, None, None)
+        .await;
+    assert_eq!(read["state"], "sent");
+    off.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431-5433"]
+async fn a_payment_moves_held_then_sent_then_settled_or_returned_and_every_other_move_is_refused() {
+    let c = Cell::start("pairs").await;
+    let payer = c.open(ACME, "open-0001", 1_000_000).await;
+    let db = connect().await;
+    let tenant: TenantId = "ten_acme".parse().unwrap();
+    let states = [State::Held, State::Sent, State::Settled, State::Returned];
+    // Moves that are allowed: held to sent, sent to settled, and either to returned. A payment the
+    // rail refuses returns while still held. Asking for the state it is in is no move.
+    let allowed = |from: State, to: State| {
+        from == to
+            || matches!(
+                (from, to),
+                (State::Held, State::Sent)
+                    | (State::Sent, State::Settled)
+                    | (State::Sent, State::Returned)
+                    | (State::Held, State::Returned)
+            )
+    };
+    let mut n = 0;
+    for from in states {
+        for to in states {
+            n += 1;
+            let payment: PaymentId = format!("pay_pair{n}").parse().unwrap();
+            let journal = format!("jr_pair{n}").parse().unwrap();
+            payments::post(
+                &db,
+                &c.schema,
+                &NewPayment {
+                    tenant: tenant.clone(),
+                    payment: payment.clone(),
+                    journal,
+                    actor: "usr_ada".to_owned(),
+                    payer: payer.parse().unwrap(),
+                    settlement: "acc_pairsettlement".parse().unwrap(),
+                    amount: ledger_core::Money::new(100, "GBP".parse().unwrap()),
+                    cell: "cell-a".to_owned(),
+                    payer_epoch: 1,
+                    settlement_epoch: 1,
+                },
+            )
+            .await
+            .unwrap();
+            // Bring it to `from`, by the moves that are allowed.
+            match from {
+                State::Held => {}
+                State::Sent => {
+                    payments::advance(&db, &c.schema, &tenant, &payment, State::Sent)
+                        .await
+                        .unwrap();
+                }
+                State::Settled => {
+                    payments::advance(&db, &c.schema, &tenant, &payment, State::Sent)
+                        .await
+                        .unwrap();
+                    payments::advance(&db, &c.schema, &tenant, &payment, State::Settled)
+                        .await
+                        .unwrap();
+                }
+                State::Returned => {
+                    let r = Return {
+                        tenant: tenant.clone(),
+                        payment: payment.clone(),
+                        journal: format!("jr_pairback{n}").parse().unwrap(),
+                        actor: "usr_ada".to_owned(),
+                        cell: "cell-a".to_owned(),
+                        payer_epoch: 1,
+                        settlement_epoch: 1,
+                    };
+                    payments::return_payment(&db, &c.schema, &r).await.unwrap();
+                }
+            }
+            let entries = c.entries().await;
+            let tried = match to {
+                State::Returned => {
+                    let r = Return {
+                        tenant: tenant.clone(),
+                        payment: payment.clone(),
+                        journal: format!("jr_pairback{n}").parse().unwrap(),
+                        actor: "usr_ada".to_owned(),
+                        cell: "cell-a".to_owned(),
+                        payer_epoch: 1,
+                        settlement_epoch: 1,
+                    };
+                    payments::return_payment(&db, &c.schema, &r)
+                        .await
+                        .map(|_| ())
+                }
+                other => payments::advance(&db, &c.schema, &tenant, &payment, other)
+                    .await
+                    .map(|_| ()),
+            };
+            let now = payments::get(&db, &c.schema, &tenant, &payment)
+                .await
+                .unwrap()
+                .unwrap()
+                .state;
+            if allowed(from, to) {
+                tried.unwrap_or_else(|e| panic!("{from:?} to {to:?} was refused: {e}"));
+                assert_eq!(now, to, "{from:?} to {to:?}");
+            } else {
+                let e = tried.expect_err(&format!("{from:?} to {to:?} was allowed"));
+                assert!(e.to_string().contains("payment in the wrong state"), "{e}");
+                // A refused move changes nothing: not the state, not an entry.
+                assert_eq!(now, from, "{from:?} to {to:?}");
+                assert_eq!(c.entries().await, entries, "{from:?} to {to:?}");
+            }
+        }
+    }
+    assert_eq!(n, 16);
+    c.drop_schema().await;
 }
