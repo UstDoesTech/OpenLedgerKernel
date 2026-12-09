@@ -27,7 +27,7 @@
           <li><button type="button" id="nav-accounts" class="nav-item" data-screen="accounts">Accounts</button></li>
           <li><button type="button" id="nav-move" class="nav-item" data-screen="move">Move money</button></li>
           <li><button type="button" id="nav-activity" class="nav-item" data-screen="activity">Activity</button></li>
-          <li><button type="button" id="nav-pay" class="nav-item" data-screen="pay">Pay a bank</button></li>
+          <li><button type="button" id="nav-pay" class="nav-item" data-screen="pay">Pay another bank</button></li>
           <li><button type="button" id="nav-products" class="nav-item" data-screen="products">Products</button></li>
           <li><button type="button" id="nav-payees" class="nav-item" data-screen="payees">Payees and limits</button></li>
           <li><button type="button" id="nav-start" class="nav-item" data-screen="start">Get started</button></li>
@@ -264,10 +264,102 @@
         </section>
 
         <section id="screen-pay" class="screen" aria-labelledby="screen-pay-heading" hidden>
-          <h2 id="screen-pay-heading" tabindex="-1">Pay a bank</h2>
-          <div class="card empty">
-            <p>This screen is not built yet.</p>
-            <p class="hint">Payments to another bank will be made here.</p>
+          <h2 id="screen-pay-heading" tabindex="-1">Pay another bank</h2>
+          <p class="notice" id="pay-notice"><strong>Simulated.</strong> The payment network on this cell is a simulator. No real money moves, and no bank is contacted.</p>
+          <div class="card" aria-labelledby="pay-heading" role="group">
+            <ol class="steps" aria-label="Steps">
+              <li id="pay-step-1" aria-current="step">1. Details</li>
+              <li id="pay-step-2">2. Review</li>
+              <li id="pay-step-3">3. Receipt</li>
+            </ol>
+
+            <section id="pay-details" class="step" aria-labelledby="pay-heading">
+              <h3 id="pay-heading" tabindex="-1">Details</h3>
+              <form id="pay-form" novalidate>
+                <p id="pay-error" class="error" role="alert" hidden></p>
+                <div class="field">
+                  <label for="pay-payer">Pay from</label>
+                  <input id="pay-payer" name="pay-payer" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="pay-payer-hint" required>
+                  <p id="pay-payer-hint" class="hint">An account number kept at this cell. It starts with acc_.</p>
+                </div>
+                <fieldset class="field">
+                  <legend>Pay to</legend>
+                  <p><label><input type="radio" id="pay-route-bank" name="pay-route" value="bank" checked> Another bank</label></p>
+                  <p><label><input type="radio" id="pay-route-ledger" name="pay-route" value="ledger"> An account inside this ledger</label></p>
+                </fieldset>
+                <div id="pay-bank-fields">
+                  <div class="field">
+                    <label for="pay-sort">Sort code</label>
+                    <input id="pay-sort" name="pay-sort" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="pay-sort-hint" required>
+                    <p id="pay-sort-hint" class="hint">Six digits, such as 12-34-56 or 123456.</p>
+                  </div>
+                  <div class="field">
+                    <label for="pay-number">Account number</label>
+                    <input id="pay-number" name="pay-number" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="pay-number-hint" required>
+                    <p id="pay-number-hint" class="hint">Eight digits. This page keeps the sort code and account number only until the payment is sent. The cell does not store them.</p>
+                  </div>
+                </div>
+                <div id="pay-ledger-fields" hidden>
+                  <div class="field">
+                    <label for="pay-payee">Pay to account</label>
+                    <input id="pay-payee" name="pay-payee" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="pay-payee-hint">
+                    <p id="pay-payee-hint" class="hint">An account number inside this ledger. It starts with acc_. This is a transfer, not a payment to a bank.</p>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="pay-amount">Amount</label>
+                  <input id="pay-amount" name="pay-amount" type="text" inputmode="decimal" autocomplete="off" aria-describedby="pay-amount-hint" required>
+                  <p id="pay-amount-hint" class="hint">In the currency's usual units, such as 25.50 for pounds.</p>
+                </div>
+                <div class="field">
+                  <label for="pay-currency">Currency</label>
+                  <input id="pay-currency" name="pay-currency" type="text" value="GBP" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="pay-currency-hint" required>
+                  <p id="pay-currency-hint" class="hint">Three letters, such as GBP. It must be the paying account's currency.</p>
+                </div>
+                <p class="hint">The payment network here is simulated. No real money moves.</p>
+                <button type="submit" id="pay-button">Review payment</button>
+              </form>
+            </section>
+
+            <section id="pay-review" class="step" aria-labelledby="pay-review-heading" hidden>
+              <h3 id="pay-review-heading" tabindex="-1">Review</h3>
+              <p id="pay-send-error" class="error" role="alert" hidden></p>
+              <dl>
+                <dt>From</dt><dd id="pr-payer"></dd>
+                <dt>To</dt><dd id="pr-payee"></dd>
+                <dt>Amount</dt><dd id="pr-amount"></dd>
+                <dt>Request key</dt><dd id="pay-key"></dd>
+              </dl>
+              <p class="hint">Simulated: no real money moves. The sort code and account number go to the simulated network for this one payment and are not stored by the cell.</p>
+              <button type="button" id="pay-send">Send payment</button>
+              <button type="button" id="pay-back" class="quiet">Back to details</button>
+            </section>
+
+            <section id="pay-receipt" class="step" aria-labelledby="pay-receipt-heading" hidden>
+              <h3 id="pay-receipt-heading" tabindex="-1">Receipt</h3>
+              <p id="pay-receipt-error" class="error" role="alert" hidden></p>
+              <p id="pay-state" class="state-line" role="status"></p>
+              <dl>
+                <dt>Reference</dt><dd id="pm-ref"></dd>
+                <dt>State</dt><dd id="pm-state"></dd>
+                <dt>Amount</dt><dd id="pm-amount"></dd>
+                <dt>From</dt><dd id="pm-payer"></dd>
+                <dt>To</dt><dd id="pm-payee"></dd>
+                <dt>Returned by journal</dt><dd id="pm-return"></dd>
+                <dt>Request key</dt><dd id="pm-key"></dd>
+                <dt>Read</dt><dd id="pm-read"></dd>
+              </dl>
+              <p class="hint">Simulated: no real money moved.</p>
+              <div id="pay-sim" hidden>
+                <p class="hint">This cell runs the payment simulator, so you can say what the simulated network does next.</p>
+                <button type="button" id="pay-settle" class="quiet">Settle this payment</button>
+                <button type="button" id="pay-return" class="quiet">Return this payment</button>
+              </div>
+              <p>
+                <button type="button" id="pay-refresh" class="quiet">Check the state</button>
+                <button type="button" id="pay-new">Start a new payment</button>
+              </p>
+            </section>
           </div>
         </section>
 
