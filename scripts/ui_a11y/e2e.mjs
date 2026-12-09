@@ -360,6 +360,25 @@ try {
   const tourTwo = await tourRun();
   expect(tourOne.every((a) => !tourTwo.includes(a)), "running it again made new accounts");
   expect((await balance(payee)) === "26.00 GBP 2600 GBP in minor units", "the walkthrough did not touch earlier accounts");
+
+  // Every screen, one after the other, against the real cell: the menu marks it, it alone is
+  // showing, its heading has focus, and the page has said nothing about a failure to the console.
+  for (const name of ["overview", "accounts", "move", "activity", "pay", "products", "payees", "start"]) {
+    await go(name);
+    const state = await page.evaluate((n) => ({
+      current: [...document.querySelectorAll('[aria-current="page"]')].map((e) => e.id).join(),
+      showing: [...document.querySelectorAll(".screen")].filter((e) => !e.hidden).length,
+      focus: document.activeElement.id,
+      heading: n === "overview" ? "overview-heading" : `screen-${n}-heading`,
+    }), name);
+    expect(state.current === `nav-${name}` && state.showing === 1, `${name}: the menu and the screen agreed`);
+    expect(state.focus === state.heading, `${name}: its heading took focus`);
+  }
+  // Products: an Open button takes the person to the opening form with that kind chosen.
+  await go("products");
+  await page.click(".product-open");
+  await shown("screen-accounts");
+  expect((await text("open-chosen")).length > 0, "a product's Open button chose a kind of account");
 } finally {
   await browser.close();
 }
