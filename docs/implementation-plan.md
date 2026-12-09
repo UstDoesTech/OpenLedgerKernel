@@ -75,7 +75,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-166 of 182 tasks done.
+166 of 183 tasks done.
 
 ```mermaid
 flowchart LR
@@ -200,6 +200,7 @@ flowchart LR
   K_29["K-29<br/>Say whether a transfer was new or a repeat, and what a cell's status holds"]
   K_30["K-30<br/>Pay another bank through a settlement account and a simulated rail"]
   K_31["K-31<br/>Read a payment's state and drive the simulator"]
+  K_32["K-32<br/>Decode percent signs in query values"]
   UI_04["UI-04<br/>Give the page a shell, themes and shared money formatting"]
   UI_05["UI-05<br/>Accounts screen"]
   UI_06["UI-06<br/>Overview screen"]
@@ -442,6 +443,7 @@ flowchart LR
   K_27 --> K_30
   K_29 --> K_30
   K_30 --> K_31
+  K_28 --> K_32
   UI_03 --> UI_04
   K_07 --> UI_04
   UI_04 --> UI_05
@@ -676,6 +678,7 @@ flowchart LR
 | **K-29** Say whether a transfer was new or a repeat, and what a cell's status holds | Ledger kernel | K-12 | None | S | Agent | Done |
 | **K-30** Pay another bank through a settlement account and a simulated rail | Ledger kernel | K-27, K-29 | D-33 | M | Agent | To do |
 | **K-31** Read a payment's state and drive the simulator | Ledger kernel | K-30 | D-33 | S | Agent | To do |
+| **K-32** Decode percent signs in query values | Ledger kernel | K-28 | None | S | Agent | To do |
 | **UI-04** Give the page a shell, themes and shared money formatting | Basic UI | UI-03, K-07 | D-20, D-32 | M | Agent | Done |
 | **UI-05** Accounts screen | Basic UI | UI-04, K-27 | D-20 | S | Agent | Done |
 | **UI-06** Overview screen | Basic UI | UI-05, K-28, K-29 | D-20 | S | Agent | To do |
