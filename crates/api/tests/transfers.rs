@@ -715,6 +715,31 @@ async fn every_route_in_the_list_is_served_and_wants_a_token() {
 
 #[tokio::test]
 #[ignore = "needs Postgres on ports 5431 and 5432"]
+async fn the_list_leaves_out_the_cells_own_in_transit_accounts() {
+    let p = Pair::start("list_internal").await;
+    let payer = p.open(false, "open-1", 1_000).await;
+    let payee = p.open(true, "open-2", 0).await;
+    let (status, _, body) = p.transfer("pay-1", &payer, &payee, 100).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // The transfer made in-transit accounts at both cells. Neither is a customer's account.
+    let (status, _, list) = Pair::call(&p.a, "GET", "/v1/accounts", Some(ACME), None, None).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let ids: Vec<&str> = list["accounts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["account_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, [payer.as_str()]);
+    // The payer has entries now, so the list says how far this cell's copy has got.
+    let position = &list["accounts"][0]["position"];
+    assert!(position["epoch"].as_i64().unwrap() >= 1, "{position}");
+    assert!(position["seq"].as_i64().unwrap() >= 1, "{position}");
+    p.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431 and 5432"]
 async fn a_payee_cell_that_is_down_stops_the_transfer_before_anything_is_written() {
     let p = Pair::start("down").await;
     let payer = p.open(false, "open-1", 1_000).await;

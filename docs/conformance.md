@@ -31,6 +31,11 @@ cargo test -p conformance --test active_active -- --ignored
   parts: the control plane decides who is home and whether the lease holds, and the database
   refuses a stale epoch. The lease scenarios test both. The two meet in the API, which is a later
   task.
+- **Reads and commands the reference has no model for have no Python pair.** The reference keeps a
+  bare account table, with no tenants, currencies, overdraft limits or products. The list of a
+  tenant's accounts (K-27) therefore has nothing in Python to compare with, and is shown by tests
+  against real Postgres instead: tenant isolation, paging with accounts arriving between pages,
+  and the refusal of a bad page size, cursor or query.
 - **The failover drills use the orchestrator.** Promotion is `Orchestrator::promote` with a Postgres
   cell for each node. The old home is left out of the cells the orchestrator can reach, as an
   isolated node would be, and gets the fence when it rejoins.
