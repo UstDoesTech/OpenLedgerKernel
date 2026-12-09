@@ -49,7 +49,9 @@ cargo test -p conformance --test active_active -- --ignored
   and the payee's details are searched for in every table, in each error and in the service's
   log. The tests drive one cell, and apply the schema on all three nodes. They do not fail a
   payment over between cells, so the entries of a payment follow the replication path that
-  the scenarios above already show.
+  the scenarios above already show. K-31 adds the reads of a payment, and the simulator controls,
+  in the same file. One test tries every pair of the four states against real Postgres, and a
+  refused move changes neither the state nor an entry.
 - **The failover drills use the orchestrator.** Promotion is `Orchestrator::promote` with a Postgres
   cell for each node. The old home is left out of the cells the orchestrator can reach, as an
   isolated node would be, and gets the fence when it rejoins.

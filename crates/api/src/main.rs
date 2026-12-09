@@ -28,6 +28,9 @@
 //!                          set means none, and then only transfers within this cell can be made
 //!   LEDGER_FORWARD_TO_HOME `off` to answer `wrong_home` for an account homed at another cell. Anything
 //!                          else sends the request on to that cell (D-30). It needs LEDGER_CELLS_FILE
+//!   LEDGER_PAYMENT_SIMULATOR `on` to run the payment simulator as the rail, and let a person settle or
+//!                          return a payment with `POST /v1/payments/{id}/simulate`. Anything else,
+//!                          and by default, the controls refuse (K-31)
 //!   LEDGER_INTERNAL_AUTH_FILE  a JSON list of `{token, cell, tenants}`: the cells that may call it
 //!   LEDGER_CELLS_FILE      a JSON object of other cells' names to `{url, token}`, for transfers to
 //!                          accounts homed there
@@ -351,6 +354,10 @@ async fn run() -> Result<(), String> {
     // A request for an account homed at another cell is sent on to it (D-30), unless it is turned off.
     if std::env::var("LEDGER_FORWARD_TO_HOME").as_deref() != Ok("off") {
         state = state.with_forwarding();
+    }
+    // The simulator controls exist only when this is asked for by name.
+    if std::env::var("LEDGER_PAYMENT_SIMULATOR").as_deref() == Ok("on") {
+        state = state.with_simulator(Arc::new(ledger_api::rail::Simulator::new()));
     }
     if std::env::var_os("LEDGER_CELLS_FILE").is_some() {
         let peers = load_cells(&file("LEDGER_CELLS_FILE")?, &files)?;

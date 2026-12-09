@@ -75,6 +75,9 @@ pub(crate) struct Inner<C> {
     pub(crate) prepared: Mutex<HashSet<(String, String, String, String)>>,
     /// Where payments to other banks are sent. Until a real rail is set, the in-memory simulator.
     pub(crate) rail: Arc<dyn PaymentRail>,
+    /// Set only in simulator mode: the simulator behind the rail, so a person can settle or return
+    /// a payment. In any other cell there is nothing here and the controls refuse.
+    pub(crate) simulator: Option<Arc<crate::rail::Simulator>>,
 }
 
 impl<C: ControlPlane> AppState<C> {
@@ -109,6 +112,7 @@ impl<C: ControlPlane> AppState<C> {
                 forwarding: false,
                 prepared: Mutex::new(HashSet::new()),
                 rail: Arc::new(crate::rail::Simulator::new()),
+                simulator: None,
             }),
         }
     }
@@ -120,6 +124,18 @@ impl<C: ControlPlane> AppState<C> {
         Arc::get_mut(&mut self.inner)
             .expect("the rail is set before the state is shared")
             .rail = rail;
+        self
+    }
+
+    /// Starts simulator mode: the simulator is the rail, and a person can ask it to settle or return
+    /// a payment (`POST /v1/payments/{id}/simulate`). Without this call those controls refuse.
+    /// Call it before the state is shared.
+    #[must_use]
+    pub fn with_simulator(mut self, simulator: Arc<crate::rail::Simulator>) -> Self {
+        let inner =
+            Arc::get_mut(&mut self.inner).expect("the simulator is set before the state is shared");
+        inner.rail = simulator.clone();
+        inner.simulator = Some(simulator);
         self
     }
 
@@ -204,6 +220,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/v1/journals/{journalId}"),
     ("post", "/v1/transfers"),
     ("post", "/v1/payments"),
+    ("get", "/v1/payments"),
+    ("get", "/v1/payments/{paymentId}"),
+    ("post", "/v1/payments/{paymentId}/simulate"),
     ("post", "/v1/sessions"),
     ("post", "/v1/sessions:end"),
 ];
@@ -221,7 +240,18 @@ pub fn router<C: ControlPlane + 'static>(state: AppState<C>) -> Router {
         .route("/v1/accounts/{account_id}/entries", get(get_entries::<C>))
         .route("/v1/journals/{journal_id}", get(get_journal::<C>))
         .route("/v1/transfers", post(post_transfer::<C>))
-        .route("/v1/payments", post(crate::payments::post_payment::<C>))
+        .route(
+            "/v1/payments",
+            post(crate::payments::post_payment::<C>).get(crate::payments::list_payments::<C>),
+        )
+        .route(
+            "/v1/payments/{payment_id}",
+            get(crate::payments::get_payment::<C>),
+        )
+        .route(
+            "/v1/payments/{payment_id}/simulate",
+            post(crate::payments::simulate_payment::<C>),
+        )
         .route("/v1/sessions", post(sign_in::<C>))
         .route("/v1/sessions:end", post(sign_out::<C>))
         .with_state(state)
@@ -471,14 +501,14 @@ async fn serve<C: ControlPlane + 'static>(
     Ok((account, record, epoch.0))
 }
 
-struct ListQuery {
-    limit: Option<i64>,
-    cursor: Option<String>,
+pub(crate) struct ListQuery {
+    pub(crate) limit: Option<i64>,
+    pub(crate) cursor: Option<String>,
 }
 
 /// Reads `limit` and `cursor` from the query string. Both are plain (digits, hex), so nothing is
 /// percent-decoded, and any other name, or a name given twice, is refused.
-fn parse_list_query(raw: Option<&str>) -> Result<ListQuery, ApiError> {
+pub(crate) fn parse_list_query(raw: Option<&str>) -> Result<ListQuery, ApiError> {
     let mut q = ListQuery {
         limit: None,
         cursor: None,
@@ -528,8 +558,8 @@ struct AccountList {
     next_cursor: Option<String>,
 }
 
-const DEFAULT_PAGE: i64 = 50;
-const MAX_PAGE: i64 = 200;
+pub(crate) const DEFAULT_PAGE: i64 = 50;
+pub(crate) const MAX_PAGE: i64 = 200;
 
 /// A cursor says where the last page ended. It is the creation time and the account id, in hex so
 /// that a caller treats it as opaque.
@@ -538,7 +568,7 @@ fn encode_cursor(c: &AccountCursor) -> String {
 }
 
 /// Hex back to text, for a cursor. `None` for anything that is not hex of reasonable length.
-fn unhex(text: &str) -> Option<String> {
+pub(crate) fn unhex(text: &str) -> Option<String> {
     if text.is_empty() || !text.len().is_multiple_of(2) || text.len() > 200 || !text.is_ascii() {
         return None;
     }
@@ -687,8 +717,8 @@ fn valid_utc_time(t: &str) -> bool {
 }
 
 struct EntriesQuery {
-    limit: Option<i64>,
-    cursor: Option<String>,
+    pub(crate) limit: Option<i64>,
+    pub(crate) cursor: Option<String>,
     posted_from: Option<String>,
     posted_to: Option<String>,
 }
@@ -906,7 +936,7 @@ async fn get_journal<C: ControlPlane + 'static>(
 }
 
 /// The time now, as RFC 3339 in UTC to the second.
-fn as_of_now() -> String {
+pub(crate) fn as_of_now() -> String {
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs()) as i64;
