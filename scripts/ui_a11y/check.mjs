@@ -40,6 +40,7 @@ const TOKEN = "not-a-real-token";
 let ready = true;
 let accountsMode = "none";
 let cellMode = "full";
+let entriesMode = "one";
 const seenKeys = new Set();
 const sentKeys = [];
 
@@ -73,6 +74,29 @@ const server = http.createServer(async (req, res) => {
     accountsMode = path.split("/")[2];
     res.writeHead(204);
     res.end();
+  } else if (req.method === "GET" && path.startsWith("/__entries/")) {
+    entriesMode = path.split("/")[2];
+    res.writeHead(204);
+    res.end();
+  } else if (req.method === "GET" && path === "/v1/journals/jr_test1") {
+    res.writeHead(200, { "content-type": "application/json", "ledger-as-of": "2026-12-09T14:30:05Z" });
+    res.end(
+      JSON.stringify({
+        journal_id: "jr_test1",
+        type: "transfer",
+        state: "posted",
+        value_date: "2026-12-09",
+        posted_at: "2026-12-09T14:30:00Z",
+        held_at: "cell-test",
+        entries: [
+          { account_id: "acc_test1", side: "debit", amount: { minor: -2500, currency: "GBP" } },
+          { account_id: "acc_test2", side: "credit", amount: { minor: 2500, currency: "GBP" } },
+        ],
+      }),
+    );
+  } else if (req.method === "GET" && path.startsWith("/v1/journals/")) {
+    res.writeHead(500, { "content-type": "application/json" });
+    res.end(JSON.stringify({ title: "jr_leaky went wrong" }));
   } else if (req.method === "GET" && path.startsWith("/__cell/")) {
     cellMode = path.split("/")[2];
     res.writeHead(204);
@@ -149,7 +173,7 @@ const server = http.createServer(async (req, res) => {
       const home = { cell: "cell-test", epoch: 1 };
       const some = [
         { account_id: "acc_test1", product: "current", currency: "GBP", status: "open", home },
-        { account_id: "acc_test2", product: "current", currency: "JPY", status: "open", home },
+        { account_id: "acc_test2", product: "current", currency: "JPY", status: "open", home: { cell: "cell-other", epoch: 1 } },
       ];
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ accounts: accountsMode === "some" ? some : [] }));
@@ -160,12 +184,31 @@ const server = http.createServer(async (req, res) => {
       const at = new Date().toISOString().replace(/\.[0-9]+Z$/, "Z");
       const one = id === "acc_test1";
       res.writeHead(200, { "content-type": "application/json" });
+      if (entriesMode === "many" && one) {
+        // 25 journals, oldest first, a minute apart, ending now.
+        const items = [];
+        for (let i = 0; i < 25; i += 1) {
+          const t = new Date(Date.now() - (25 - i) * 60000).toISOString().replace(/\.[0-9]+Z$/, "Z");
+          items.push({
+            entry_id: `ent_n${i}`,
+            journal_id: `jr_n${String(i).padStart(2, "0")}`,
+            account_id: id,
+            epoch: 1,
+            seq: i + 1,
+            side: "debit",
+            amount: { minor: -100 - i, currency: "GBP" },
+            posted_at: t,
+          });
+        }
+        res.end(JSON.stringify({ items }));
+        return;
+      }
       res.end(
         JSON.stringify({
           items: [
             {
               entry_id: `ent_${id}`,
-              journal_id: "jr_a",
+              journal_id: "jr_test1",
               account_id: id,
               epoch: 1,
               seq: 1,
@@ -652,6 +695,57 @@ try {
       problems.push(`${scheme}: a changed amount was shown as a repeat`);
     }
     await audit(page, `${scheme} move: new transfer`);
+
+    // Activity: an empty timeline, a full page with the repeat marked and another cell named, the
+    // journal opened, more loaded with "Show more", a failed journal read and a failed list.
+    await go("activity");
+    await fetch(`${base}/__accounts/none`);
+    await page.click("#act-refresh");
+    await waitFor("act-empty");
+    await audit(page, `${scheme} activity: empty`);
+    await fetch(`${base}/__accounts/some`);
+    await page.click("#act-refresh");
+    await page.waitForFunction(() => document.querySelectorAll("#act-list > li").length === 1);
+    const act = await page.$eval("#act-list", (e) => e.innerText);
+    for (const want of ["Journal jr_test1", "Repeat", "Sent again from this page once", "From cell cell-other", "-25.00 GBP", "5,000 JPY"]) {
+      if (!act.includes(want)) problems.push(`${scheme}: the timeline did not show ${want}`);
+    }
+    if (act.includes("From cell cell-test")) problems.push(`${scheme}: this cell was named as another cell`);
+    await audit(page, `${scheme} activity: a repeat and another cell`);
+    await page.click("#act-list .move button");
+    await page.waitForFunction(() => document.querySelector("#act-list .journal-panel").textContent.includes("Read as of"));
+    const panel = await page.$eval("#act-list .journal-panel", (e) => e.innerText);
+    for (const want of ["State", "posted", "Held at cell", "cell-test", "Read as of", "2026-12-09 14:30 UTC"]) {
+      if (!panel.includes(want)) problems.push(`${scheme}: the opened journal did not show ${want}`);
+    }
+    if ((await page.$eval("#act-list .move button", (e) => e.getAttribute("aria-expanded"))) !== "true") {
+      problems.push(`${scheme}: the row did not say it was open`);
+    }
+    await audit(page, `${scheme} activity: journal open`);
+    await fetch(`${base}/__entries/many`);
+    await page.click("#act-refresh");
+    await page.waitForFunction(() => document.querySelectorAll("#act-list > li").length === 20);
+    if (await page.$eval("#act-more", (e) => e.hidden)) problems.push(`${scheme}: no way to show more`);
+    const firstThree = await page.$$eval("#act-list > li", (els) => els.slice(0, 3).map((e) => e.innerText));
+    if (!firstThree[0].includes("jr_test1") || !firstThree[1].includes("jr_n24") || !firstThree[2].includes("jr_n23")) {
+      problems.push(`${scheme}: the timeline was not newest first`);
+    }
+    await audit(page, `${scheme} activity: a full page`);
+    await page.click("#act-more");
+    await page.waitForFunction(() => document.querySelectorAll("#act-list > li").length === 26);
+    if (!(await page.$eval("#act-more", (e) => e.hidden))) problems.push(`${scheme}: show more stayed after the end`);
+    await page.click("#act-list > li:nth-child(2) button");
+    await page.waitForFunction(() => document.querySelectorAll("#act-list .journal-panel [role=alert]").length === 1);
+    if ((await page.$eval("#act-list", (e) => e.innerText)).includes("jr_leaky")) problems.push(`${scheme}: a journal failure repeated the server's words`);
+    await audit(page, `${scheme} activity: a failed journal read`);
+    await fetch(`${base}/__entries/one`);
+    await fetch(`${base}/__accounts/fail`);
+    await page.click("#act-refresh");
+    await waitFor("act-error");
+    await audit(page, `${scheme} activity: failed`);
+    await fetch(`${base}/__accounts/none`);
+    await page.click("#act-refresh");
+    await page.waitForFunction(() => document.getElementById("act-error").hidden);
 
     // A cell that is not ready says so, in the header as well.
     await go("overview");
