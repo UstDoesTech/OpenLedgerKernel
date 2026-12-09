@@ -7,12 +7,12 @@ use std::sync::Arc;
 use axum::Router;
 use axum::routing::get;
 use ledger_api::peer::{PeerClient, PeerError};
+use ledger_api::tls::provider;
 use ledger_api::tls::{self, TlsFiles, TlsListener};
 use rcgen::{
     BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair, KeyUsagePurpose,
 };
 use rustls::ClientConfig;
-use rustls::crypto::ring::default_provider;
 
 const TOKEN: &str = "pppppppppppppppppppppppppppppppppppppppp";
 
@@ -106,7 +106,7 @@ async fn a_peer_with_no_client_certificate_is_refused_at_the_handshake() {
     // A client that trusts the server but shows no certificate of its own.
     let mut roots = rustls::RootCertStore::empty();
     roots.add(ca.cert.der().clone()).unwrap();
-    let bare = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+    let bare = ClientConfig::builder_with_provider(Arc::new(provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(roots)
@@ -186,4 +186,95 @@ fn a_peer_url_must_be_https_unless_it_is_loopback() {
         PeerClient::new("http://127.0.0.1:9000", TOKEN, None).unwrap()
     );
     assert!(!shown.contains(TOKEN));
+}
+
+/// Connects to a public listener with a client that offers only `groups`, and says which key
+/// exchange group the finished handshake used.
+async fn group_with(
+    port: u16,
+    ca: &Authority,
+    groups: Vec<&'static dyn rustls::crypto::SupportedKxGroup>,
+) -> Result<rustls::NamedGroup, String> {
+    let mut crypto = tls::provider();
+    crypto.kx_groups = groups;
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca.cert.der().clone()).unwrap();
+    let config = ClientConfig::builder_with_provider(Arc::new(crypto))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .map_err(|e| e.to_string())?;
+    let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+    let stream = tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(name, tcp)
+        .await
+        .map_err(|e| e.to_string())?;
+    tls::group_used(stream.get_ref().1).ok_or_else(|| "no group was reported".to_owned())
+}
+
+#[tokio::test]
+async fn a_client_that_offers_only_the_hybrid_group_connects_with_it() {
+    let d = dir("pq");
+    let ca = authority();
+    let server = files(&d, "server", &ca, &ca);
+    let port = internal_server(tls::server_config(&server).unwrap()).await;
+    let got = group_with(
+        port,
+        &ca,
+        vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768],
+    )
+    .await;
+    assert_eq!(got, Ok(rustls::NamedGroup::X25519MLKEM768));
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[tokio::test]
+async fn a_client_with_no_post_quantum_group_still_connects_on_the_classical_one() {
+    let d = dir("classic");
+    let ca = authority();
+    let server = files(&d, "server", &ca, &ca);
+    let port = internal_server(tls::server_config(&server).unwrap()).await;
+    let got = group_with(port, &ca, vec![rustls::crypto::aws_lc_rs::kx_group::X25519]).await;
+    assert_eq!(got, Ok(rustls::NamedGroup::X25519));
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[tokio::test]
+async fn our_own_client_and_server_prefer_the_hybrid_group() {
+    let d = dir("prefer");
+    let ca = authority();
+    let server = files(&d, "server", &ca, &ca);
+    let client = files(&d, "client", &ca, &ca);
+    let port = internal_server(tls::mutual_server_config(&server).unwrap()).await;
+    let config = tls::client_config(&client).unwrap();
+    let tcp = tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .unwrap();
+    let name = rustls::pki_types::ServerName::try_from("localhost").unwrap();
+    let stream = tokio_rustls::TlsConnector::from(config)
+        .connect(name, tcp)
+        .await
+        .unwrap();
+    assert_eq!(
+        tls::group_used(stream.get_ref().1),
+        Some(rustls::NamedGroup::X25519MLKEM768)
+    );
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn the_provider_lists_the_hybrid_group_first_and_keeps_the_classical_ones() {
+    let names: Vec<_> = tls::provider().kx_groups.iter().map(|g| g.name()).collect();
+    assert_eq!(names[0], rustls::NamedGroup::X25519MLKEM768);
+    assert!(names.contains(&rustls::NamedGroup::X25519));
+    assert_eq!(
+        names
+            .iter()
+            .filter(|n| **n == rustls::NamedGroup::X25519MLKEM768)
+            .count(),
+        1
+    );
 }

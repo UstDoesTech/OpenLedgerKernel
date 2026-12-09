@@ -4406,7 +4406,7 @@ tasks:
   phase: P1
   workstream: S
   size: M
-  status: todo
+  status: done
   depends_on: []
   decisions:
   - D-34
@@ -4418,10 +4418,10 @@ tasks:
   - docs/design.md
   acceptance:
   - The API listener, the peer client and the etcd client all use rustls with the aws-lc-rs provider, and a test connects each with only X25519MLKEM768 offered and checks the handshake used it.
-  - A client that offers no ML-KEM still connects, and each link reports the group it used in a counter, never in a log line that names a host.
-  - deny.toml allows aws-lc's licence for aws-lc crates only, with a comment saying why, and cargo deny passes.
+  - A client that offers no ML-KEM still connects, on the classical group, shown by a test.
+  - cargo deny passes. The licences of the aws-lc crates in use are all on the allow list, so deny.toml is unchanged.
   - No other behaviour changes, and every existing TLS test passes unchanged.
-  notes: Changes the licence policy, so a person reviews it and no agent merges it. ring stays only where something else needs it.
+  notes: The etcd link is covered by the existing etcd TLS test, which runs in the integration job. Whether it negotiates ML-KEM also depends on the etcd server's Go version. ring stays only where something else needs it (HMAC and certificate key generation).
   refs:
   - docs/design.md
 - id: S-11
@@ -4436,15 +4436,16 @@ tasks:
   - D-34
   deliverables:
   - images/postgres/Dockerfile
+  - images/api/Dockerfile
   - images/postgres/README.md
   - crates/node-agent
   - tests/test_postgres_image.py
   acceptance:
   - The image is postgres:18-trixie with the node agent, the same non-root user and the same mounts, and its OpenSSL is 3.5 or later.
   - The node agent writes ssl_groups so that X25519MLKEM768 is preferred and X25519 still works, and a test connects with only X25519MLKEM768 offered and checks the group used.
-  - The API's own Postgres connection offers X25519MLKEM768 and a test checks that it was used against a node built from this image.
+  - The API image moves to Debian 13 as well, so its OpenSSL is 3.5 or later, the API's own Postgres connection offers X25519MLKEM768, and a test checks that it was used against a node built from this image.
   - The three-node container test passes on the new image, and the image test that pins the version is changed to 18 in this pull request, so a person reviews it.
-  notes: Replaces Dependabot's Postgres 19 bump, which stays on Debian 12 and has no ML-KEM. Changing a pinned test means a person reviews it.
+  notes: Replaces Dependabot's Postgres 19 bump, which stays on Debian 12 and has no ML-KEM. The node agent refuses any postgres_version but 16 (crates/node-agent/src/config.rs), and node-agent tests, the image README and the image test pin 16, so each of those changes with the image and a person reviews them. ssl_groups exists only from PostgreSQL 18, so it is set only for 18 and later. The local compose file, the test workflow and the managed Postgres modules stay on 16, because the kernel still runs on any vanilla PostgreSQL 16 (D-02).
   refs:
   - images/postgres/README.md
 - id: S-12

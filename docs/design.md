@@ -91,6 +91,15 @@ A planned move drains first. `ledgerctl drain` sets a marker for the cell in the
 
 On Neon across three regions, each transfer cost 600 to 970 ms when driven from one remote client, because the harness issues about 15 sequential statements per transfer. Production collapses each leg into one stored-procedure call (lock, check, insert, project) and runs the API next to its own cell, so a same-cell leg costs one local round trip. Replication applies in batches per account rather than one entry per call.
 
+### Encryption in transit, and post-quantum key exchange
+
+A recorded connection can be decrypted later if its key exchange can be broken later, so the kernel offers a hybrid, post-quantum key exchange first on every link it controls (D-34). The group is X25519MLKEM768: an ordinary X25519 exchange and an ML-KEM-768 exchange (FIPS 203) run together, and the session key depends on both. It is never weaker than X25519 alone.
+
+- **The API's listeners, calls between cells, and the etcd client** use rustls with the aws-lc-rs provider. `tls::provider()` puts X25519MLKEM768 first and keeps the classical groups, so a peer that offers no ML-KEM still connects. Tests connect with only the hybrid group offered, with only X25519 offered, and with our own client and server, and check the group each handshake used.
+- **Postgres** needs OpenSSL 3.5 or later at both ends, and `ssl_groups` on a PostgreSQL 18 or later server. That is task S-11.
+- **Cloud fronts** (the load balancers that take public traffic) follow each cloud's own TLS policy. Task S-12 sets the post-quantum one where the cloud has it.
+- **Signatures are still classical.** Certificates in the private PKI are ECDSA P-256, and public certificates cannot be post-quantum yet. A signature cannot be recorded now and forged later to change a past connection, so this is the smaller exposure. Task S-13 moves the private PKI to ML-DSA once the Rust, Postgres and etcd stacks can verify it.
+
 ### Invariants checked continuously
 
 - Each account's balance equals the sum of its entries, on every node.

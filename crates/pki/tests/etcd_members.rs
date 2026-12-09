@@ -101,7 +101,7 @@ fn chain(pem: &str) -> Vec<CertificateDer<'static>> {
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// A member as etcd starts it: TLS 1.3, its own certificate, clients must show one from the authority.

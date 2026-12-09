@@ -227,7 +227,7 @@ fn certificates_are_signed_by_the_authority_name_the_machine_and_last_thirty_day
     }
     let verifier = WebPkiServerVerifier::builder_with_provider(
         Arc::new(roots),
-        Arc::new(rustls::crypto::ring::default_provider()),
+        Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
     )
     .build()
     .unwrap();
