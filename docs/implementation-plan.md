@@ -752,6 +752,6 @@ flowchart LR
 | **S-07** Credentialed workflows for the public repository | Security and compliance | S-05 | D-16 | M | Agent | Done |
 | **S-10** Move the Rust TLS stack to aws-lc-rs and offer hybrid ML-KEM on every link | Security and compliance | None | D-34 | M | Agent | Done |
 | **S-11** Move the Postgres node image to PostgreSQL 18 on Debian 13 and offer ML-KEM | Security and compliance | S-10 | D-34 | M | Agent | In progress |
-| **S-12** Offer hybrid ML-KEM at each cloud's public front where the cloud supports it | Security and compliance | S-10 | D-34 | M | Agent | To do |
+| **S-12** Offer hybrid ML-KEM at each cloud's public front where the cloud supports it | Security and compliance | S-10 | D-34 | M | Agent | In progress |
 | **S-13** Sign the private PKI with ML-DSA | Security and compliance | S-10, S-11 | D-34 | M | Agent | Blocked |
 <!-- /generated:phase-P1 -->
