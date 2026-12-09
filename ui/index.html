@@ -53,10 +53,45 @@
       <div id="signed-in" hidden>
         <section id="screen-overview" class="screen" aria-labelledby="overview-heading">
           <h2 id="overview-heading" tabindex="-1">Overview</h2>
-          <div class="card">
+          <div class="card" role="group" aria-labelledby="check-heading">
             <h3 id="check-heading">This cell</h3>
             <p id="ready" role="status">Not checked yet.</p>
+            <dl id="ov-cell-facts" hidden>
+              <div id="ov-name-row" hidden><dt>Cell</dt><dd id="ov-name"></dd></div>
+              <div id="ov-leases-row" hidden><dt>Leases held</dt><dd id="ov-leases"></dd></div>
+            </dl>
             <button type="button" id="check">Check this cell</button>
+            <button type="button" id="ov-refresh" class="quiet">Refresh the overview</button>
+          </div>
+          <div class="card" role="group" aria-labelledby="ov-accounts-heading">
+            <h3 id="ov-accounts-heading">Your accounts</h3>
+            <p id="ov-accounts-error" class="error" role="alert" hidden></p>
+            <p id="ov-count" role="status"></p>
+            <div id="ov-accounts-empty" hidden>
+              <p>You have no accounts yet.</p>
+              <button type="button" id="ov-open">Open an account</button>
+            </div>
+            <table id="ov-accounts" hidden>
+              <caption>What is available in each account</caption>
+              <thead>
+                <tr><th scope="col">Account</th><th scope="col">Available</th></tr>
+              </thead>
+              <tbody id="ov-accounts-rows"></tbody>
+            </table>
+            <p><button type="button" id="ov-all-accounts" class="quiet" hidden>See all accounts</button></p>
+          </div>
+          <div class="card" role="group" aria-labelledby="ov-moves-heading">
+            <h3 id="ov-moves-heading">Latest movements</h3>
+            <p id="ov-moves-error" class="error" role="alert" hidden></p>
+            <p id="ov-moves-note" class="hint" role="status"></p>
+            <table id="ov-moves" hidden>
+              <caption>The newest movements in your first accounts</caption>
+              <thead>
+                <tr><th scope="col">When</th><th scope="col">Account</th><th scope="col">Side</th><th scope="col">Amount</th></tr>
+              </thead>
+              <tbody id="ov-moves-rows"></tbody>
+            </table>
+            <p><button type="button" id="ov-all-moves" class="quiet">See all activity</button></p>
           </div>
         </section>
 

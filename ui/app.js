@@ -24,6 +24,7 @@ let moving = null;
 // so it is dropped instead of shown.
 let listing = 0;
 let nextCursor = null;
+let overviewRun = 0;
 
 const SIGN_IN_MESSAGES = {
   401: "That username and password were not accepted.",
@@ -74,6 +75,7 @@ function showScreen(name, focus) {
     else item.removeAttribute("aria-current");
   }
   if (name === "accounts" && session.token !== null) loadAccounts(false);
+  if (name === "overview" && session.token !== null) loadOverview();
   if (focus) $(name === "overview" ? "overview-heading" : `screen-${name}-heading`).focus();
 }
 
@@ -95,11 +97,18 @@ function switchTheme() {
 
 // ---- The cell ----
 
+// Counts are said only when the cell sent both. A cell that sends neither is not guessed at.
+function hasCounts(body) {
+  return Number.isSafeInteger(body?.leases_held) && Number.isSafeInteger(body?.accounts_homed);
+}
+
 function readiness(body) {
-  const counts = `It holds the leases for ${body.leases_held} of ${body.accounts_homed} accounts kept here.`;
-  if (body.status === "ok") return `This cell is ready. ${counts}`;
+  const counts = hasCounts(body)
+    ? ` It holds the leases for ${body.leases_held} of ${body.accounts_homed} accounts kept here.`
+    : "";
+  if (body.status === "ok") return `This cell is ready.${counts}`;
   if (body.status === "draining") return "This cell is draining. It takes no new work.";
-  if (body.status === "leases_missing") return `This cell is not ready. ${counts}`;
+  if (body.status === "leases_missing") return `This cell is not ready.${counts}`;
   if (body.status === "control_plane_unavailable") {
     return "This cell cannot reach its control plane, so it is not ready.";
   }
@@ -118,14 +127,20 @@ async function checkCell() {
   try {
     const reply = await fetch("/healthz", { cache: "no-store", credentials: "omit" });
     const body = parseExact(await reply.text());
-    line.textContent = `Cell ${body.cell}`;
+    line.textContent = typeof body.cell === "string" ? `Cell ${body.cell}` : "This cell";
     ready.textContent = readiness(body);
+    $("ov-name").textContent = typeof body.cell === "string" ? body.cell : "";
+    $("ov-name-row").hidden = typeof body.cell !== "string";
+    $("ov-leases").textContent = hasCounts(body) ? `${body.leases_held} of ${body.accounts_homed}` : "";
+    $("ov-leases-row").hidden = !hasCounts(body);
+    $("ov-cell-facts").hidden = typeof body.cell !== "string" && !hasCounts(body);
     if (body.status === "ok") setPill("Ready", true);
     else if (body.status === "draining") setPill("Draining", false);
     else setPill("Not ready", false);
   } catch {
     line.textContent = "This cell did not answer.";
     ready.textContent = "This cell did not answer.";
+    $("ov-cell-facts").hidden = true;
     setPill("No answer", false);
   }
 }
@@ -151,7 +166,13 @@ function forget() {
   $("opened").hidden = true;
   $("opened").textContent = "";
   listing += 1;
+  overviewRun += 1;
   nextCursor = null;
+  for (const id of ["ov-accounts-rows", "ov-moves-rows"]) $(id).replaceChildren();
+  for (const id of ["ov-accounts", "ov-moves", "ov-accounts-empty", "ov-all-accounts"]) $(id).hidden = true;
+  for (const id of ["ov-count", "ov-moves-note"]) $(id).textContent = "";
+  for (const id of ["ov-accounts-error", "ov-moves-error"]) showError(id, "");
+  $("ov-cell-facts").hidden = true;
   $("account-cards").replaceChildren();
   $("list-empty").hidden = true;
   $("list-more").hidden = true;
@@ -202,6 +223,7 @@ async function signIn(event) {
     $("username").value = "";
     $("password").value = "";
     show(true);
+    loadOverview();
     $("overview-heading").focus();
     checkCell();
   } catch {
@@ -395,6 +417,139 @@ async function loadAccounts(more) {
   nextCursor = typeof result.body.next_cursor === "string" ? result.body.next_cursor : null;
   $("list-more").hidden = nextCursor === null;
   $("list-empty").hidden = list.children.length > 0;
+}
+
+// ---- Overview ----
+
+const OVERVIEW_ACCOUNTS = 5;
+const OVERVIEW_PAGES = 5;
+const WINDOW_DAYS = 7;
+
+// "2026-12-09T14:30:00Z" as "2026-12-09 14:30 UTC". Anything else is shown as it came.
+function whenText(stamp) {
+  const found = /^([0-9]{4}-[0-9]{2}-[0-9]{2})T([0-9]{2}:[0-9]{2})/.exec(stamp);
+  return found === null ? stamp : `${found[1]} ${found[2]} UTC`;
+}
+
+// The time holds only digits, dashes, colons, T and Z, so it is sent as it is. (The cell reads a
+// query value as sent and does not decode percent signs, so a colon must not be encoded.)
+function windowStart() {
+  const start = new Date(Date.now() - WINDOW_DAYS * 24 * 3600 * 1000);
+  return start.toISOString().replace(/\.[0-9]+Z$/, "Z");
+}
+
+// One account's entries from the last week, followed page by page to the end. `complete` is false
+// when there were too many pages to follow, so nothing partial is passed off as the latest.
+async function recentEntries(account, since) {
+  const items = [];
+  let cursor = null;
+  for (let page = 0; page < OVERVIEW_PAGES; page += 1) {
+    const query = `limit=200&posted_from=${since}${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
+    const read = await call(`/v1/accounts/${encodeURIComponent(account)}/entries?${query}`);
+    if (read.status !== 200 || !Array.isArray(read.body?.items)) return { ok: false, items: [], complete: true };
+    items.push(...read.body.items);
+    cursor = typeof read.body.next_cursor === "string" ? read.body.next_cursor : null;
+    if (cursor === null) return { ok: true, items, complete: true };
+  }
+  return { ok: true, items: [], complete: false };
+}
+
+// The cell's state is read by checkCell. This reads the person's accounts, what is available in
+// the first few, and their newest movements. What a cell does not send is left out.
+async function loadOverview() {
+  const mine = (overviewRun += 1);
+  for (const id of ["ov-accounts-error", "ov-moves-error"]) showError(id, "");
+  checkCell();
+  const result = await call("/v1/accounts?limit=200");
+  if (mine !== overviewRun) return;
+  if (result.status !== 200 || !Array.isArray(result.body?.accounts)) {
+    fail("ov-accounts-error", result);
+    for (const id of ["ov-accounts", "ov-accounts-empty", "ov-all-accounts"]) $(id).hidden = true;
+    $("ov-count").textContent = "";
+    $("ov-moves-note").textContent = "Movements are not shown because the accounts could not be read.";
+    $("ov-moves").hidden = true;
+    return;
+  }
+  const accounts = result.body.accounts.filter(
+    (a) => typeof a?.account_id === "string" && typeof a?.currency === "string",
+  );
+  const more = typeof result.body.next_cursor === "string";
+  $("ov-count").textContent =
+    accounts.length === 0
+      ? ""
+      : `${more ? `${accounts.length} or more` : accounts.length} ${accounts.length === 1 && !more ? "account" : "accounts"}`;
+  $("ov-accounts-empty").hidden = accounts.length > 0;
+  $("ov-all-accounts").hidden = accounts.length === 0;
+  const first = accounts.slice(0, OVERVIEW_ACCOUNTS);
+  const since = windowStart();
+  const [balances, entries] = await Promise.all([
+    Promise.all(
+      first.map(async (a) => {
+        const read = await call(`/v1/accounts/${encodeURIComponent(a.account_id)}/balances`);
+        return read.status === 200 ? read.body : null;
+      }),
+    ),
+    Promise.all(first.map((a) => recentEntries(a.account_id, since))),
+  ]);
+  if (mine !== overviewRun) return;
+
+  const rows = first.map((a, i) => {
+    const row = document.createElement("tr");
+    const name = document.createElement("th");
+    name.scope = "row";
+    name.textContent = a.account_id;
+    const amount = document.createElement("td");
+    if (!renderMoney(amount, balances[i]?.available)) amount.textContent = "Could not be read";
+    row.append(name, amount);
+    return row;
+  });
+  $("ov-accounts-rows").replaceChildren(...rows);
+  $("ov-accounts").hidden = rows.length === 0;
+
+  const moves = [];
+  let unread = 0;
+  let partial = false;
+  for (const found of entries) {
+    if (!found.ok) unread += 1;
+    if (!found.complete) partial = true;
+    for (const entry of found.items) {
+      if (
+        typeof entry?.posted_at === "string" &&
+        typeof entry?.account_id === "string" &&
+        typeof entry?.side === "string" &&
+        formatMoney(entry?.amount) !== null
+      ) {
+        moves.push(entry);
+      }
+    }
+  }
+  moves.sort((a, b) => (a.posted_at < b.posted_at ? 1 : a.posted_at > b.posted_at ? -1 : 0));
+  const newest = moves.slice(0, 5);
+  const lines = newest.map((m) => {
+    const row = document.createElement("tr");
+    const when = document.createElement("th");
+    when.scope = "row";
+    when.textContent = whenText(m.posted_at);
+    const account = document.createElement("td");
+    account.textContent = m.account_id;
+    const side = document.createElement("td");
+    side.textContent = m.side === "debit" ? "Debit" : m.side === "credit" ? "Credit" : m.side;
+    const amount = document.createElement("td");
+    renderMoney(amount, m.amount);
+    row.append(when, account, side, amount);
+    return row;
+  });
+  $("ov-moves-rows").replaceChildren(...lines);
+  $("ov-moves").hidden = lines.length === 0;
+  if (unread > 0) showError("ov-moves-error", "Some movements could not be read. Try the overview again.");
+  let note = "";
+  if (accounts.length === 0) note = "There are no movements yet.";
+  else if (partial) note = "Some accounts have too many recent movements to list here. See all activity.";
+  else if (lines.length === 0 && unread === 0) note = `No movements in the last ${WINDOW_DAYS} days.`;
+  else if (lines.length > 0) {
+    note = `The newest movements in the last ${WINDOW_DAYS} days, from ${first.length === 1 ? "your account" : `your first ${first.length} accounts`}.`;
+  }
+  $("ov-moves-note").textContent = note;
 }
 
 // ---- Open an account ----
@@ -641,6 +796,13 @@ function newTransfer() {
 
 for (const screen of SCREENS) $(`nav-${screen}`).addEventListener("click", () => showScreen(screen, true));
 $("theme").addEventListener("click", switchTheme);
+$("ov-refresh").addEventListener("click", loadOverview);
+$("ov-open").addEventListener("click", () => {
+  showScreen("accounts", false);
+  $("currency").focus();
+});
+$("ov-all-accounts").addEventListener("click", () => showScreen("accounts", true));
+$("ov-all-moves").addEventListener("click", () => showScreen("activity", true));
 $("list-refresh").addEventListener("click", () => loadAccounts(false));
 $("list-more").addEventListener("click", () => loadAccounts(true));
 $("list-open").addEventListener("click", () => $("currency").focus());
