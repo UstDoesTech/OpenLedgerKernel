@@ -3041,7 +3041,7 @@ tasks:
   phase: P1
   workstream: U
   size: S
-  status: in_progress
+  status: done
   depends_on:
   - UI-07
   - UI-05

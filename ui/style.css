@@ -209,3 +209,9 @@ td { text-align: right; }
 .tag { display: inline-block; margin: 0 0.5rem 0.25rem 0; padding: 0.0625rem 0.625rem; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 999px; font-size: 0.875rem; font-weight: 600; }
 .move button { padding: 0.25rem 0.75rem; font-size: 0.9rem; }
 .journal-panel { margin-top: 0.75rem; border-top: 1px solid var(--line); padding-top: 0.75rem; }
+
+/* Walkthrough */
+.tour { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: 0.75rem; }
+.tour-step { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.25rem; }
+.tour-step h3 { margin: 0 0 0.5rem; }
+.tour-step[data-state="done"] { border-color: var(--accent); }

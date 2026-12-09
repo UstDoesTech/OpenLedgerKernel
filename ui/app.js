@@ -8,7 +8,7 @@
 // floating point number (D-32). And a failure is said in the page's own words: nothing the server
 // sends in an error is shown, because it could carry an identifier.
 
-import { formatMoney, parseAmount, renderMoney } from "./money.js";
+import { describeMoney, formatMoney, parseAmount, renderMoney } from "./money.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -179,6 +179,7 @@ function forget() {
   listing += 1;
   overviewRun += 1;
   activityRun += 1;
+  resetTour();
   sentAgain.clear();
   timeline = [];
   timelineShown = 0;
@@ -797,6 +798,162 @@ async function loadActivity() {
   $("act-note").textContent = notes.join(" ");
 }
 
+// ---- First-run walkthrough ----
+
+// Four steps that use the same requests as the other screens: open two accounts, send a transfer,
+// send it again. State is kept in the page only. Starting again makes new accounts and new keys.
+let tour = null;
+
+function newTour() {
+  return {
+    state: ["todo", "todo", "todo", "todo"],
+    keys: [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), null],
+    first: null,
+    second: null,
+    transfer: null,
+    busy: false,
+  };
+}
+
+function tourText(n, text) {
+  $(`tour-${n}-result`).textContent = text;
+}
+
+// What each step can do now: a step opens when the one before is done or skipped, and the transfer
+// steps need what they send. A skipped step is not retried by the page.
+function canDo(i) {
+  if (tour.state[i] !== "todo") return false;
+  if (i > 0 && tour.state[i - 1] === "todo") return false;
+  if (i === 2) return tour.first !== null && tour.second !== null;
+  if (i === 3) return tour.transfer !== null;
+  return true;
+}
+
+function drawTour() {
+  for (let i = 0; i < 4; i += 1) {
+    const n = i + 1;
+    const open = tour.state[i] === "todo" && (i === 0 || tour.state[i - 1] !== "todo");
+    $(`tour-${n}-do`).disabled = tour.busy || !canDo(i);
+    $(`tour-${n}-skip`).disabled = tour.busy || !open;
+    $(`tour-${n}`).dataset.state = tour.state[i];
+  }
+  $("tour-end").hidden = tour.state.includes("todo");
+}
+
+function resetTour() {
+  tour = newTour();
+  for (let n = 1; n <= 4; n += 1) {
+    tourText(n, "");
+    showError(`tour-${n}-error`, "");
+  }
+  drawTour();
+}
+
+function tourNext(i) {
+  if (i < 3) $(`tour-${i + 2}-heading`).focus();
+  else if (!$("tour-end").hidden) $("tour-restart").focus();
+}
+
+function tourSkip(i) {
+  if (!tour || tour.busy || tour.state[i] !== "todo") return;
+  tour.state[i] = "skipped";
+  tourText(i + 1, "Skipped.");
+  drawTour();
+  tourNext(i);
+}
+
+async function tourOpenAccount(i, overdraft, label) {
+  const result = await call("/v1/accounts", {
+    method: "POST",
+    key: tour.keys[i],
+    body: { currency: "GBP", overdraft_limit: { minor: overdraft, currency: "GBP" } },
+  });
+  if (result.status !== 201 && result.status !== 200) {
+    fail(`tour-${i + 1}-error`, result);
+    return null;
+  }
+  const id = result.body?.account_id;
+  if (typeof id !== "string") {
+    showError(`tour-${i + 1}-error`, "The cell opened an account but did not say which. Try again.");
+    return null;
+  }
+  tourText(i + 1, `Done. Opened ${id}, a GBP account ${label}.`);
+  return id;
+}
+
+async function tourSend(i) {
+  const result = await call("/v1/transfers", {
+    method: "POST",
+    key: tour.keys[2],
+    body: {
+      payer_account_id: tour.first,
+      payee_account_id: tour.second,
+      amount: { minor: "2500", currency: "GBP" },
+    },
+  });
+  if (result.status !== 201 && result.status !== 200) {
+    fail(`tour-${i + 1}-error`, result);
+    return null;
+  }
+  const body = result.body;
+  if (
+    typeof body?.journal_id !== "string" ||
+    typeof body?.replayed !== "boolean" ||
+    formatMoney(body?.amount) === null
+  ) {
+    showError(`tour-${i + 1}-error`, "The cell's answer could not be shown exactly. Check the accounts before you try again.");
+    return null;
+  }
+  return body;
+}
+
+async function tourDo(i) {
+  if (!tour || tour.busy || !canDo(i)) return;
+  const mine = tour;
+  mine.busy = true;
+  showError(`tour-${i + 1}-error`, "");
+  drawTour();
+  let done = false;
+  if (i === 0) {
+    mine.first = await tourOpenAccount(0, "100000", "that may go 1,000.00 GBP below zero");
+    done = mine.first !== null;
+  } else if (i === 1) {
+    mine.second = await tourOpenAccount(1, "0", "with no overdraft");
+    done = mine.second !== null;
+  } else if (i === 2) {
+    const body = await tourSend(2);
+    if (body !== null) {
+      mine.transfer = body.journal_id;
+      tourText(
+        3,
+        `Done. ${body.replayed ? "The cell said this was a repeat. " : ""}Journal ${body.journal_id} moved ${describeMoney(body.amount)} from ${mine.first} to ${mine.second}.`,
+      );
+      done = true;
+    }
+  } else {
+    const body = await tourSend(3);
+    if (body !== null) {
+      if (body.replayed) sentAgain.set(body.journal_id, (sentAgain.get(body.journal_id) ?? 0) + 1);
+      const read = await call(`/v1/accounts/${encodeURIComponent(mine.second)}/balances`);
+      const held = read.status === 200 ? describeMoney(read.body?.posted) : null;
+      const same = body.journal_id === mine.transfer;
+      tourText(
+        4,
+        `Done. ${body.replayed ? "The cell said this was a repeat" : "The cell did not call this a repeat"}${same ? " of the same journal" : ""}, so nothing new was written.${
+          held !== null ? ` The second account holds ${held}.` : ""
+        }`,
+      );
+      done = body.replayed && same;
+      if (!done) showError("tour-4-error", "The cell did not treat that as a repeat. Check the Activity screen.");
+    }
+  }
+  if (tour !== mine) return;
+  mine.busy = false;
+  if (done) mine.state[i] = "done";
+  drawTour();
+  if (done) tourNext(i);
+}
+
 // ---- Open an account ----
 
 async function openAccount(event) {
@@ -1042,6 +1199,16 @@ function newTransfer() {
 
 for (const screen of SCREENS) $(`nav-${screen}`).addEventListener("click", () => showScreen(screen, true));
 $("theme").addEventListener("click", switchTheme);
+for (let i = 0; i < 4; i += 1) {
+  $(`tour-${i + 1}-do`).addEventListener("click", () => tourDo(i));
+  $(`tour-${i + 1}-skip`).addEventListener("click", () => tourSkip(i));
+}
+$("tour-restart").addEventListener("click", () => {
+  resetTour();
+  $("tour-1-heading").focus();
+});
+$("ov-tour").addEventListener("click", () => showScreen("start", true));
+$("list-tour").addEventListener("click", () => showScreen("start", true));
 $("act-refresh").addEventListener("click", loadActivity);
 $("act-more").addEventListener("click", () => {
   timelineShown = timelineShown + ACTIVITY_STEP < timeline.length ? timelineShown + ACTIVITY_STEP : timeline.length;
@@ -1059,6 +1226,7 @@ $("list-refresh").addEventListener("click", () => loadAccounts(false));
 $("list-more").addEventListener("click", () => loadAccounts(true));
 $("list-open").addEventListener("click", () => $("currency").focus());
 labelTheme();
+resetTour();
 showScreen("overview", false);
 $("sign-in").addEventListener("submit", signIn);
 $("sign-out").addEventListener("click", signOut);

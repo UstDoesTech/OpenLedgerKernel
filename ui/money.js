@@ -56,6 +56,14 @@ export function formatMoney(value) {
   return { main, code, minor: `${minor.toString()} ${code}` };
 }
 
+// The amount as one line of text, such as "25.00 GBP", or "5 XAU" for a currency with no exponent.
+// Null when it cannot be shown exactly.
+export function describeMoney(value) {
+  const shown = formatMoney(value);
+  if (shown === null) return null;
+  return shown.main === null ? shown.minor : `${shown.main} ${shown.code}`;
+}
+
 // Puts an amount into an element as text: the main figure and code, then the whole minor units.
 // Returns false, and leaves the element empty, when the amount cannot be shown exactly.
 export function renderMoney(element, value) {
