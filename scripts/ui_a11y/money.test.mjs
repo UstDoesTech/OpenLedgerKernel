@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { describeMoney, exponentOf, formatMoney, parseAmount } from "../../ui/money.js";
+import { addDigits, compareDigits, describeMoney, exponentOf, formatMoney, parseAmount } from "../../ui/money.js";
 
 const gbp = (minor) => formatMoney({ minor, currency: "GBP" });
 
@@ -127,4 +127,13 @@ test("an amount can be said as one line of text", () => {
   assert.equal(describeMoney({ minor: 5, currency: "XAU" }), "5 XAU");
   assert.equal(describeMoney({ minor: 1.5, currency: "GBP" }), null);
   assert.equal(describeMoney(null), null);
+});
+
+test("digits are compared and added as integers, past the size of a float", () => {
+  assert.equal(compareDigits("9", "10"), -1);
+  assert.equal(compareDigits("10", "10"), 0);
+  assert.equal(compareDigits("11", "10"), 1);
+  assert.equal(compareDigits("999999999999999", "999999999999998"), 1);
+  assert.equal(addDigits("250", "1000"), "1250");
+  assert.equal(addDigits("999999999999999", "999999999999999"), "1999999999999998");
 });

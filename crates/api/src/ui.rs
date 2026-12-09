@@ -250,7 +250,7 @@ mod tests {
         // The page shows an amount only through money.js, and reads every reply so that an amount
         // stays text until money.js makes it an integer.
         assert!(SCRIPT.contains(
-            "import { describeMoney, formatMoney, parseAmount, renderMoney } from \"./money.js\""
+            "import { addDigits, compareDigits, describeMoney, formatMoney, parseAmount, renderMoney } from \"./money.js\""
         ));
         assert!(SCRIPT.contains("function parseExact(text)"));
         assert!(SCRIPT.contains("parseExact(await reply.text())"));
@@ -399,6 +399,49 @@ mod tests {
     }
 
     #[test]
+    fn payees_and_limits_live_in_page_variables_and_say_the_kernel_does_not_enforce_them() {
+        // The screen says where the details are kept and that the limit is a guard rail.
+        let screen = INDEX
+            .split("id=\"screen-payees\"")
+            .nth(1)
+            .and_then(|rest| rest.split("id=\"screen-start\"").next())
+            .expect("the payees screen");
+        let text = screen.to_lowercase();
+        for words in [
+            "kept in this page only",
+            "gone when you sign out or reload",
+            "guard rail",
+            "the kernel does not enforce",
+        ] {
+            assert!(text.contains(words), "the payees screen must say: {words}");
+        }
+        assert!(!text.contains("not built yet"));
+        // Details are held in variables, shown masked, and forgotten on sign-out.
+        assert!(SCRIPT.contains("const payees = [];"));
+        assert!(SCRIPT.contains("function maskSort("));
+        assert!(SCRIPT.contains("function maskAccount("));
+        assert!(SCRIPT.contains("function forgetPayees()"));
+        assert!(SCRIPT.contains("forgetPayees();"));
+        // A limit is checked in BigInt through money.js before the review step, and the refusal
+        // says it is a guard rail.
+        assert!(SCRIPT.contains("const over = overLimit(currency, parsed.digits);"));
+        assert!(SCRIPT.contains("The kernel does not enforce it."));
+        // The saved details are never written anywhere but the payment request.
+        for sink in ["payee.sort", "payee.number"] {
+            for (at, _) in SCRIPT.match_indices(sink) {
+                let line_start = SCRIPT[..at].rfind('\n').map_or(0, |n| n + 1);
+                let line = SCRIPT[line_start..].lines().next().unwrap();
+                assert!(
+                    line.contains("maskSort")
+                        || line.contains("maskAccount")
+                        || line.contains(".value ="),
+                    "{sink} is used on a line that is not a mask or a form fill: {line}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_products_screen_lists_the_kinds_of_account_and_names_no_add_on_product() {
         let screen = &INDEX[INDEX.find("id=\"screen-products\"").unwrap()
             ..INDEX.find("id=\"screen-payees\"").unwrap()];
@@ -528,9 +571,9 @@ mod tests {
             );
         }
         assert_eq!(
-            inputs, 15,
+            inputs, 21,
             "username, password, currency, overdraft, account, payer, payee, amount, move-currency, \
-             and the six text fields of the pay screen"
+             the six text fields of the pay screen, and the six of Payees and limits"
         );
         // The two choices on the pay screen are radio buttons, each inside its own label.
         for id in ["pay-route-bank", "pay-route-ledger"] {
