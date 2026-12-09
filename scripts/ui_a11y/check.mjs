@@ -41,6 +41,7 @@ let ready = true;
 let accountsMode = "none";
 let cellMode = "full";
 let entriesMode = "one";
+let transferMode = "ok";
 const seenKeys = new Set();
 const sentKeys = [];
 
@@ -72,6 +73,10 @@ const server = http.createServer(async (req, res) => {
     res.end();
   } else if (req.method === "GET" && path.startsWith("/__accounts/")) {
     accountsMode = path.split("/")[2];
+    res.writeHead(204);
+    res.end();
+  } else if (req.method === "GET" && path.startsWith("/__transfers/")) {
+    transferMode = path.split("/")[2];
     res.writeHead(204);
     res.end();
   } else if (req.method === "GET" && path.startsWith("/__entries/")) {
@@ -128,6 +133,9 @@ const server = http.createServer(async (req, res) => {
     if (!key) {
       res.writeHead(400, { "content-type": "application/json" });
       res.end(JSON.stringify({ title: "no key" }));
+    } else if (transferMode === "decline") {
+      res.writeHead(422, { "content-type": "application/json" });
+      res.end(JSON.stringify({ title: "declined for acc_secret" }));
     } else if (body.payee_account_id === "acc_declined") {
       // The server's own words can carry an identifier. The page must not show them.
       res.writeHead(422, { "content-type": "application/json" });
@@ -163,7 +171,8 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ title: "acc_secretword is not allowed", detail: "acc_secretword" }));
     } else {
       res.writeHead(201, { "content-type": "application/json" });
-      res.end(JSON.stringify({ account_id: "acc_test1", currency: body.currency, status: "open" }));
+      const second = body.overdraft_limit?.minor === 0;
+      res.end(JSON.stringify({ account_id: second ? "acc_test2" : "acc_test1", currency: body.currency, status: "open" }));
     }
   } else if (req.method === "GET" && path === "/v1/accounts" && req.headers.authorization === `Bearer ${TOKEN}`) {
     if (accountsMode === "fail") {
@@ -482,7 +491,7 @@ try {
 
     // The keyboard alone, through the Accounts screen.
     const stops = [];
-    for (let i = 0; i < 7; i += 1) {
+    for (let i = 0; i < 8; i += 1) {
       await page.keyboard.press("Tab");
       stops.push(await page.evaluate(() => document.activeElement.id));
       const outline = await page.evaluate(() => {
@@ -491,7 +500,7 @@ try {
       });
       if (!outline) problems.push(`${scheme}: no visible focus on ${stops.at(-1)}`);
     }
-    if (stops.join() !== "list-refresh,list-open,currency,overdraft,open-button,account,read-button") {
+    if (stops.join() !== "list-refresh,list-open,list-tour,currency,overdraft,open-button,account,read-button") {
       problems.push(`${scheme}: signed-in tab order was ${stops.join()}`);
     }
 
@@ -746,6 +755,72 @@ try {
     await fetch(`${base}/__accounts/none`);
     await page.click("#act-refresh");
     await page.waitForFunction(() => document.getElementById("act-error").hidden);
+
+    const tourFrom = sentKeys.length;
+    // The walkthrough: offered when there are no accounts, then every step, a failure and a retry,
+    // skipping, and starting again.
+    await go("overview");
+    await fetch(`${base}/__accounts/none`);
+    await page.click("#ov-refresh");
+    await waitFor("ov-accounts-empty");
+    await page.click("#ov-tour");
+    await waitFor("screen-start");
+    if ((await focused()) !== "screen-start-heading") problems.push(`${scheme}: the walkthrough offer did not move focus`);
+    const done = (n) => page.$eval(`#tour-${n}-result`, (e) => e.textContent);
+    const stepsEnabled = () => page.$$eval(".tour-step button", (els) => els.map((e) => `${e.id}:${e.disabled ? "off" : "on"}`).join());
+    if (!(await stepsEnabled()).startsWith("tour-1-do:on,tour-1-skip:on,tour-2-do:off")) {
+      problems.push(`${scheme}: only the first step should be open at the start: ${await stepsEnabled()}`);
+    }
+    await audit(page, `${scheme} walkthrough: start`);
+    await page.click("#tour-1-do");
+    await page.waitForFunction(() => document.getElementById("tour-1-result").textContent.includes("Done"));
+    if (!(await done(1)).includes("acc_test1") || (await focused()) !== "tour-2-heading") {
+      problems.push(`${scheme}: step 1 did not show its account or move on`);
+    }
+    await audit(page, `${scheme} walkthrough: step 1 done`);
+    await page.click("#tour-2-do");
+    await page.waitForFunction(() => document.getElementById("tour-2-result").textContent.includes("Done"));
+    if (!(await done(2)).includes("acc_test2")) problems.push(`${scheme}: step 2 did not show its account`);
+    // A transfer the cell declines is said in plain words, and the step can be tried again.
+    await fetch(`${base}/__transfers/decline`);
+    await page.click("#tour-3-do");
+    await waitFor("tour-3-error");
+    if ((await said("tour-3-error")).includes("acc_secret")) problems.push(`${scheme}: the walkthrough showed the server's words`);
+    if ((await page.$eval("#tour-3", (e) => e.dataset.state)) !== "todo") problems.push(`${scheme}: a failed step was marked done`);
+    await audit(page, `${scheme} walkthrough: a step failed`);
+    await fetch(`${base}/__transfers/ok`);
+    await page.click("#tour-3-do");
+    await page.waitForFunction(() => document.getElementById("tour-3-result").textContent.includes("Done"));
+    if (!(await done(3)).includes("jr_test1") || !(await done(3)).includes("25.00 GBP")) {
+      problems.push(`${scheme}: step 3 did not show the journal and amount: ${await done(3)}`);
+    }
+    await audit(page, `${scheme} walkthrough: step 3 done`);
+    await page.click("#tour-4-do");
+    await page.waitForFunction(() => document.getElementById("tour-4-result").textContent.includes("Done"));
+    const four = await done(4);
+    if (!four.includes("a repeat of the same journal") || !four.includes("nothing new was written")) {
+      problems.push(`${scheme}: step 4 did not say it was a repeat: ${four}`);
+    }
+    if (!(await visible("tour-end"))) problems.push(`${scheme}: the walkthrough did not say it was finished`);
+    if ((await focused()) !== "tour-restart") problems.push(`${scheme}: focus did not move at the end`);
+    await audit(page, `${scheme} walkthrough: finished`);
+    // Again, skipping: the first step is skipped, so the transfer cannot be sent.
+    await page.click("#tour-restart");
+    if ((await focused()) !== "tour-1-heading") problems.push(`${scheme}: starting again did not move focus`);
+    if ((await done(1)) !== "") problems.push(`${scheme}: an old result was left after starting again`);
+    await page.click("#tour-1-skip");
+    await page.click("#tour-2-do");
+    await page.waitForFunction(() => document.getElementById("tour-2-result").textContent.includes("Done"));
+    if (!(await stepsEnabled()).includes("tour-3-do:off")) problems.push(`${scheme}: the transfer was open without two accounts`);
+    await page.click("#tour-3-skip");
+    await page.click("#tour-4-skip");
+    if (!(await visible("tour-end"))) problems.push(`${scheme}: skipping every step did not finish`);
+    await audit(page, `${scheme} walkthrough: skipped`);
+    const tourKeys = sentKeys.slice(tourFrom);
+    if (tourKeys.length !== 2 || tourKeys[0] !== tourKeys[1]) {
+      problems.push(`${scheme}: the walkthrough's two sends did not use one key: ${tourKeys.length} sent`);
+    }
+    sentKeys.length = tourFrom;
 
     // A cell that is not ready says so, in the header as well.
     await go("overview");

@@ -138,8 +138,9 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
     );
     assert!(said.contains("problems: 0"), "{said}");
 
-    // Two transfers were made by the page (one pressed twice), and one was declined. The database
-    // holds two transfer journals, not three.
+    // Two transfers were made by the page (one pressed twice), and one was declined. The
+    // walkthrough was then run twice, each time sending one transfer and its repeat. The database
+    // holds four transfer journals, not six or seven, and four accounts more than the two opened by hand.
     let journals: i64 = db
         .query_one(
             &format!("select count(*) from {schema}.journal where type like 'transfer%'"),
@@ -148,7 +149,13 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
         .await
         .unwrap()
         .get(0);
-    assert_eq!(journals, 2, "the second press must not have made a journal");
+    assert_eq!(journals, 4, "a repeat must not have made a journal");
+    let accounts: i64 = db
+        .query_one(&format!("select count(*) from {schema}.account"), &[])
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(accounts, 6, "two by hand and two for each walkthrough");
 
     server.abort();
     db.batch_execute(&format!("drop schema if exists {schema} cascade"))

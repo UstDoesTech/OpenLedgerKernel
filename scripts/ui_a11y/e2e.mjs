@@ -216,6 +216,33 @@ try {
   await page.waitForFunction(() => !document.getElementById("send-error").hidden, { timeout: 15000 });
   expect((await text("send-error")).includes("declined"), "a transfer without enough was declined");
   expect(!(await text("send-error")).includes(payer), "no account number was repeated in the error");
+
+  // The walkthrough, twice. Each run opens two new accounts, sends one transfer and its repeat.
+  // The earlier accounts are not touched.
+  const tourRun = async () => {
+    await go("start");
+    for (const n of [1, 2, 3, 4]) {
+      await page.click(`#tour-${n}-do`);
+      await page.waitForFunction(
+        (i) => document.getElementById(`tour-${i}-result`).textContent.startsWith("Done"),
+        { timeout: 15000 },
+        n,
+      );
+    }
+    const result = async (n) => text(`tour-${n}-result`);
+    const first = (await result(1)).match(/acc_[A-Za-z0-9]+/)?.[0];
+    const second = (await result(2)).match(/acc_[A-Za-z0-9]+/)?.[0];
+    expect(Boolean(first) && Boolean(second) && first !== second, "the walkthrough opened two accounts");
+    expect(!(await result(3)).includes("repeat") && /jr_/.test(await result(3)), "step 3 sent a new transfer");
+    expect((await result(4)).includes("a repeat of the same journal"), "step 4 was a repeat of the same journal");
+    expect((await result(4)).includes("holds 25.00 GBP"), "the second account still held the amount once");
+    return [first, second];
+  };
+  const tourOne = await tourRun();
+  await page.click("#tour-restart");
+  const tourTwo = await tourRun();
+  expect(tourOne.every((a) => !tourTwo.includes(a)), "running it again made new accounts");
+  expect((await balance(payee)) === "26.00 GBP 2600 GBP in minor units", "the walkthrough did not touch earlier accounts");
 } finally {
   await browser.close();
 }

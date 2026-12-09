@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exponentOf, formatMoney, parseAmount } from "../../ui/money.js";
+import { describeMoney, exponentOf, formatMoney, parseAmount } from "../../ui/money.js";
 
 const gbp = (minor) => formatMoney({ minor, currency: "GBP" });
 
@@ -119,4 +119,12 @@ test("a typed amount that does not fit the currency is refused with a reason", (
   for (const text of ["", " ", "abc", "1,000", "1e3", "-5", "+5", ".5", "5.", "1.2.3", "0x10", "£5", "5 ", " 5", "1_000", "١٢٣", "17976931348623157", null, undefined, 5]) {
     assert.equal(why(text), text === "17976931348623157" ? "shape" : "shape", String(text));
   }
+});
+
+test("an amount can be said as one line of text", () => {
+  assert.equal(describeMoney({ minor: 2500, currency: "GBP" }), "25.00 GBP");
+  assert.equal(describeMoney({ minor: -2500, currency: "GBP" }), "-25.00 GBP");
+  assert.equal(describeMoney({ minor: 5, currency: "XAU" }), "5 XAU");
+  assert.equal(describeMoney({ minor: 1.5, currency: "GBP" }), null);
+  assert.equal(describeMoney(null), null);
 });

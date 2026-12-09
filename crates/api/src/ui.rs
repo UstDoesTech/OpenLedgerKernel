@@ -249,9 +249,9 @@ mod tests {
         }
         // The page shows an amount only through money.js, and reads every reply so that an amount
         // stays text until money.js makes it an integer.
-        assert!(
-            SCRIPT.contains("import { formatMoney, parseAmount, renderMoney } from \"./money.js\"")
-        );
+        assert!(SCRIPT.contains(
+            "import { describeMoney, formatMoney, parseAmount, renderMoney } from \"./money.js\""
+        ));
         assert!(SCRIPT.contains("function parseExact(text)"));
         assert!(SCRIPT.contains("parseExact(await reply.text())"));
         assert!(!SCRIPT.contains("reply.json()"));
@@ -260,6 +260,37 @@ mod tests {
         // An overdraft typed in is digits only; a transfer amount goes through parseAmount.
         assert!(SCRIPT.contains("/^[0-9]{1,15}$/"));
         assert!(SCRIPT.contains("parseAmount($(\"amount\").value.trim(), currency)"));
+    }
+
+    #[test]
+    fn the_page_makes_only_the_requests_the_screens_make_and_the_walkthrough_adds_none() {
+        // Every path the script asks for, in quotes or backticks.
+        let mut paths = std::collections::BTreeSet::new();
+        for (at, _) in SCRIPT
+            .match_indices("\"/v1/")
+            .chain(SCRIPT.match_indices("`/v1/"))
+        {
+            let rest = &SCRIPT[at + 1..];
+            let end = rest.find(['"', '`', '$', '?']).unwrap();
+            paths.insert(rest[..end].to_owned());
+        }
+        let want: std::collections::BTreeSet<String> = [
+            "/v1/sessions",
+            "/v1/sessions:end",
+            "/v1/accounts",
+            "/v1/accounts/",
+            "/v1/transfers",
+            "/v1/journals/",
+        ]
+        .iter()
+        .map(|p| (*p).to_owned())
+        .collect();
+        assert_eq!(paths, want);
+        // The walkthrough uses the page's own call helper, never a fetch of its own.
+        let tour = &SCRIPT[SCRIPT.find("// ---- First-run walkthrough ----").unwrap()
+            ..SCRIPT.find("// ---- Open an account ----").unwrap()];
+        assert!(!tour.contains("fetch("));
+        assert!(tour.contains("idempotency") || tour.contains("key: tour.keys"));
     }
 
     #[test]
