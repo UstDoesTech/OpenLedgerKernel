@@ -8,7 +8,7 @@
 // floating point number (D-32). And a failure is said in the page's own words: nothing the server
 // sends in an error is shown, because it could carry an identifier.
 
-import { formatMoney, renderMoney } from "./money.js";
+import { formatMoney, parseAmount, renderMoney } from "./money.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -495,18 +495,35 @@ async function readAccount(event) {
 
 // ---- Move money ----
 
+// Three steps: details, review, receipt. Each change moves focus to the step's heading.
+const STEPS = [
+  { id: "step-details", heading: "move-heading", mark: "step-1" },
+  { id: "review", heading: "review-heading", mark: "step-2" },
+  { id: "moved", heading: "moved-heading", mark: "step-3" },
+];
+
+function showStep(index, focus) {
+  STEPS.forEach((step, i) => {
+    $(step.id).hidden = i !== index;
+    if (i === index) $(step.mark).setAttribute("aria-current", "step");
+    else $(step.mark).removeAttribute("aria-current");
+  });
+  if (focus) $(STEPS[index].heading).focus();
+}
+
 function clearTransfer() {
   moving = null;
   $("amount").value = "";
   $("move-currency").value = "GBP";
-  $("key-line").hidden = true;
   $("key").textContent = "";
-  $("move-new").hidden = true;
-  $("moved").hidden = true;
+  for (const id of ["r-payer", "r-payee", "r-amount"]) $(id).replaceChildren();
   $("moved-repeat").textContent = "";
-  for (const id of ["m-status", "m-journal", "m-amount", "m-payer", "m-payee", "m-key"]) $(id).textContent = "";
+  for (const id of ["m-status", "m-journal", "m-payer", "m-payee", "m-key"]) $(id).textContent = "";
+  $("m-amount").replaceChildren();
   $("m-watermarks").replaceChildren();
+  for (const id of ["move-error", "send-error", "moved-error"]) showError(id, "");
   for (const id of ["payer", "payee", "amount", "move-currency"]) $(id).removeAttribute("aria-invalid");
+  showStep(0, false);
 }
 
 function watermarkRows(list) {
@@ -525,13 +542,20 @@ function watermarkRows(list) {
   return rows;
 }
 
-async function moveMoney(event) {
+const AMOUNT_MESSAGES = {
+  shape: "An amount is digits with an optional decimal point, such as 25.50. No commas or symbols.",
+  decimals: "That has more decimal places than this currency has.",
+  zero: "An amount must be more than 0.",
+  large: "That amount is too large for this page. Use a smaller one.",
+};
+
+// Step 1 to step 2: check what was typed, make the request key, and show it all for review.
+function reviewTransfer(event) {
   event.preventDefault();
   showError("move-error", "");
   for (const id of ["payer", "payee", "amount", "move-currency"]) $(id).removeAttribute("aria-invalid");
   const payer = $("payer").value.trim();
   const payee = $("payee").value.trim();
-  const amount = $("amount").value.trim();
   const currency = $("move-currency").value.trim().toUpperCase();
   const mistake = (id, text) => {
     $(id).setAttribute("aria-invalid", "true");
@@ -541,32 +565,42 @@ async function moveMoney(event) {
   if (!/^acc_[A-Za-z0-9]{1,64}$/.test(payer)) return mistake("payer", "The account to pay from starts with acc_ and has no spaces.");
   if (!/^acc_[A-Za-z0-9]{1,64}$/.test(payee)) return mistake("payee", "The account to pay to starts with acc_ and has no spaces.");
   if (payer === payee) return mistake("payee", "Choose two different accounts.");
-  if (!/^[1-9][0-9]{0,14}$/.test(amount)) {
-    return mistake("amount", "An amount is a whole number of minor units above 0, such as 2500.");
-  }
   if (!/^[A-Z]{3}$/.test(currency)) return mistake("move-currency", "A currency is three letters, such as GBP.");
+  const parsed = parseAmount($("amount").value.trim(), currency);
+  if (!parsed.ok) return mistake("amount", AMOUNT_MESSAGES[parsed.reason]);
 
-  const form = `${payer} ${payee} ${amount} ${currency}`;
+  // The same details keep the same key, even after going back, so sending again is a repeat. A
+  // changed detail makes a new key.
+  const form = `${payer} ${payee} ${parsed.digits} ${currency}`;
   if (moving === null || moving.form !== form) {
-    moving = { form, key: crypto.randomUUID() };
+    moving = { form, key: crypto.randomUUID(), payer, payee, digits: parsed.digits, currency };
   }
+  $("r-payer").textContent = payer;
+  $("r-payee").textContent = payee;
+  renderMoney($("r-amount"), { minor: parsed.digits, currency });
   $("key").textContent = moving.key;
-  $("key-line").hidden = false;
-  const button = $("move-button");
+  showError("send-error", "");
+  showStep(1, true);
+}
+
+// Step 2 (or the receipt's repeat button): send the request with the key the page made.
+async function sendTransfer(errorId, button) {
+  if (moving === null) return;
+  showError(errorId, "");
   button.disabled = true;
   const result = await call("/v1/transfers", {
     method: "POST",
     key: moving.key,
     body: {
-      payer_account_id: payer,
-      payee_account_id: payee,
-      amount: { minor: amount, currency },
+      payer_account_id: moving.payer,
+      payee_account_id: moving.payee,
+      amount: { minor: moving.digits, currency: moving.currency },
     },
   });
   button.disabled = false;
+  if (moving === null) return;
   if (result.status !== 201 && result.status !== 200) {
-    $("moved").hidden = true;
-    fail("move-error", result);
+    fail(errorId, result);
     return;
   }
   const body = result.body;
@@ -581,12 +615,12 @@ async function moveMoney(event) {
     typeof body?.payer_account_id !== "string" ||
     typeof body?.payee_account_id !== "string"
   ) {
-    showError("move-error", "The cell's answer could not be shown exactly. Check the accounts before you try again.");
+    showError(errorId, "The cell's answer could not be shown exactly. Check the accounts before you try again.");
     return;
   }
   $("moved-repeat").textContent = body.replayed
     ? "This was a repeat of an earlier request with the same key. The cell wrote nothing new."
-    : "The transfer was posted. Pressing the button again sends the same key, so it is a repeat and writes nothing new.";
+    : "The transfer was posted. Sending the same details again uses the same key, so it is a repeat and writes nothing new.";
   $("m-status").textContent = body.status;
   $("m-journal").textContent = body.journal_id;
   renderMoney($("m-amount"), body.amount);
@@ -594,15 +628,15 @@ async function moveMoney(event) {
   $("m-payee").textContent = body.payee_account_id;
   $("m-key").textContent = moving.key;
   $("m-watermarks").replaceChildren(...rows);
-  $("moved").hidden = false;
-  $("move-new").hidden = false;
-  $("moved-heading").focus();
+  showError("moved-error", "");
+  showStep(2, true);
 }
 
 function newTransfer() {
   clearTransfer();
-  showError("move-error", "");
-  $("payer").focus();
+  $("payer").value = "";
+  $("payee").value = "";
+  showStep(0, true);
 }
 
 for (const screen of SCREENS) $(`nav-${screen}`).addEventListener("click", () => showScreen(screen, true));
@@ -617,6 +651,9 @@ $("sign-out").addEventListener("click", signOut);
 $("check").addEventListener("click", checkCell);
 $("open").addEventListener("submit", openAccount);
 $("read").addEventListener("submit", readAccount);
-$("move").addEventListener("submit", moveMoney);
+$("move").addEventListener("submit", reviewTransfer);
+$("send-button").addEventListener("click", () => sendTransfer("send-error", $("send-button")));
+$("move-again").addEventListener("click", () => sendTransfer("moved-error", $("move-again")));
+$("review-back").addEventListener("click", () => showStep(0, true));
 $("move-new").addEventListener("click", newTransfer);
 checkCell();

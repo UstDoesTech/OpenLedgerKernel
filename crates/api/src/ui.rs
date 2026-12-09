@@ -249,14 +249,42 @@ mod tests {
         }
         // The page shows an amount only through money.js, and reads every reply so that an amount
         // stays text until money.js makes it an integer.
-        assert!(SCRIPT.contains("import { formatMoney, renderMoney } from \"./money.js\""));
+        assert!(
+            SCRIPT.contains("import { formatMoney, parseAmount, renderMoney } from \"./money.js\"")
+        );
         assert!(SCRIPT.contains("function parseExact(text)"));
         assert!(SCRIPT.contains("parseExact(await reply.text())"));
         assert!(!SCRIPT.contains("reply.json()"));
         assert!(!SCRIPT.contains(".minor"));
         assert!(MONEY.contains("BigInt"));
-        // An amount typed in is digits only.
+        // An overdraft typed in is digits only; a transfer amount goes through parseAmount.
         assert!(SCRIPT.contains("/^[0-9]{1,15}$/"));
+        assert!(SCRIPT.contains("parseAmount($(\"amount\").value.trim(), currency)"));
+    }
+
+    #[test]
+    fn a_transfer_has_three_steps_and_focus_moves_to_each_heading() {
+        for id in [
+            "step-details",
+            "review",
+            "moved",
+            "move-heading",
+            "review-heading",
+            "moved-heading",
+        ] {
+            assert!(INDEX.contains(&format!("id=\"{id}\"")), "{id}");
+        }
+        for heading in ["move-heading", "review-heading", "moved-heading"] {
+            assert!(
+                INDEX.contains(&format!("<h3 id=\"{heading}\" tabindex=\"-1\">")),
+                "{heading} cannot take focus"
+            );
+        }
+        assert!(SCRIPT.contains("function showStep(index, focus)"));
+        assert!(SCRIPT.contains("showStep(1, true)"));
+        assert!(SCRIPT.contains("showStep(2, true)"));
+        // The key is made when the details are reviewed, and kept while they stay the same.
+        assert!(SCRIPT.contains("moving.form !== form"));
     }
 
     #[test]
