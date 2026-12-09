@@ -47,6 +47,17 @@ Until real sign-in (A-06) replaces it, a person can sign in to a cell with a use
 - An unknown user and a wrong password get the same `401` (`invalid_credentials`), and an unknown user is checked against a throwaway hash, so the time does not tell them apart. Five failures in a row from one address for one username lock that address out of that username for a minute with `429` (`too_many_attempts`), and a correct password does not lift the lock early. The same username from another address is not locked, so nobody can lock a person out from elsewhere. Twenty failures from one address across any usernames, within a minute, lock that address out of sign-in for a minute with the same `429`, whether or not the username exists. The address is the connection's, or, when the connection comes from a range in `LEDGER_TRUSTED_PROXIES` (the load balancer's subnets), the right-most `X-Forwarded-For` entry that is not itself in such a range. With none set, the header is never read. An address is counted in memory only. It is not logged or returned. A cell with no `LEDGER_USERS_FILE` answers `404` (`sign_in_not_available`).
 - At most four hashes run at once, so a flood of sign-ins cannot starve the ledger.
 
+### What the basic page does not do
+
+The page at `/ui` (see `ui/README.md`) is a way to try a cell. Its limits are part of the design:
+
+- It is not the commercial console. It holds no product, customer or tenant detail, and it names no interest, fee, card or loan.
+- Its sign-in is the username and password above. The token lives in a page variable, so reloading signs the person out.
+- Saved payees and limits live in the page and are gone on sign-out or reload. A limit is a guard rail in the page: the kernel does not enforce it, and another page or a direct call to the cell is not stopped.
+- Payments to another bank go to a simulated rail. No real money moves, and no bank detail is kept by the cell beyond what the payment design says.
+- It lists the first ten accounts' entries from the last 90 days, and it does not close, freeze or rename an account or reverse a journal.
+- It has no framework, no build step and no request to another site. The decision on the page's stack (D-20) and on money display (D-32) is still open.
+
 ### How the service signs in to its own database
 
 A self-hosted cell gives the service a role with a password in `db.conn`. A managed cell (RDS, an Azure flexible server, Cloud SQL, Lakebase) does not (D-24). Its role belongs to an identity that the cell's cloud or Databricks assigns to the database role, and the service signs in as that identity.

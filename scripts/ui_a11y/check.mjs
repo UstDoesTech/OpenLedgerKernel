@@ -44,6 +44,7 @@ let entriesMode = "one";
 let transferMode = "ok";
 // Whether this cell runs the payment simulator, and where the one payment is.
 let payMode = "off";
+let keyboardControls = 0;
 let payState = "sent";
 const payBodies = [];
 const seenKeys = new Set();
@@ -802,6 +803,35 @@ try {
     await type(page, "#overdraft", "1");
     if ((await page.$eval("#open-chosen", (e) => e.textContent)) !== "") problems.push(`${scheme}: the chosen note stayed after an edit`);
 
+    // The keyboard alone reaches every control on every screen: from the heading, Tab through the
+    // screen and note each control that takes focus. Any visible, enabled control not reached fails.
+    for (const name of screens) {
+      await go(name);
+      const wanted = await page.evaluate((n) => {
+        const root = document.getElementById(`screen-${n}`);
+        const found = [...root.querySelectorAll("button, input, select, textarea, a[href], [tabindex]:not([tabindex='-1'])")];
+        const usable = found.filter((e) => !e.disabled && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden");
+        // A group of radio buttons is one stop: Tab reaches the chosen one and the arrows move within.
+        const keyOf = (e) => (e.type === "radio" ? `radio:${e.name}` : e);
+        const seen = new Set();
+        window.__wanted = usable.filter((e) => !seen.has(keyOf(e)) && seen.add(keyOf(e)));
+        window.__group = (el) => window.__wanted.findIndex((w) => w === el || (w.type === "radio" && el.type === "radio" && w.name === el.name));
+        return window.__wanted.length;
+      }, name);
+      const reached = new Set();
+      for (let i = 0; i < wanted + 12; i += 1) {
+        await page.keyboard.press("Tab");
+        const index = await page.evaluate(() => window.__group(document.activeElement));
+        if (index >= 0) reached.add(index);
+        if (reached.size === wanted) break;
+      }
+      if (reached.size !== wanted) {
+        const missed = await page.evaluate((r) => window.__wanted.map((e, i) => (r.includes(i) ? null : e.id || e.textContent.trim().slice(0, 20))).filter(Boolean), [...reached]);
+        problems.push(`${scheme}: the keyboard did not reach ${missed.join(", ")} on ${name}`);
+      }
+      keyboardControls += wanted;
+    }
+
     // Payees and limits: the empty list, a mistake, a saved payee shown masked, limits saved, a
     // payment refused over a limit, and the list empty again. Nothing here makes a request.
     {
@@ -1146,7 +1176,7 @@ try {
 }
 
 others = problems.length - axeProblems();
-console.log(`states checked: ${states}, violations: ${violations}, other problems: ${others}`);
+console.log(`states checked: ${states}, violations: ${violations}, other problems: ${others}, controls reached by keyboard: ${keyboardControls}`);
 if (problems.length > 0) {
   for (const p of problems) console.log(`  ${p}`);
   process.exit(1);
