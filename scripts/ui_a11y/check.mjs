@@ -802,6 +802,53 @@ try {
     await type(page, "#overdraft", "1");
     if ((await page.$eval("#open-chosen", (e) => e.textContent)) !== "") problems.push(`${scheme}: the chosen note stayed after an edit`);
 
+    // Payees and limits: the empty list, a mistake, a saved payee shown masked, limits saved, a
+    // payment refused over a limit, and the list empty again. Nothing here makes a request.
+    {
+      await go("payees");
+      if (!(await visible("payees-empty"))) problems.push(`${scheme}: the empty list did not say it is empty`);
+      await audit(page, `${scheme} payees: empty list`);
+      await fill("payee-name", "Rent");
+      await fill("payee-sort", "12-34");
+      await fill("payee-number", "87654321");
+      await page.click("#payee-add");
+      await waitFor("payee-error");
+      if (!(await said("payee-error")).includes("sort code")) problems.push(`${scheme}: a short sort code was not refused for a payee`);
+      await audit(page, `${scheme} payees: form mistake`);
+      await fill("payee-sort", "12-34-56");
+      await page.click("#payee-add");
+      await page.waitForFunction(() => document.querySelectorAll("#payee-list li").length === 1);
+      const card = await said("payee-list");
+      if (!card.includes("••-••-56") || !card.includes("••••4321") || card.includes("87654321") || card.includes("123456")) {
+        problems.push(`${scheme}: the saved payee was not shown masked: ${card}`);
+      }
+      await audit(page, `${scheme} payees: one payee`);
+      await fill("limit-payment", "10.00");
+      await fill("limit-day", "15.00");
+      await page.click("#limit-save");
+      await page.waitForFunction(() => document.getElementById("limit-status").textContent.includes("10.00 GBP"));
+      if (!(await said("limit-status")).includes("kernel does not enforce")) problems.push(`${scheme}: the limit status did not say it is a guard rail`);
+      await audit(page, `${scheme} payees: limits saved`);
+      await page.click("#payee-list button:not(.quiet)");
+      await page.waitForFunction(() => !document.getElementById("screen-pay").hidden);
+      const filled = await page.evaluate(() => [document.getElementById("pay-sort").value, document.getElementById("pay-number").value].join());
+      if (filled !== "123456,87654321") problems.push(`${scheme}: Pay did not fill the saved details`);
+      await fill("pay-payer", "acc_test1");
+      await fill("pay-amount", "10.01");
+      await page.click("#pay-button");
+      await waitFor("pay-error");
+      const refusal = await said("pay-error");
+      if (!refusal.includes("guard rail") || !refusal.includes("does not enforce")) problems.push(`${scheme}: the limit refusal did not say it is a guard rail`);
+      if (!(await visible("pay-details"))) problems.push(`${scheme}: a payment over the limit left the details step`);
+      await audit(page, `${scheme} pay: limit refusal`);
+      await go("payees");
+      await page.click("#payee-list button.quiet");
+      await page.waitForFunction(() => document.querySelectorAll("#payee-list li").length === 0);
+      if (!(await visible("payees-empty"))) problems.push(`${scheme}: the list did not go back to empty`);
+      await page.click("#limit-clear");
+      await audit(page, `${scheme} payees: removed`);
+    }
+
     // Pay another bank: the notice, mistakes, a review, a send the cell declines, a receipt in a cell
     // without the simulator, then in one with it: settled, and a second payment returned. Bank
     // details are never shown again after the send.

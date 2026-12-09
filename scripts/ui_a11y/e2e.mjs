@@ -45,6 +45,10 @@ try {
   // What the page saw, so the payee's details can be searched for in it afterwards.
   const logged = [];
   const replies = [];
+  const sentRequests = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/v1/")) sentRequests.push({ url: r.url(), method: r.method(), body: r.postData() ?? "" });
+  });
   page.on("console", (m) => logged.push(m.text()));
   page.on("response", async (r) => {
     if (r.url().includes("/v1/")) replies.push(await r.text().catch(() => ""));
@@ -62,6 +66,8 @@ try {
   await set("password", password);
   await page.keyboard.press("Enter");
   await shown("signed-in");
+  const waitForText = (id, words) =>
+    page.waitForFunction((i, w) => document.getElementById(i).textContent.includes(w), { timeout: 15000 }, id, words);
   const go = async (name) => {
     await page.click(`#nav-${name}`);
     await shown(`screen-${name}`);
@@ -278,6 +284,55 @@ try {
   hunt("the log", logged.join("\n"));
   hunt("any reply", replies.join("\n"));
   expect(replies.length > 10 && replies.some((r) => r.includes("pay_")), "the replies searched were real ones");
+
+  // Saved payees and limits: held in page variables only. A payee is saved, shown masked, paid from
+  // its own button, and a limit refuses a payment before anything is sent. Its details are then
+  // searched for in storage, the address, the log, every reply, and every request: they appear in
+  // the one payment request that used them and nowhere else.
+  const P_SORT = "309876";
+  const P_NUMBER = "24681357";
+  await go("payees");
+  await set("payee-name", "Gas");
+  await set("payee-sort", "30-98-76");
+  await set("payee-number", P_NUMBER);
+  await page.click("#payee-add");
+  await page.waitForFunction(() => document.querySelectorAll("#payee-list li").length === 1);
+  const card = await text("payee-list");
+  expect(card.includes("••-••-76") && card.includes("••••1357") && !card.includes(P_NUMBER), "the payee was shown masked");
+  await set("limit-payment", "10.00");
+  await page.click("#limit-save");
+  await page.click("#payee-list button:not(.quiet)");
+  await shown("pay-details");
+  await set("pay-payer", payer);
+  await set("pay-amount", "10.01");
+  const before = sentRequests.length;
+  await page.click("#pay-button");
+  await waitForText("pay-error", "guard rail");
+  expect(sentRequests.length === before, "a payment over the limit sent nothing");
+  await set("pay-amount", "10.00");
+  await page.click("#pay-button");
+  await shown("pay-review");
+  await page.click("#pay-send");
+  await shown("pay-receipt");
+  await page.waitForFunction(() => !document.getElementById("pay-sim").hidden, { timeout: 15000 });
+  await page.click("#pay-settle");
+  await page.waitForFunction(() => document.getElementById("pay-state").textContent.startsWith("Settled"), { timeout: 15000 });
+  const withDetails = sentRequests.filter((r) => r.body.includes(P_NUMBER) || r.body.includes(P_SORT) || r.url.includes(P_NUMBER));
+  expect(withDetails.length === 1 && withDetails[0].url.endsWith("/v1/payments") && withDetails[0].method === "POST", "the saved details went in one payment request and no other");
+  const after = await page.evaluate(() => ({
+    storage: JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie]),
+    address: location.href,
+  }));
+  for (const [what, haystack] of [["storage", after.storage], ["the address", after.address], ["the log", logged.join("\n")], ["any reply", replies.join("\n")]]) {
+    expect(!haystack.includes(P_NUMBER) && !haystack.includes(P_SORT), `the saved payee was not in ${what}`);
+  }
+  await page.click("#sign-out");
+  await page.waitForFunction(() => !document.getElementById("sign-in").hidden);
+  expect(!(await page.evaluate(() => document.body.innerText)).includes(P_NUMBER), "sign-out left no saved payee in the page");
+  await set("username", username);
+  await set("password", password);
+  await page.keyboard.press("Enter");
+  await shown("signed-in");
 
   // The walkthrough, twice. Each run opens two new accounts, sends one transfer and its repeat.
   // The earlier accounts are not touched.

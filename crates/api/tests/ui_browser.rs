@@ -161,7 +161,7 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
         .get(0);
     assert_eq!(accounts, 6, "two by hand and two for each walkthrough");
 
-    // The page also made two payments to another bank: one settled, one returned. The returned one
+    // The page also made three payments to another bank: two settled (one from a saved payee), one returned. The returned one
     // has a journal of its own, and the cell made one settlement account for them.
     let count = |sql: String| {
         let db = &db;
@@ -172,7 +172,7 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
             "select count(*) from {schema}.journal where type = 'payment.send'"
         ))
         .await,
-        2
+        3
     );
     assert_eq!(
         count(format!(
@@ -193,7 +193,7 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
             "select count(*) from {schema}.payment where state = 'settled'"
         ))
         .await,
-        1
+        2
     );
     assert_eq!(
         count(format!(
@@ -209,13 +209,13 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
         .await,
         1
     );
-    // The settlement account holds the settled payment's 10.00 and nothing of the returned one.
+    // The settlement account holds the two settled payments' 10.00 each and nothing of the returned one.
     assert_eq!(
         count(format!(
             "select balance from {schema}.account where kind = 'settlement'"
         ))
         .await,
-        1000
+        2000
     );
 
     server.abort();

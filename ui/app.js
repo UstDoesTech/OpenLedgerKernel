@@ -8,7 +8,7 @@
 // floating point number (D-32). And a failure is said in the page's own words: nothing the server
 // sends in an error is shown, because it could carry an identifier.
 
-import { describeMoney, formatMoney, parseAmount, renderMoney } from "./money.js";
+import { addDigits, compareDigits, describeMoney, formatMoney, parseAmount, renderMoney } from "./money.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -183,6 +183,7 @@ function forget() {
   clearPayment();
   simulatorOn = null;
   forgetChoice();
+  forgetPayees();
   $("opened").hidden = true;
   $("opened").textContent = "";
   listing += 1;
@@ -1346,6 +1347,8 @@ function reviewPayment(event) {
   if (!/^[A-Z]{3}$/.test(currency)) return mistake("pay-currency", "A currency is three letters, such as GBP.");
   const parsed = parseAmount($("pay-amount").value.trim(), currency);
   if (!parsed.ok) return mistake("pay-amount", AMOUNT_MESSAGES[parsed.reason]);
+  const over = overLimit(currency, parsed.digits);
+  if (over !== null) return mistake("pay-amount", over);
 
   const form = [route, payer, payee, sort, number, parsed.digits, currency].join(" ");
   if (paying === null || paying.form !== form) {
@@ -1416,6 +1419,7 @@ async function sendPayment() {
   }
   // The cell has the payment. The page no longer needs the bank details, so they go now.
   wipeBankDetails();
+  recordSent(sending.currency, sending.digits, sending.key);
   await probeSimulator();
   if (paying !== sending) return;
   const key = sending.key;
@@ -1495,6 +1499,186 @@ function newPayment() {
   showPayStep(0, true);
 }
 
+// ---- Payees and limits ----
+
+// Saved payees and limits live in these variables and nowhere else: not in storage, not in the
+// address, and in no request except the payment that uses them. Reloading or signing out empties them.
+// A limit is a guard rail in this page. The kernel does not enforce it.
+const payees = [];
+let nextPayee = 1;
+let limits = { currency: "GBP", payment: null, day: null };
+// What this page has sent, by day and currency, as digits, and the keys already counted so that a
+// repeat is not counted twice.
+const sentToday = new Map();
+const counted = new Set();
+
+function dayNow() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function maskSort(sort) {
+  return `••-••-${sort.slice(4)}`;
+}
+
+function maskAccount(number) {
+  return `••••${number.slice(4)}`;
+}
+
+function drawPayees() {
+  $("payees-empty").hidden = payees.length > 0;
+  const items = payees.map((payee) => {
+    const item = document.createElement("li");
+    item.className = "account-card";
+    const name = document.createElement("h4");
+    name.textContent = payee.name;
+    const masked = document.createElement("p");
+    masked.textContent = `Sort code ${maskSort(payee.sort)}, account number ${maskAccount(payee.number)}`;
+    const pay = document.createElement("button");
+    pay.setAttribute("type", "button");
+    pay.textContent = "Pay";
+    pay.setAttribute("aria-label", `Pay ${payee.name}`);
+    pay.addEventListener("click", () => payPayee(payee.id));
+    const remove = document.createElement("button");
+    remove.setAttribute("type", "button");
+    remove.className = "quiet";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", `Remove ${payee.name}`);
+    remove.addEventListener("click", () => removePayee(payee.id));
+    item.append(name, masked, pay, " ", remove);
+    return item;
+  });
+  $("payee-list").replaceChildren(...items);
+}
+
+function addPayee(event) {
+  event.preventDefault();
+  showError("payee-error", "");
+  for (const id of ["payee-name", "payee-sort", "payee-number"]) $(id).removeAttribute("aria-invalid");
+  const name = $("payee-name").value.trim();
+  const sort = $("payee-sort").value.trim();
+  const number = $("payee-number").value.trim();
+  const mistake = (id, text) => {
+    $(id).setAttribute("aria-invalid", "true");
+    showError("payee-error", text);
+    $(id).focus();
+  };
+  if (name === "" || name.length > 40) return mistake("payee-name", "A name is 1 to 40 characters.");
+  if (!/^([0-9]{6}|[0-9]{2}-[0-9]{2}-[0-9]{2})$/.test(sort)) {
+    return mistake("payee-sort", "A sort code is six digits, such as 12-34-56 or 123456.");
+  }
+  if (!/^[0-9]{8}$/.test(number)) return mistake("payee-number", "An account number is eight digits.");
+  payees.push({ id: nextPayee, name, sort: sort.replaceAll("-", ""), number });
+  nextPayee += 1;
+  // The form does not keep the details once they are saved.
+  for (const id of ["payee-name", "payee-sort", "payee-number"]) $(id).value = "";
+  drawPayees();
+  $("payee-status").textContent = `Saved ${name}, in this page only.`;
+  $("payee-name").focus();
+}
+
+function removePayee(id) {
+  const at = payees.findIndex((p) => p.id === id);
+  if (at < 0) return;
+  const [gone] = payees.splice(at, 1);
+  drawPayees();
+  $("payee-status").textContent = `Removed ${gone.name}.`;
+  $("payees-heading").focus();
+}
+
+// Takes the saved details to the payment form, which asks for the paying account and the amount.
+function payPayee(id) {
+  const payee = payees.find((p) => p.id === id);
+  if (payee === undefined) return;
+  clearPayment();
+  $("pay-route-bank").checked = true;
+  drawPayRoute();
+  $("pay-sort").value = payee.sort;
+  $("pay-number").value = payee.number;
+  showScreen("pay", false);
+  $("pay-payer").focus();
+}
+
+function drawLimits() {
+  const say = (digits) => describeMoney({ minor: digits, currency: limits.currency });
+  const parts = [];
+  if (limits.payment !== null) parts.push(`One payment: ${say(limits.payment)}.`);
+  if (limits.day !== null) parts.push(`For the day: ${say(limits.day)}.`);
+  $("limit-status").textContent =
+    parts.length === 0
+      ? "No limits are set."
+      : `${parts.join(" ")} They apply to payments in ${limits.currency}. They are a guard rail in this page, and the kernel does not enforce them.`;
+}
+
+function saveLimits(event) {
+  event.preventDefault();
+  showError("limit-error", "");
+  for (const id of ["limit-currency", "limit-payment", "limit-day"]) $(id).removeAttribute("aria-invalid");
+  const currency = $("limit-currency").value.trim().toUpperCase();
+  const mistake = (id, text) => {
+    $(id).setAttribute("aria-invalid", "true");
+    showError("limit-error", text);
+    $(id).focus();
+  };
+  if (!/^[A-Z]{3}$/.test(currency)) return mistake("limit-currency", "A currency is three letters, such as GBP.");
+  const read = (id) => {
+    const typed = $(id).value.trim();
+    return typed === "" ? { ok: true, digits: null } : parseAmount(typed, currency);
+  };
+  const payment = read("limit-payment");
+  if (!payment.ok) return mistake("limit-payment", AMOUNT_MESSAGES[payment.reason]);
+  const day = read("limit-day");
+  if (!day.ok) return mistake("limit-day", AMOUNT_MESSAGES[day.reason]);
+  limits = { currency, payment: payment.digits, day: day.digits };
+  drawLimits();
+}
+
+function clearLimits() {
+  limits = { currency: "GBP", payment: null, day: null };
+  for (const id of ["limit-payment", "limit-day"]) $(id).value = "";
+  $("limit-currency").value = "GBP";
+  showError("limit-error", "");
+  drawLimits();
+}
+
+const GUARD_RAIL = "The limit is a guard rail kept in this page. The kernel does not enforce it. You can change it on Payees and limits.";
+
+// Says in words why a payment is over a limit, or null when it is not. Only payments in the
+// limits' currency are checked.
+function overLimit(currency, digits) {
+  if (currency !== limits.currency) return null;
+  const say = (value) => describeMoney({ minor: value, currency });
+  if (limits.payment !== null && compareDigits(digits, limits.payment) > 0) {
+    return `That is over your limit for one payment, ${say(limits.payment)}. ${GUARD_RAIL}`;
+  }
+  if (limits.day !== null) {
+    const total = addDigits(sentToday.get(`${dayNow()} ${currency}`) ?? "0", digits);
+    if (compareDigits(total, limits.day) > 0) {
+      return `That would take today's payments to ${say(total)}, over your limit for the day, ${say(limits.day)}. ${GUARD_RAIL}`;
+    }
+  }
+  return null;
+}
+
+// Counts a payment the cell accepted, once for each request key.
+function recordSent(currency, digits, key) {
+  if (counted.has(key)) return;
+  counted.add(key);
+  const slot = `${dayNow()} ${currency}`;
+  sentToday.set(slot, addDigits(sentToday.get(slot) ?? "0", digits));
+}
+
+function forgetPayees() {
+  payees.length = 0;
+  nextPayee = 1;
+  sentToday.clear();
+  counted.clear();
+  for (const id of ["payee-name", "payee-sort", "payee-number"]) $(id).value = "";
+  showError("payee-error", "");
+  $("payee-status").textContent = "";
+  clearLimits();
+  drawPayees();
+}
+
 // ---- Products ----
 
 // The kinds of account are written in the page, from the design, because the kernel has no route
@@ -1569,6 +1753,11 @@ $("pay-refresh").addEventListener("click", refreshPayment);
 $("pay-settle").addEventListener("click", () => simulatePayment("settle", $("pay-settle")));
 $("pay-return").addEventListener("click", () => simulatePayment("return", $("pay-return")));
 $("pay-new").addEventListener("click", newPayment);
+$("payee-form").addEventListener("submit", addPayee);
+$("limit-form").addEventListener("submit", saveLimits);
+$("limit-clear").addEventListener("click", clearLimits);
+drawPayees();
+drawLimits();
 for (const button of document.querySelectorAll(".product-open")) button.addEventListener("click", () => chooseProduct(button));
 $("currency").addEventListener("input", forgetChoice);
 $("overdraft").addEventListener("input", forgetChoice);

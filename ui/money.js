@@ -104,3 +104,16 @@ export function parseAmount(text, currency) {
   if (digits.length > 15) return { ok: false, reason: "large" };
   return { ok: true, digits };
 }
+
+// Whole minor units as digits, compared and added as integers, never as floats. Both arguments are
+// digits (what parseAmount returns). compareDigits is -1, 0 or 1, and addDigits gives digits.
+export function compareDigits(a, b) {
+  const x = BigInt(a);
+  const y = BigInt(b);
+  if (x < y) return -1;
+  return x > y ? 1 : 0;
+}
+
+export function addDigits(a, b) {
+  return (BigInt(a) + BigInt(b)).toString();
+}

@@ -395,9 +395,59 @@
 
         <section id="screen-payees" class="screen" aria-labelledby="screen-payees-heading" hidden>
           <h2 id="screen-payees-heading" tabindex="-1">Payees and limits</h2>
-          <div class="card empty">
-            <p>This screen is not built yet.</p>
-            <p class="hint">Saved payees and limits will be kept here.</p>
+          <p class="notice" id="payees-notice"><strong>Kept in this page only.</strong> Saved payees and limits are held in this page and nowhere else. The cell does not keep them, and they are gone when you sign out or reload. The limits are a guard rail in this page. The kernel does not enforce them.</p>
+          <div class="card" role="group" aria-labelledby="payees-heading">
+            <h3 id="payees-heading" tabindex="-1">Saved payees</h3>
+            <p id="payee-status" class="hint" role="status"></p>
+            <div id="payees-empty">
+              <p>No payees are saved. Add one below, then pay them from here.</p>
+            </div>
+            <ul id="payee-list" class="cards"></ul>
+            <h4 id="payee-add-heading">Add a payee</h4>
+            <form id="payee-form" novalidate aria-labelledby="payee-add-heading">
+              <p id="payee-error" class="error" role="alert" hidden></p>
+              <div class="field">
+                <label for="payee-name">Name</label>
+                <input id="payee-name" name="payee-name" type="text" maxlength="40" autocomplete="off" aria-describedby="payee-name-hint" required>
+                <p id="payee-name-hint" class="hint">Any name you will recognise, up to 40 characters.</p>
+              </div>
+              <div class="field">
+                <label for="payee-sort">Sort code</label>
+                <input id="payee-sort" name="payee-sort" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="payee-sort-hint" required>
+                <p id="payee-sort-hint" class="hint">Six digits, such as 12-34-56 or 123456.</p>
+              </div>
+              <div class="field">
+                <label for="payee-number">Account number</label>
+                <input id="payee-number" name="payee-number" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="payee-number-hint" required>
+                <p id="payee-number-hint" class="hint">Eight digits. It is shown with all but the last four hidden.</p>
+              </div>
+              <button type="submit" id="payee-add">Save payee</button>
+            </form>
+          </div>
+          <div class="card" role="group" aria-labelledby="limits-heading">
+            <h3 id="limits-heading">Limits</h3>
+            <p class="hint">A limit stops this page sending a payment. It is a guard rail in this page. The kernel does not enforce it, so another page or a direct call to the cell is not stopped. The day is the day in UTC, and counts what this page has sent since you signed in.</p>
+            <form id="limit-form" novalidate aria-labelledby="limits-heading">
+              <p id="limit-error" class="error" role="alert" hidden></p>
+              <div class="field">
+                <label for="limit-currency">Currency</label>
+                <input id="limit-currency" name="limit-currency" type="text" value="GBP" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="limit-currency-hint" required>
+                <p id="limit-currency-hint" class="hint">Three letters. Limits apply to payments in this currency only.</p>
+              </div>
+              <div class="field">
+                <label for="limit-payment">Limit for one payment</label>
+                <input id="limit-payment" name="limit-payment" type="text" inputmode="decimal" autocomplete="off" aria-describedby="limit-payment-hint">
+                <p id="limit-payment-hint" class="hint">In the currency's usual units, such as 100.00. Leave empty for no limit.</p>
+              </div>
+              <div class="field">
+                <label for="limit-day">Limit for the day</label>
+                <input id="limit-day" name="limit-day" type="text" inputmode="decimal" autocomplete="off" aria-describedby="limit-day-hint">
+                <p id="limit-day-hint" class="hint">The most this page will send in a day. Leave empty for no limit.</p>
+              </div>
+              <button type="submit" id="limit-save">Save limits</button>
+              <button type="button" id="limit-clear" class="quiet">Remove limits</button>
+            </form>
+            <p id="limit-status" role="status"></p>
           </div>
         </section>
 
