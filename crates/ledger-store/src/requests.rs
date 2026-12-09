@@ -17,6 +17,7 @@ use crate::validate_schema_name;
 pub enum Kind {
     OpenAccount,
     Transfer,
+    SendPayment,
 }
 
 impl Kind {
@@ -24,6 +25,7 @@ impl Kind {
         match self {
             Kind::OpenAccount => "account.open",
             Kind::Transfer => "transfer",
+            Kind::SendPayment => "payment.send",
         }
     }
 }

@@ -12,6 +12,7 @@ pub mod entries;
 pub mod holds;
 mod leg;
 mod migrate;
+pub mod payments;
 pub mod requests;
 pub mod same_cell;
 

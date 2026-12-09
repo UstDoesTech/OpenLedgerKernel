@@ -88,6 +88,8 @@ pub enum LegError {
     HoldState(String),
     #[error("unknown hold: {0}")]
     UnknownHold(String),
+    #[error("payment in the wrong state: {0}")]
+    PaymentState(String),
     #[error("the database returned an id this build cannot read: {0}")]
     BadId(String),
     #[error(transparent)]
@@ -104,6 +106,7 @@ const CURRENCY_MISMATCH: &str = "LE005";
 const NOT_POSITIVE: &str = "LE006";
 const HOLD_STATE: &str = "LE008";
 const UNKNOWN_HOLD: &str = "LE009";
+const PAYMENT_STATE: &str = "LE010";
 
 pub(crate) fn classify(e: tokio_postgres::Error) -> LegError {
     let Some(db) = e.as_db_error() else {
@@ -121,6 +124,7 @@ pub(crate) fn classify(e: tokio_postgres::Error) -> LegError {
         c if *c == SqlState::from_code(NOT_POSITIVE) => LegError::NotPositive,
         c if *c == SqlState::from_code(HOLD_STATE) => LegError::HoldState(message),
         c if *c == SqlState::from_code(UNKNOWN_HOLD) => LegError::UnknownHold(message),
+        c if *c == SqlState::from_code(PAYMENT_STATE) => LegError::PaymentState(message),
         _ => LegError::Database(e),
     }
 }

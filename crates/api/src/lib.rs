@@ -25,10 +25,13 @@ pub mod dbconn;
 pub mod error;
 mod internal;
 pub mod login;
+pub mod payments;
 pub mod peer;
+pub mod rail;
 pub mod reload;
 pub mod tls;
 
 pub use app::{AppState, Peers, ROUTES, router};
 pub use internal::{INTERNAL_ROUTES, internal_router};
+pub use payments::sync_payment;
 pub mod ui;

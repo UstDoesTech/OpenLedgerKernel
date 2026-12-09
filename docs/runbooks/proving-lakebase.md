@@ -128,7 +128,7 @@ ledger-api migrate
 ledger-api migrate
 ```
 
-The first run prints `ledger-api: schema ledger is at version 8 (8 applied, 0 already there)`, and the second `(0 applied, 8 already there)`. The version is the number of the latest migration, so it will grow. This proves the API principal signs in with its own token and builds the schema as its owner.
+The first run prints `ledger-api: schema ledger is at version 9 (9 applied, 0 already there)`, and the second `(0 applied, 9 already there)`. The version is the number of the latest migration, so it will grow. This proves the API principal signs in with its own token and builds the schema as its owner.
 
 ## 7. Make a first entry
 

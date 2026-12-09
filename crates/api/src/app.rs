@@ -31,6 +31,7 @@ use crate::dbconn::Db;
 use crate::error::ApiError;
 use crate::login::{Login, Refusal};
 use crate::peer::{PeerClient, PeerError};
+use crate::rail::PaymentRail;
 use crate::reload::Reloadable;
 
 /// Everything a handler needs. Cheap to clone: it is one shared pointer.
@@ -72,6 +73,8 @@ pub(crate) struct Inner<C> {
     pub(crate) forwarding: bool,
     /// The pairs of cells already made ready for in-transit value, so each is done once.
     pub(crate) prepared: Mutex<HashSet<(String, String, String, String)>>,
+    /// Where payments to other banks are sent. Until a real rail is set, the in-memory simulator.
+    pub(crate) rail: Arc<dyn PaymentRail>,
 }
 
 impl<C: ControlPlane> AppState<C> {
@@ -105,8 +108,19 @@ impl<C: ControlPlane> AppState<C> {
                 trusted_proxies: TrustedProxies::none(),
                 forwarding: false,
                 prepared: Mutex::new(HashSet::new()),
+                rail: Arc::new(crate::rail::Simulator::new()),
             }),
         }
+    }
+
+    /// Sets the rail that payments to other banks go through. Without it a payment goes to a
+    /// private in-memory simulator that nothing else can reach. Call it before the state is shared.
+    #[must_use]
+    pub fn with_rail(mut self, rail: Arc<dyn PaymentRail>) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("the rail is set before the state is shared")
+            .rail = rail;
+        self
     }
 
     /// Adds how to call another cell's service, for transfers to accounts homed there. Call it
@@ -189,6 +203,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/v1/accounts/{accountId}/entries"),
     ("get", "/v1/journals/{journalId}"),
     ("post", "/v1/transfers"),
+    ("post", "/v1/payments"),
     ("post", "/v1/sessions"),
     ("post", "/v1/sessions:end"),
 ];
@@ -206,6 +221,7 @@ pub fn router<C: ControlPlane + 'static>(state: AppState<C>) -> Router {
         .route("/v1/accounts/{account_id}/entries", get(get_entries::<C>))
         .route("/v1/journals/{journal_id}", get(get_journal::<C>))
         .route("/v1/transfers", post(post_transfer::<C>))
+        .route("/v1/payments", post(crate::payments::post_payment::<C>))
         .route("/v1/sessions", post(sign_in::<C>))
         .route("/v1/sessions:end", post(sign_out::<C>))
         .with_state(state)
@@ -240,7 +256,7 @@ impl<C: ControlPlane + 'static> FromRequestParts<AppState<C>> for WasForwarded {
 }
 
 /// The caller, from the bearer token. A request without one never reaches a handler.
-struct Caller(Principal);
+pub(crate) struct Caller(pub(crate) Principal);
 
 impl<C: ControlPlane + 'static> FromRequestParts<AppState<C>> for Caller {
     type Rejection = ApiError;
@@ -271,7 +287,7 @@ impl<C: ControlPlane + 'static> FromRequestParts<AppState<C>> for Caller {
     }
 }
 
-fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
+pub(crate) fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
     let key = headers
         .get("idempotency-key")
         .and_then(|v| v.to_str().ok())
@@ -291,7 +307,7 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, ApiError> {
 }
 
 /// An id that depends only on what asked for it, so a retry after a crash finds the same one.
-fn derived_id(prefix: &str, parts: &[&str]) -> String {
+pub(crate) fn derived_id(prefix: &str, parts: &[&str]) -> String {
     let mut h = Sha256::new();
     for p in parts {
         h.update(p.as_bytes());
@@ -305,7 +321,7 @@ fn derived_id(prefix: &str, parts: &[&str]) -> String {
     id
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(crate) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -329,7 +345,7 @@ struct AccountView {
     home: Home,
 }
 
-fn replayed(mut response: Response, repeat: bool) -> Response {
+pub(crate) fn replayed(mut response: Response, repeat: bool) -> Response {
     if repeat {
         response
             .headers_mut()
@@ -1453,7 +1469,7 @@ async fn forward_if_elsewhere<C: ControlPlane + 'static>(
 /// The payer is not at this cell. If it is the caller's own account, homed at a cell this one can
 /// reach, say where to go; otherwise it is the same answer as an account that does not exist, so
 /// another tenant's account is never confirmed.
-async fn payer_elsewhere<C: ControlPlane + 'static>(
+pub(crate) async fn payer_elsewhere<C: ControlPlane + 'static>(
     s: &AppState<C>,
     tenant: &TenantId,
     payer: &AccountId,
