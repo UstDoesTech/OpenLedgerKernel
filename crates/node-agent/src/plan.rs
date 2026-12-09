@@ -226,7 +226,9 @@ pub enum DataState {
     Standby,
 }
 
-pub fn data_state(data: &Path) -> Result<DataState, String> {
+/// What the data directory holds. Existing data must be for the PostgreSQL major version the
+/// configuration names, because a different one cannot start on it.
+pub fn data_state(data: &Path, major: u32) -> Result<DataState, String> {
     let version = data.join("PG_VERSION");
     match std::fs::read_to_string(&version) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -243,9 +245,10 @@ pub fn data_state(data: &Path) -> Result<DataState, String> {
             }
         }
         Err(e) => Err(format!("cannot read {}: {e}", version.display())),
-        Ok(v) if v.trim() != "16" => {
-            Err(format!("the data is for PostgreSQL {}, not 16", v.trim()))
-        }
+        Ok(v) if v.trim() != major.to_string() => Err(format!(
+            "the data is for PostgreSQL {}, not {major}",
+            v.trim()
+        )),
         Ok(_) => Ok(if data.join("standby.signal").exists() {
             DataState::Standby
         } else {

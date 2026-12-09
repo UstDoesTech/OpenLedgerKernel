@@ -245,19 +245,30 @@ fn temp(name: &str) -> PathBuf {
 #[test]
 fn the_data_directory_is_classified() {
     let dir = temp("state");
-    assert_eq!(plan::data_state(&dir).unwrap(), DataState::Empty);
+    assert_eq!(plan::data_state(&dir, 16).unwrap(), DataState::Empty);
     std::fs::write(dir.join("stray"), "x").unwrap();
     assert!(
-        plan::data_state(&dir).is_err(),
+        plan::data_state(&dir, 16).is_err(),
         "never initialise over unknown files"
     );
     std::fs::remove_file(dir.join("stray")).unwrap();
     std::fs::write(dir.join("PG_VERSION"), "15\n").unwrap();
-    assert!(plan::data_state(&dir).is_err(), "wrong major version");
+    assert!(plan::data_state(&dir, 16).is_err(), "wrong major version");
     std::fs::write(dir.join("PG_VERSION"), "16\n").unwrap();
-    assert_eq!(plan::data_state(&dir).unwrap(), DataState::Primary);
+    assert_eq!(plan::data_state(&dir, 16).unwrap(), DataState::Primary);
     std::fs::write(dir.join("standby.signal"), "").unwrap();
-    assert_eq!(plan::data_state(&dir).unwrap(), DataState::Standby);
+    assert_eq!(plan::data_state(&dir, 16).unwrap(), DataState::Standby);
+    // The data must match the version the configuration names, whichever of 16 and 18 it is.
+    assert!(
+        plan::data_state(&dir, 18).is_err(),
+        "16 data under an 18 node"
+    );
+    std::fs::write(dir.join("PG_VERSION"), "18\n").unwrap();
+    assert_eq!(plan::data_state(&dir, 18).unwrap(), DataState::Standby);
+    assert!(
+        plan::data_state(&dir, 16).is_err(),
+        "18 data under a 16 node"
+    );
 }
 
 #[test]
