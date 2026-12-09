@@ -149,7 +149,24 @@ try {
   const balance = async (account) => {
     await go("accounts");
     await set("account", account);
-    await page.click("#read-button");
+    // Wait until the button has a box on the page before pressing it: a click made in the moment a
+    // screen is still settling can find no point to press. If it still fails, say what the page
+    // looked like, in words that name no account.
+    await page.waitForSelector("#read-button", { visible: true, timeout: 15000 });
+    try {
+      await page.click("#read-button");
+    } catch (e) {
+      const seen = await page.evaluate(() => {
+        const b = document.getElementById("read-button");
+        const r = b ? b.getBoundingClientRect() : null;
+        return JSON.stringify({
+          screen: [...document.querySelectorAll(".screen")].filter((x) => !x.hidden).map((x) => x.id),
+          box: r && [Math.round(r.width), Math.round(r.height)],
+          viewport: [innerWidth, innerHeight],
+        });
+      });
+      throw new Error(`${e.message} (${seen})`);
+    }
     await page.waitForFunction(
       (a) => !document.getElementById("account-view").hidden && document.getElementById("account").value === a,
       { timeout: 15000 },
