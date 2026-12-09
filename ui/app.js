@@ -182,6 +182,7 @@ function forget() {
   $("payee").value = "";
   clearPayment();
   simulatorOn = null;
+  forgetChoice();
   $("opened").hidden = true;
   $("opened").textContent = "";
   listing += 1;
@@ -1494,6 +1495,30 @@ function newPayment() {
   showPayStep(0, true);
 }
 
+// ---- Products ----
+
+// The kinds of account are written in the page, from the design, because the kernel has no route
+// that lists them. Each Open button carries the values the form starts with, and a test opens an
+// account with those values to show the cell accepts them.
+function chooseProduct(button) {
+  const currency = button.getAttribute("data-currency");
+  const overdraft = button.getAttribute("data-overdraft");
+  const name = button.getAttribute("data-name");
+  if (currency === null || overdraft === null || name === null) return;
+  $("currency").value = currency;
+  $("overdraft").value = overdraft;
+  for (const id of ["currency", "overdraft"]) $(id).removeAttribute("aria-invalid");
+  showError("open-error", "");
+  $("opened").hidden = true;
+  $("open-chosen").textContent = `Chosen: ${name}. Change the currency or the limit if you want, then open it.`;
+  showScreen("accounts", false);
+  $("currency").focus();
+}
+
+function forgetChoice() {
+  $("open-chosen").textContent = "";
+}
+
 for (const screen of SCREENS) $(`nav-${screen}`).addEventListener("click", () => showScreen(screen, true));
 $("theme").addEventListener("click", switchTheme);
 for (let i = 0; i < 4; i += 1) {
@@ -1544,4 +1569,7 @@ $("pay-refresh").addEventListener("click", refreshPayment);
 $("pay-settle").addEventListener("click", () => simulatePayment("settle", $("pay-settle")));
 $("pay-return").addEventListener("click", () => simulatePayment("return", $("pay-return")));
 $("pay-new").addEventListener("click", newPayment);
+for (const button of document.querySelectorAll(".product-open")) button.addEventListener("click", () => chooseProduct(button));
+$("currency").addEventListener("input", forgetChoice);
+$("overdraft").addEventListener("input", forgetChoice);
 checkCell();

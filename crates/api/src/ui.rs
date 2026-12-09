@@ -366,6 +366,75 @@ mod tests {
         assert!(SCRIPT.contains("paying.form !== form"));
     }
 
+    /// The text of a piece of the page, without its markup.
+    fn text_of(html: &str) -> String {
+        let mut out = String::new();
+        let mut in_tag = false;
+        for c in html.chars() {
+            match c {
+                '<' => in_tag = true,
+                '>' => {
+                    in_tag = false;
+                    out.push(' ');
+                }
+                c if !in_tag => out.push(c),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// Words that belong to the add-on's products, and so stay out of this repository's screens.
+    fn product_words(text: &str) -> Vec<String> {
+        let lower = text.to_lowercase();
+        let mut found = Vec::new();
+        for word in lower.split(|c: char| !c.is_ascii_alphabetic()) {
+            for banned in ["interest", "fee", "fees", "card", "cards", "loan", "loans"] {
+                if word == banned {
+                    found.push(banned.to_owned());
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn the_products_screen_lists_the_kinds_of_account_and_names_no_add_on_product() {
+        let screen = &INDEX[INDEX.find("id=\"screen-products\"").unwrap()
+            ..INDEX.find("id=\"screen-payees\"").unwrap()];
+        let text = text_of(screen);
+        assert_eq!(product_words(&text), Vec::<String>::new(), "{text}");
+        // The check itself catches each word, so it cannot pass by looking at nothing.
+        for word in ["interest", "a monthly fee", "debit card", "a loan"] {
+            assert!(!product_words(word).is_empty(), "{word}");
+        }
+        // Four kinds: three can be opened, each by a button that carries its starting values, and
+        // the settlement account, which the cell makes itself, has no button.
+        assert_eq!(screen.matches("<li class=\"account-card\">").count(), 4);
+        assert_eq!(screen.matches("class=\"product-open\"").count(), 3);
+        for kind in ["plain", "overdraft", "currency"] {
+            assert!(
+                screen.contains(&format!("data-product=\"{kind}\"")),
+                "{kind}"
+            );
+        }
+        assert!(text.contains("Settlement account"));
+        assert!(text.contains("you cannot open one here"));
+        // Each button's name says what it opens and holds its visible word.
+        for piece in screen.split("<button ").skip(1) {
+            let tag = piece.split('>').next().unwrap();
+            assert!(tag.contains("aria-label=\"Open "), "{tag}");
+            assert!(
+                tag.contains("data-currency=\"") && tag.contains("data-overdraft=\""),
+                "{tag}"
+            );
+        }
+        // The page takes the form's starting values from those buttons.
+        assert!(SCRIPT.contains("function chooseProduct(button)"));
+        assert!(SCRIPT.contains("getAttribute(\"data-currency\")"));
+        assert!(INDEX.contains("id=\"open-chosen\""));
+    }
+
     #[test]
     fn the_currency_exponents_are_the_kernels_own() {
         // The page's table is written from the kernel's list. It must hold the same codes and the
