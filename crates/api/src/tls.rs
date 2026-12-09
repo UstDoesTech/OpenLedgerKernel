@@ -14,7 +14,8 @@ use std::time::Duration;
 use rustls::ClientConfig;
 use rustls::RootCertStore;
 use rustls::ServerConfig;
-use rustls::crypto::ring::default_provider;
+use rustls::crypto::CryptoProvider;
+use rustls::crypto::aws_lc_rs::{self, kx_group};
 use rustls::server::WebPkiClientVerifier;
 use rustls_pki_types::pem::PemObject;
 use rustls_pki_types::{CertificateDer, PrivateKeyDer};
@@ -24,6 +25,24 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
 use crate::reload::Reloadable;
+
+/// The crypto provider for every link this service makes or accepts (D-34). It is aws-lc-rs with
+/// the hybrid X25519MLKEM768 key exchange first, so recorded traffic cannot be decrypted later by a
+/// quantum computer. A peer that offers no ML-KEM still connects, on the classical group alone.
+pub fn provider() -> CryptoProvider {
+    let mut provider = aws_lc_rs::default_provider();
+    let hybrid: &'static dyn rustls::crypto::SupportedKxGroup = kx_group::X25519MLKEM768;
+    provider
+        .kx_groups
+        .retain(|g| g.name() != rustls::NamedGroup::X25519MLKEM768);
+    provider.kx_groups.insert(0, hybrid);
+    provider
+}
+
+/// The key exchange group a finished handshake used, by its standard name.
+pub fn group_used(connection: &rustls::CommonState) -> Option<rustls::NamedGroup> {
+    connection.negotiated_key_exchange_group().map(|g| g.name())
+}
 
 /// Where the certificate, key and authority are, as files. They are read at start and read again
 /// when they change (see `crate::reload`), so a rotation needs no restart.
@@ -87,7 +106,7 @@ fn pair(
 /// A server that wants no client certificate: the public listener.
 pub fn server_config(files: &TlsFiles) -> Result<Arc<ServerConfig>, TlsError> {
     let (chain, k) = pair(files)?;
-    let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
+    let config = ServerConfig::builder_with_provider(Arc::new(provider()))
         .with_safe_default_protocol_versions()
         .map_err(|e| err("tls versions", e))?
         .with_no_client_auth()
@@ -103,13 +122,11 @@ pub fn mutual_server_config(files: &TlsFiles) -> Result<Arc<ServerConfig>, TlsEr
         .ca
         .as_deref()
         .ok_or_else(|| TlsError::Config("an authority file is needed to check peers".into()))?;
-    let verifier = WebPkiClientVerifier::builder_with_provider(
-        Arc::new(roots(ca)?),
-        Arc::new(default_provider()),
-    )
-    .build()
-    .map_err(|e| err("client verifier", e))?;
-    let config = ServerConfig::builder_with_provider(Arc::new(default_provider()))
+    let verifier =
+        WebPkiClientVerifier::builder_with_provider(Arc::new(roots(ca)?), Arc::new(provider()))
+            .build()
+            .map_err(|e| err("client verifier", e))?;
+    let config = ServerConfig::builder_with_provider(Arc::new(provider()))
         .with_safe_default_protocol_versions()
         .map_err(|e| err("tls versions", e))?
         .with_client_cert_verifier(verifier)
@@ -126,7 +143,7 @@ pub fn client_config(files: &TlsFiles) -> Result<Arc<ClientConfig>, TlsError> {
         .as_deref()
         .ok_or_else(|| TlsError::Config("an authority file is needed to check peers".into()))?;
     let (chain, k) = pair(files)?;
-    let config = ClientConfig::builder_with_provider(Arc::new(default_provider()))
+    let config = ClientConfig::builder_with_provider(Arc::new(provider()))
         .with_safe_default_protocol_versions()
         .map_err(|e| err("tls versions", e))?
         .with_root_certificates(roots(ca)?)

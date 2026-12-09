@@ -573,7 +573,7 @@ fn it_refuses_etcd_files_with_a_plain_http_endpoint_off_loopback() {
 
 /// One request to a TLS listener, checking its certificate against `ca`.
 async fn https(port: u16, ca_pem: &str, request: &str) -> Option<(u16, String)> {
-    use rustls::crypto::ring::default_provider;
+    use ledger_api::tls::provider as default_provider;
     use rustls_pki_types::{CertificateDer, ServerName, pem::PemObject};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let mut roots = rustls::RootCertStore::empty();

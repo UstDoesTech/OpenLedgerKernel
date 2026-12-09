@@ -8,8 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# `tls-ring`: rustls with the ring provider, because aws-lc is not on the licence allow list.
-etcd-client = { version = "0.21", optional = true, features = ["tls-ring"] }
+# `tls-aws-lc`: rustls with the aws-lc provider, which offers the hybrid ML-KEM key exchange (D-34).
+etcd-client = { version = "0.21", optional = true, features = ["tls-aws-lc"] }
 ledger-core = { path = "../ledger-core", version = "0.0.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
