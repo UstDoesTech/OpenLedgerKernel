@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use rcgen::{KeyPair, RemoteKeyPair, SignatureAlgorithm};
+use rcgen::{PublicKeyData, SignatureAlgorithm, SigningKey};
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair as _};
 
@@ -157,22 +157,24 @@ impl<R: Runner> Signer for KmsSigner<R> {
 }
 
 /// Lets rcgen sign through a [`Signer`].
-struct Remote(Arc<dyn Signer>);
+pub struct Remote(Arc<dyn Signer>);
 
-impl RemoteKeyPair for Remote {
-    fn public_key(&self) -> &[u8] {
+impl PublicKeyData for Remote {
+    fn der_bytes(&self) -> &[u8] {
         self.0.public_key()
-    }
-    fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
-        self.0.sign(msg).map_err(|_| rcgen::Error::RemoteKeyError)
     }
     fn algorithm(&self) -> &'static SignatureAlgorithm {
         &rcgen::PKCS_ECDSA_P256_SHA256
     }
 }
 
+impl SigningKey for Remote {
+    fn sign(&self, msg: &[u8]) -> Result<Vec<u8>, rcgen::Error> {
+        self.0.sign(msg).map_err(|_| rcgen::Error::RemoteKeyError)
+    }
+}
+
 /// An rcgen key that signs through the signer.
-pub fn key_pair(signer: Arc<dyn Signer>) -> Result<KeyPair, PkiError> {
-    KeyPair::from_remote(Box::new(Remote(signer)))
-        .map_err(|_| PkiError::Signer("the key was not accepted"))
+pub fn key_pair(signer: Arc<dyn Signer>) -> Result<Remote, PkiError> {
+    Ok(Remote(signer))
 }

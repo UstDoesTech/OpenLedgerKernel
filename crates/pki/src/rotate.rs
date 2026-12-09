@@ -24,7 +24,7 @@ use time::OffsetDateTime;
 
 use crate::error::PkiError;
 use crate::manifest::{CellEntry, Cloud, Database, EtcdMember, Manifest, Node, NodeRole};
-use crate::signer::{Signer, key_pair};
+use crate::signer::{Remote, Signer, key_pair};
 use crate::store::SecretStore;
 
 /// Certificates last this long.
@@ -204,7 +204,7 @@ struct Issued {
 }
 
 impl<'a> Rotation<'a> {
-    fn authority(&self) -> Result<(rcgen::Certificate, KeyPair, String), PkiError> {
+    fn authority(&self) -> Result<(rcgen::Issuer<'static, Remote>, String), PkiError> {
         let key = key_pair(self.signer.clone())?;
         let cert = authority_params()
             .self_signed(&key)
@@ -226,7 +226,7 @@ impl<'a> Rotation<'a> {
                 pem
             }
         };
-        Ok((cert, key, pem))
+        Ok((rcgen::Issuer::new(authority_params(), key), pem))
     }
 
     /// The five files of one database node, as the node agent lists them for its role: a server
@@ -237,8 +237,7 @@ impl<'a> Rotation<'a> {
         db: &Database,
         node: &Node,
         ca_pem: &str,
-        issuer: &rcgen::Certificate,
-        issuer_key: &KeyPair,
+        issuer: &rcgen::Issuer<'_, Remote>,
     ) -> Result<(Entries, usize), PkiError> {
         let ip = |a: &str| {
             a.parse::<std::net::IpAddr>()
@@ -266,7 +265,7 @@ impl<'a> Rotation<'a> {
             p.not_before = self.now - time::Duration::minutes(10);
             p.not_after = self.now + time::Duration::days(CERTIFICATE_DAYS);
             let cert = p
-                .signed_by(&key, issuer, issuer_key)
+                .signed_by(&key, issuer)
                 .map_err(|_| PkiError::Issuing("the authority could not sign it"))?;
             Ok::<_, PkiError>((cert.pem(), key.serialize_pem()))
         };
@@ -296,8 +295,7 @@ impl<'a> Rotation<'a> {
         &self,
         member: &EtcdMember,
         ca_pem: &str,
-        issuer: &rcgen::Certificate,
-        issuer_key: &KeyPair,
+        issuer: &rcgen::Issuer<'_, Remote>,
     ) -> Result<Entries, PkiError> {
         let ip: std::net::IpAddr = member
             .address
@@ -316,7 +314,7 @@ impl<'a> Rotation<'a> {
             p.not_before = self.now - time::Duration::minutes(10);
             p.not_after = self.now + time::Duration::days(CERTIFICATE_DAYS);
             let cert = p
-                .signed_by(&key, issuer, issuer_key)
+                .signed_by(&key, issuer)
                 .map_err(|_| PkiError::Issuing("the authority could not sign it"))?;
             Ok::<_, PkiError>((cert.pem(), key.serialize_pem()))
         };
@@ -337,8 +335,7 @@ impl<'a> Rotation<'a> {
     fn issue(
         &self,
         cell: &CellEntry,
-        issuer: &rcgen::Certificate,
-        issuer_key: &KeyPair,
+        issuer: &rcgen::Issuer<'_, Remote>,
     ) -> Result<Issued, PkiError> {
         let ip: std::net::IpAddr = cell
             .address
@@ -358,7 +355,7 @@ impl<'a> Rotation<'a> {
             p.not_before = self.now - time::Duration::minutes(10);
             p.not_after = self.now + time::Duration::days(CERTIFICATE_DAYS);
             let cert = p
-                .signed_by(&key, issuer, issuer_key)
+                .signed_by(&key, issuer)
                 .map_err(|_| PkiError::Issuing("the authority could not sign it"))?;
             Ok::<_, PkiError>((cert.pem(), key.serialize_pem()))
         };
@@ -472,11 +469,11 @@ impl<'a> Rotation<'a> {
             }
         }
 
-        let (issuer, issuer_key, ca_pem) = self.authority()?;
+        let (issuer, ca_pem) = self.authority()?;
 
         if kind.certificates() {
             for (cell, entries) in cells.iter().zip(now.iter_mut()) {
-                let issued = self.issue(cell, &issuer, &issuer_key)?;
+                let issued = self.issue(cell, &issuer)?;
                 entries.insert("server.crt".into(), issued.server.0);
                 entries.insert("server.key".into(), issued.server.1);
                 entries.insert("etcd-client.crt".into(), issued.etcd.0);
@@ -500,7 +497,7 @@ impl<'a> Rotation<'a> {
                     continue;
                 }
                 for node in &db.nodes {
-                    let (files, made) = self.issue_node(db, node, &ca_pem, &issuer, &issuer_key)?;
+                    let (files, made) = self.issue_node(db, node, &ca_pem, &issuer)?;
                     let text = serde_json::to_string(&files).map_err(|_| PkiError::Stopped {
                         step: 1,
                         why: "a secret could not be encoded",
@@ -519,7 +516,7 @@ impl<'a> Rotation<'a> {
         // The etcd members' files, made with everything else and written with the database machines'.
         if kind.certificates() {
             for member in &self.manifest.etcd_members {
-                let files = self.issue_member(member, &ca_pem, &issuer, &issuer_key)?;
+                let files = self.issue_member(member, &ca_pem, &issuer)?;
                 let text = serde_json::to_string(&files).map_err(|_| PkiError::Stopped {
                     step: 1,
                     why: "a secret could not be encoded",
