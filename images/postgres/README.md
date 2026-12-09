@@ -1,7 +1,7 @@
 # Postgres node image
 
 One image runs one node of a cell's Postgres, as primary or standby. It is vanilla
-PostgreSQL 16 from the official image, with no extensions, no logical replication slots and no
+PostgreSQL 18 (Debian 13, so OpenSSL 3.5 and the hybrid post-quantum key exchange) from the official image, with no extensions, no logical replication slots and no
 replication slots of any kind. A node agent (`crates/node-agent`) prepares the node and then
 becomes `postgres`.
 
@@ -25,7 +25,7 @@ escalation, and no route to the internet.
   "tenant": "ten_acme",
   "node": "cell-a-n1",
   "role": "primary",
-  "postgres_version": 16,
+  "postgres_version": 18,
   "primary_address": "cell-a-n1.db.internal",
   "synchronous_standby_names": "ANY 1 (cell-a-n2, cell-a-n3)",
   "secret_id": "cell-a/administrator"

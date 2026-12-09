@@ -473,3 +473,31 @@ mod application_role {
         );
     }
 }
+
+#[test]
+fn postgres_16_and_18_are_accepted_and_17_is_not() {
+    for version in ["16", "18"] {
+        assert!(
+            NodeConfig::from_json(&PRIMARY.replace("16", version)).is_ok(),
+            "version {version}"
+        );
+    }
+    assert!(NodeConfig::from_json(&PRIMARY.replace("16", "17")).is_err());
+}
+
+#[test]
+fn ssl_groups_prefers_the_hybrid_group_on_18_and_is_left_out_on_16() {
+    let paths = paths();
+    let on_18 = plan::server_args(
+        &NodeConfig::from_json(&PRIMARY.replace("16", "18")).unwrap(),
+        &paths,
+    );
+    let on_16 = plan::server_args(&NodeConfig::from_json(PRIMARY).unwrap(), &paths);
+    assert!(
+        on_18
+            .iter()
+            .any(|a| a == "ssl_groups=X25519MLKEM768:X25519"),
+        "{on_18:?}"
+    );
+    assert!(on_16.iter().all(|a| !a.contains("ssl_groups")), "{on_16:?}");
+}

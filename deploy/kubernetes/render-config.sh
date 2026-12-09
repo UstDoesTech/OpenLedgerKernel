@@ -43,7 +43,7 @@ cat > "$out" <<JSON
   "tenant": "${TENANT}",
   "node": "${POD_NAME}",
   "role": "${role}",
-  "postgres_version": 16,
+  "postgres_version": 18,
   "primary_address": "${address}",
   "synchronous_standby_names": "${sync}",
   "secret_id": "${SECRET_ID}"

@@ -105,6 +105,12 @@ pub fn server_args(config: &NodeConfig, paths: &Paths) -> Vec<String> {
     add("ssl_key_file", tls.join("server.key").display().to_string());
     add("ssl_ca_file", tls.join("ca.crt").display().to_string());
     add("ssl_min_protocol_version", "TLSv1.3".into());
+    // Hybrid post-quantum key exchange first (D-34), the classical group as the fallback. The
+    // setting exists from PostgreSQL 18, and the group needs OpenSSL 3.5 or later, which the
+    // node image has.
+    if config.postgres_version >= 18 {
+        add("ssl_groups", "X25519MLKEM768:X25519".into());
+    }
     add("password_encryption", "scram-sha-256".into());
 
     // Physical streaming replication only. No slots of any kind, so no logical slots.

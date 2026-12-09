@@ -171,7 +171,7 @@ impl Run {
             String::new()
         };
         let config = format!(
-            r#"{{"tenant":"ten_test","node":"{node}","role":"{role}","postgres_version":16,"primary_address":"{primary}","synchronous_standby_names":"{sync}","secret_id":"{SECRET_ID}"{api}}}"#
+            r#"{{"tenant":"ten_test","node":"{node}","role":"{role}","postgres_version":18,"primary_address":"{primary}","synchronous_standby_names":"{sync}","secret_id":"{SECRET_ID}"{api}}}"#
         );
         std::fs::write(dir.join("node.json"), config).unwrap();
         make_world_readable(&dir);
@@ -460,7 +460,29 @@ fn three_containers_commit_with_a_quorum_and_keep_their_data() {
     assert_eq!(
         run.query("n1", &password, "show server_version_num")
             .get(..2),
-        Some("16")
+        Some("18")
+    );
+    // ---- the key exchange is post-quantum when the client can do it, and still works when not ----
+    // The image's own OpenSSL (3.5 or later) plays the client, once offering only the hybrid group
+    // and once only the classical one, and says which group the handshake used (D-34).
+    for (offered, used) in [("X25519MLKEM768", "X25519MLKEM768"), ("X25519", "X25519")] {
+        let handshake = docker_ok(&[
+            "exec",
+            &primary,
+            "sh",
+            "-c",
+            &format!(
+                "echo | openssl s_client -starttls postgres -connect 127.0.0.1:5432 -groups {offered} 2>&1"
+            ),
+        ]);
+        assert!(
+            handshake.contains(&format!("Negotiated TLS1.3 group: {used}")),
+            "offering only {offered} the node should use {used}: {handshake}"
+        );
+    }
+    assert_eq!(
+        run.query("n1", &password, "show ssl_groups"),
+        "X25519MLKEM768:X25519"
     );
     assert_eq!(
         run.query("n1", &password, "select count(*) from pg_replication_slots"),
@@ -551,7 +573,7 @@ fn three_containers_commit_with_a_quorum_and_keep_their_data() {
     let name = format!("{}-wrong-role", run.id);
     std::fs::write(
         run.mounts("n2").join("node.json"),
-        format!(r#"{{"tenant":"ten_test","node":"n2","role":"primary","postgres_version":16,"primary_address":"{primary}","synchronous_standby_names":"ANY 1 (n1)","secret_id":"{SECRET_ID}"}}"#),
+        format!(r#"{{"tenant":"ten_test","node":"n2","role":"primary","postgres_version":18,"primary_address":"{primary}","synchronous_standby_names":"ANY 1 (n1)","secret_id":"{SECRET_ID}"}}"#),
     )
     .unwrap();
     make_world_readable(&run.mounts("n2"));

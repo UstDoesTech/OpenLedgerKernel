@@ -7,7 +7,7 @@
 # starts (see images/api/README.md), and the service reads them from the paths the environment
 # names.
 
-FROM rust:1.100-bookworm AS build
+FROM rust:1.100-trixie AS build
 WORKDIR /src
 
 # etcd-client compiles its protocol files while it builds, so it needs the protobuf compiler and
@@ -22,12 +22,13 @@ COPY crates crates
 COPY ui ui
 RUN cargo build --release --locked -p api
 
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
-# libssl for the connection to the cell's database; certificates so that nothing has to be mounted
+# libssl for the connection to the cell's database (OpenSSL 3.5 on Debian 13, which offers the hybrid
+# post-quantum key exchange X25519MLKEM768 by default, D-34); certificates so that nothing has to be mounted
 # for the system's own trust store.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends libssl3 ca-certificates \
+ && apt-get install -y --no-install-recommends libssl3t64 ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin ledger
 

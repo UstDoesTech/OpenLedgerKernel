@@ -22,7 +22,7 @@ locals {
     tenant                    = var.tenant
     node                      = local.names[i]
     role                      = i == 0 ? "primary" : "standby"
-    postgres_version          = 16
+    postgres_version          = 18
     primary_address           = local.addresses[0]
     synchronous_standby_names = i == 0 ? "ANY 1 (${join(", ", slice(local.names, 1, 3))})" : ""
     secret_id                 = local.secret_id
