@@ -245,9 +245,19 @@
 
         <section id="screen-activity" class="screen" aria-labelledby="screen-activity-heading" hidden>
           <h2 id="screen-activity-heading" tabindex="-1">Activity</h2>
-          <div class="card empty">
-            <p>This screen is not built yet.</p>
-            <p class="hint">Every movement on an account will be listed here.</p>
+          <div class="card" role="group" aria-labelledby="act-heading">
+            <div class="card-head">
+              <h3 id="act-heading">Timeline</h3>
+              <button type="button" id="act-refresh" class="quiet">Refresh</button>
+            </div>
+            <p id="act-error" class="error" role="alert" hidden></p>
+            <p id="act-note" class="hint" role="status"></p>
+            <div id="act-empty" hidden>
+              <p>Nothing has moved yet. Money you move will appear here, newest first.</p>
+              <button type="button" id="act-move">Move money</button>
+            </div>
+            <ol id="act-list" class="timeline"></ol>
+            <p><button type="button" id="act-more" class="quiet" hidden>Show more</button></p>
           </div>
         </section>
 

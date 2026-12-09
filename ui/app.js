@@ -25,6 +25,15 @@ let moving = null;
 let listing = 0;
 let nextCursor = null;
 let overviewRun = 0;
+let activityRun = 0;
+// How many times each journal was sent again from this page, by journal. A repeat writes nothing,
+// so the cell holds no trace of it: only the page that sent it can mark it.
+const sentAgain = new Map();
+// The timeline's journals, newest first, and how many are showing.
+let timeline = [];
+let timelineShown = 0;
+// The name of the cell serving this page, when the cell said it.
+let servingCell = null;
 
 const SIGN_IN_MESSAGES = {
   401: "That username and password were not accepted.",
@@ -76,6 +85,7 @@ function showScreen(name, focus) {
   }
   if (name === "accounts" && session.token !== null) loadAccounts(false);
   if (name === "overview" && session.token !== null) loadOverview();
+  if (name === "activity" && session.token !== null) loadActivity();
   if (focus) $(name === "overview" ? "overview-heading" : `screen-${name}-heading`).focus();
 }
 
@@ -127,6 +137,7 @@ async function checkCell() {
   try {
     const reply = await fetch("/healthz", { cache: "no-store", credentials: "omit" });
     const body = parseExact(await reply.text());
+    servingCell = typeof body.cell === "string" ? body.cell : null;
     line.textContent = typeof body.cell === "string" ? `Cell ${body.cell}` : "This cell";
     ready.textContent = readiness(body);
     $("ov-name").textContent = typeof body.cell === "string" ? body.cell : "";
@@ -167,6 +178,14 @@ function forget() {
   $("opened").textContent = "";
   listing += 1;
   overviewRun += 1;
+  activityRun += 1;
+  sentAgain.clear();
+  timeline = [];
+  timelineShown = 0;
+  $("act-list").replaceChildren();
+  for (const id of ["act-empty", "act-more"]) $(id).hidden = true;
+  $("act-note").textContent = "";
+  showError("act-error", "");
   nextCursor = null;
   for (const id of ["ov-accounts-rows", "ov-moves-rows"]) $(id).replaceChildren();
   for (const id of ["ov-accounts", "ov-moves", "ov-accounts-empty", "ov-all-accounts"]) $(id).hidden = true;
@@ -277,7 +296,7 @@ async function call(path, options = {}) {
     } catch {
       // A reply with no body, or one that is not JSON.
     }
-    return { status: reply.status, body };
+    return { status: reply.status, body, asOf: reply.headers.get("ledger-as-of") };
   } catch {
     return { status: 0, body: null };
   }
@@ -552,6 +571,232 @@ async function loadOverview() {
   $("ov-moves-note").textContent = note;
 }
 
+// ---- Activity ----
+
+const ACTIVITY_ACCOUNTS = 10;
+const ACTIVITY_DAYS = 90;
+const ACTIVITY_PAGES = 25;
+const ACTIVITY_STEP = 20;
+
+// All of one account's entries since a time, followed page by page to the end. Entries come oldest
+// first, so stopping early would drop the newest. An account with more than the pages allow is
+// left out and said so, rather than shown with its newest movements missing.
+async function entriesSince(account, since) {
+  const items = [];
+  let cursor = null;
+  for (let page = 0; page < ACTIVITY_PAGES; page += 1) {
+    const query = `limit=200&posted_from=${since}${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
+    const read = await call(`/v1/accounts/${encodeURIComponent(account)}/entries?${query}`);
+    if (read.status !== 200 || !Array.isArray(read.body?.items)) return { ok: false, items: [], tooMany: false };
+    items.push(...read.body.items);
+    cursor = typeof read.body.next_cursor === "string" ? read.body.next_cursor : null;
+    if (cursor === null) return { ok: true, items, tooMany: false };
+  }
+  return { ok: true, items: [], tooMany: true };
+}
+
+function sinceDays(days) {
+  const start = new Date(Date.now() - days * 24 * 3600 * 1000);
+  return start.toISOString().replace(/\.[0-9]+Z$/, "Z");
+}
+
+function legLine(leg) {
+  const line = document.createElement("li");
+  const side = document.createElement("span");
+  side.textContent = leg.side === "debit" ? "Debit" : leg.side === "credit" ? "Credit" : leg.side;
+  const account = document.createElement("code");
+  account.textContent = leg.account;
+  const amount = document.createElement("span");
+  renderMoney(amount, leg.amount);
+  line.append(side, account, amount);
+  if (leg.cell !== null && servingCell !== null && leg.cell !== servingCell) {
+    const where = document.createElement("span");
+    where.className = "tag";
+    where.textContent = `From cell ${leg.cell}`;
+    line.append(where);
+  }
+  return line;
+}
+
+// Fills a journal's panel the first time it is opened: the legs this cell holds, where it holds
+// them and how fresh the read is.
+async function openJournal(item, button, panel) {
+  const open = panel.hidden;
+  panel.hidden = !open;
+  button.setAttribute("aria-expanded", String(open));
+  button.textContent = open ? "Hide entries" : "Show entries";
+  if (!open || panel.dataset.loaded === "yes") return;
+  panel.replaceChildren();
+  const waiting = document.createElement("p");
+  waiting.textContent = "Reading the journal.";
+  panel.append(waiting);
+  const result = await call(`/v1/journals/${encodeURIComponent(item.journal)}`);
+  if (!session.token) return;
+  panel.replaceChildren();
+  const body = result.body;
+  const legs = Array.isArray(body?.entries) ? body.entries : null;
+  if (
+    result.status !== 200 ||
+    legs === null ||
+    typeof body?.state !== "string" ||
+    typeof body?.held_at !== "string" ||
+    legs.some((l) => typeof l?.account_id !== "string" || typeof l?.side !== "string" || formatMoney(l?.amount) === null)
+  ) {
+    const problem = document.createElement("p");
+    problem.className = "error";
+    problem.setAttribute("role", "alert");
+    problem.textContent = result.status === 200 ? "The cell's answer could not be shown exactly. Try again." : say(result.status);
+    panel.append(problem);
+    return;
+  }
+  const facts = document.createElement("dl");
+  const add = (label, text) => {
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const value = document.createElement("dd");
+    value.textContent = text;
+    facts.append(term, value);
+  };
+  add("State", body.state);
+  add("Held at cell", body.held_at);
+  if (typeof body.posted_at === "string") add("Posted", whenText(body.posted_at));
+  add("Read as of", typeof result.asOf === "string" ? whenText(result.asOf) : "not said by the cell");
+  const table = document.createElement("table");
+  const caption = document.createElement("caption");
+  caption.textContent = "Entries this cell holds for the journal";
+  const head = document.createElement("thead");
+  const headRow = document.createElement("tr");
+  for (const name of ["Account", "Side", "Amount"]) {
+    const th = document.createElement("th");
+    th.scope = "col";
+    th.textContent = name;
+    headRow.append(th);
+  }
+  head.append(headRow);
+  const rows = document.createElement("tbody");
+  for (const leg of legs) {
+    const row = document.createElement("tr");
+    const account = document.createElement("th");
+    account.scope = "row";
+    account.textContent = leg.account_id;
+    const side = document.createElement("td");
+    side.textContent = leg.side === "debit" ? "Debit" : leg.side === "credit" ? "Credit" : leg.side;
+    const amount = document.createElement("td");
+    renderMoney(amount, leg.amount);
+    row.append(account, side, amount);
+    rows.append(row);
+  }
+  table.append(caption, head, rows);
+  panel.append(facts, table);
+  panel.dataset.loaded = "yes";
+}
+
+function timelineItem(item, index) {
+  const li = document.createElement("li");
+  li.className = "move";
+  const head = document.createElement("div");
+  head.className = "move-head";
+  const when = document.createElement("p");
+  when.className = "move-when";
+  when.textContent = whenText(item.at);
+  const journal = document.createElement("p");
+  const name = document.createElement("code");
+  name.textContent = item.journal;
+  journal.append("Journal ", name);
+  const button = document.createElement("button");
+  button.setAttribute("type", "button");
+  button.className = "quiet";
+  button.textContent = "Show entries";
+  button.setAttribute("aria-expanded", "false");
+  button.setAttribute("aria-label", `Show entries of journal ${item.journal}`);
+  const panel = document.createElement("div");
+  panel.className = "journal-panel";
+  panel.hidden = true;
+  button.setAttribute("aria-controls", `journal-panel-${index}`);
+  panel.id = `journal-panel-${index}`;
+  button.addEventListener("click", () => openJournal(item, button, panel));
+  head.append(when, journal, button);
+  li.append(head);
+  const again = sentAgain.get(item.journal);
+  if (again !== undefined) {
+    const tag = document.createElement("p");
+    const mark = document.createElement("span");
+    mark.className = "tag";
+    mark.textContent = "Repeat";
+    tag.append(mark, again === 1 ? "Sent again from this page once. The repeat wrote nothing new." : `Sent again from this page ${again} times. The repeats wrote nothing new.`);
+    li.append(tag);
+  }
+  const legs = document.createElement("ul");
+  legs.className = "legs";
+  legs.append(...item.legs.map(legLine));
+  li.append(legs, panel);
+  return li;
+}
+
+function drawTimeline() {
+  const shown = timeline.slice(0, timelineShown);
+  $("act-list").replaceChildren(...shown.map(timelineItem));
+  $("act-more").hidden = timelineShown >= timeline.length;
+}
+
+// Reads the person's accounts and their recent entries, groups the entries by journal and shows the
+// newest journals first. Only what the cell sends is shown.
+async function loadActivity() {
+  const mine = (activityRun += 1);
+  showError("act-error", "");
+  $("act-note").textContent = "";
+  const result = await call("/v1/accounts?limit=200");
+  if (mine !== activityRun) return;
+  if (result.status !== 200 || !Array.isArray(result.body?.accounts)) {
+    fail("act-error", result);
+    $("act-empty").hidden = true;
+    return;
+  }
+  const accounts = result.body.accounts.filter((a) => typeof a?.account_id === "string");
+  const first = accounts.slice(0, ACTIVITY_ACCOUNTS);
+  const since = sinceDays(ACTIVITY_DAYS);
+  const found = await Promise.all(first.map((a) => entriesSince(a.account_id, since)));
+  if (mine !== activityRun) return;
+
+  const journals = new Map();
+  let unread = 0;
+  let tooMany = 0;
+  found.forEach((f, i) => {
+    if (!f.ok) unread += 1;
+    if (f.tooMany) tooMany += 1;
+    const cell = typeof first[i].home?.cell === "string" ? first[i].home.cell : null;
+    for (const e of f.items) {
+      if (
+        typeof e?.journal_id !== "string" ||
+        typeof e?.posted_at !== "string" ||
+        typeof e?.side !== "string" ||
+        formatMoney(e?.amount) === null
+      ) {
+        continue;
+      }
+      const item = journals.get(e.journal_id) ?? { journal: e.journal_id, at: e.posted_at, legs: [] };
+      if (e.posted_at > item.at) item.at = e.posted_at;
+      item.legs.push({ account: first[i].account_id, side: e.side, amount: e.amount, cell });
+      journals.set(e.journal_id, item);
+    }
+  });
+  timeline = [...journals.values()].sort((a, b) =>
+    a.at < b.at ? 1 : a.at > b.at ? -1 : a.journal < b.journal ? 1 : -1,
+  );
+  timelineShown = timeline.length < ACTIVITY_STEP ? timeline.length : ACTIVITY_STEP;
+  drawTimeline();
+  // Empty only when nothing was left unread or left out, so a failure never looks like "nothing".
+  $("act-empty").hidden = !(timeline.length === 0 && unread === 0 && tooMany === 0);
+  if (unread > 0) showError("act-error", "Some accounts could not be read, so their movements are missing. Try again.");
+  const notes = [];
+  if (timeline.length > 0 || unread === 0) {
+    notes.push(`Movements from the last ${ACTIVITY_DAYS} days in ${first.length === 1 ? "your account" : `your first ${first.length} accounts`}, newest first.`);
+  }
+  if (accounts.length > first.length) notes.push(`${accounts.length - first.length} more accounts are not included.`);
+  if (tooMany > 0) notes.push(`${tooMany === 1 ? "One account has" : `${tooMany} accounts have`} too many recent movements to list here and ${tooMany === 1 ? "is" : "are"} left out.`);
+  $("act-note").textContent = notes.join(" ");
+}
+
 // ---- Open an account ----
 
 async function openAccount(event) {
@@ -782,6 +1027,7 @@ async function sendTransfer(errorId, button) {
   $("m-payer").textContent = body.payer_account_id;
   $("m-payee").textContent = body.payee_account_id;
   $("m-key").textContent = moving.key;
+  if (body.replayed) sentAgain.set(body.journal_id, (sentAgain.get(body.journal_id) ?? 0) + 1);
   $("m-watermarks").replaceChildren(...rows);
   showError("moved-error", "");
   showStep(2, true);
@@ -796,6 +1042,12 @@ function newTransfer() {
 
 for (const screen of SCREENS) $(`nav-${screen}`).addEventListener("click", () => showScreen(screen, true));
 $("theme").addEventListener("click", switchTheme);
+$("act-refresh").addEventListener("click", loadActivity);
+$("act-more").addEventListener("click", () => {
+  timelineShown = timelineShown + ACTIVITY_STEP < timeline.length ? timelineShown + ACTIVITY_STEP : timeline.length;
+  drawTimeline();
+});
+$("act-move").addEventListener("click", () => showScreen("move", true));
 $("ov-refresh").addEventListener("click", loadOverview);
 $("ov-open").addEventListener("click", () => {
   showScreen("accounts", false);

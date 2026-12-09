@@ -184,6 +184,20 @@ try {
   seen = await overview(4);
   expect(seen.includes("26.00 GBP") && seen.includes("974.00 GBP"), "the overview changed after the second transfer");
 
+  // Activity: both transfers are on the timeline, newest first, and the first one is marked as sent
+  // again. Opening it shows its two entries and how fresh the read is.
+  await go("activity");
+  await page.waitForFunction(() => document.querySelectorAll("#act-list > li").length === 2, { timeout: 15000 });
+  const rowsText = await page.$$eval("#act-list > li", (els) => els.map((e) => e.innerText));
+  expect(rowsText[1].includes(`Journal ${journal}`), "the first transfer was on the timeline, older");
+  expect(rowsText[1].includes("Repeat") && !rowsText[0].includes("Repeat"), "only the transfer sent again was marked");
+  expect(!rowsText[0].includes(`Journal ${journal}`), "the newest transfer was a different journal");
+  await page.click("#act-list > li:nth-child(2) button");
+  await page.waitForFunction(() => document.querySelector("#act-list > li:nth-child(2) .journal-panel").innerText.includes("Read as of"), { timeout: 15000 });
+  const opened = await page.$eval("#act-list > li:nth-child(2) .journal-panel", (e) => e.innerText);
+  expect(opened.includes(payer) && opened.includes(payee) && opened.includes("State"), "the opened journal showed both entries");
+  expect(/Read as of\s+\d{4}-\d{2}-\d{2} \d{2}:\d{2} UTC/.test(opened), "the opened journal said how fresh the read was");
+
   // An amount the currency cannot hold is refused before it is sent.
   await go("move");
   await page.click("#move-new");
