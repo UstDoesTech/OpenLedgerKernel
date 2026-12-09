@@ -62,6 +62,20 @@
 
         <section id="screen-accounts" class="screen" aria-labelledby="screen-accounts-heading" hidden>
           <h2 id="screen-accounts-heading" tabindex="-1">Accounts</h2>
+          <div class="card" role="group" aria-labelledby="list-heading">
+            <div class="card-head">
+              <h3 id="list-heading">Your accounts</h3>
+              <button type="button" id="list-refresh" class="quiet">Refresh</button>
+            </div>
+            <p id="list-error" class="error" role="alert" hidden></p>
+            <p id="copied" class="hint" role="status"></p>
+            <div id="list-empty" hidden>
+              <p>You have no accounts yet. Open one to start.</p>
+              <button type="button" id="list-open">Open an account</button>
+            </div>
+            <ul id="account-cards" class="cards"></ul>
+            <p><button type="button" id="list-more" class="quiet" hidden>Show more accounts</button></p>
+          </div>
           <div class="card" aria-labelledby="open-heading" role="group">
             <h3 id="open-heading">Open an account</h3>
             <form id="open" novalidate>

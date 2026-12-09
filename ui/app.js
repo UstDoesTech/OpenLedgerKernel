@@ -20,6 +20,10 @@ let pending = null;
 // they stay the same, even after the cell answers, so pressing the button again is a repeat and
 // never a second transfer. Changing any detail, or starting a new transfer, makes a new key.
 let moving = null;
+// Which account list answer is current. Signing out, or asking again, makes an older answer stale,
+// so it is dropped instead of shown.
+let listing = 0;
+let nextCursor = null;
 
 const SIGN_IN_MESSAGES = {
   401: "That username and password were not accepted.",
@@ -69,6 +73,7 @@ function showScreen(name, focus) {
     if (open) item.setAttribute("aria-current", "page");
     else item.removeAttribute("aria-current");
   }
+  if (name === "accounts" && session.token !== null) loadAccounts(false);
   if (focus) $(name === "overview" ? "overview-heading" : `screen-${name}-heading`).focus();
 }
 
@@ -145,6 +150,13 @@ function forget() {
   $("payee").value = "";
   $("opened").hidden = true;
   $("opened").textContent = "";
+  listing += 1;
+  nextCursor = null;
+  $("account-cards").replaceChildren();
+  $("list-empty").hidden = true;
+  $("list-more").hidden = true;
+  $("copied").textContent = "";
+  showError("list-error", "");
   $("account-view").hidden = true;
   for (const id of ["v-currency", "v-status", "v-cell", "b-posted", "b-held", "b-available", "b-overdraft"]) {
     $(id).replaceChildren();
@@ -272,6 +284,119 @@ function parseExact(text) {
   return JSON.parse(text.replace(/"minor"\s*:\s*(-?[0-9]+)/g, '"minor":"$1"'));
 }
 
+// ---- Your accounts ----
+
+const PAGE = 20;
+
+// Copies text with the clipboard API where the browser allows it (a secure page, with focus), and
+// otherwise with a hidden text box, which also works on a plain http address.
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const box = document.createElement("textarea");
+    box.value = text;
+    box.className = "offscreen";
+    box.setAttribute("readonly", "");
+    box.setAttribute("aria-hidden", "true");
+    document.body.append(box);
+    box.select();
+    let done = false;
+    try {
+      done = document.execCommand("copy");
+    } catch {
+      done = false;
+    }
+    box.remove();
+    return done;
+  }
+}
+
+async function copyAccount(id) {
+  const said = $("copied");
+  const done = await copyText(id);
+  said.textContent = done
+    ? "Account number copied."
+    : "The page could not copy it. Select the number and copy it yourself.";
+}
+
+// One card: the number with a copy button, the currency and status, and four amounts. Everything
+// from the cell goes in as text. `balances` is null when its read failed.
+function accountCard(account, balances) {
+  const card = document.createElement("li");
+  card.className = "account-card";
+  const heading = document.createElement("h4");
+  const number = document.createElement("code");
+  number.textContent = account.account_id;
+  const copy = document.createElement("button");
+  copy.setAttribute("type", "button");
+  copy.className = "quiet";
+  copy.textContent = "Copy number";
+  copy.setAttribute("aria-label", `Copy account number ${account.account_id}`);
+  copy.addEventListener("click", () => copyAccount(account.account_id));
+  heading.append(number, copy);
+  card.append(heading);
+  const facts = document.createElement("dl");
+  const add = (label, fill) => {
+    const group = document.createElement("div");
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const value = document.createElement("dd");
+    fill(value);
+    group.append(term, value);
+    facts.append(group);
+  };
+  add("Currency", (dd) => (dd.textContent = account.currency));
+  add("Status", (dd) => (dd.textContent = account.status));
+  const shown = [
+    ["Posted", balances?.posted],
+    ["Held", balances?.held],
+    ["Overdraft", balances?.arranged_overdraft],
+    ["Available", balances?.available],
+  ];
+  for (const [label, amount] of shown) {
+    add(label, (dd) => {
+      if (!renderMoney(dd, amount)) dd.textContent = "Could not be read";
+    });
+  }
+  card.append(facts);
+  return card;
+}
+
+// Reads one page of the person's accounts and their balances. `more` adds the next page to the
+// cards already shown; otherwise the list starts again.
+async function loadAccounts(more) {
+  const mine = (listing += 1);
+  showError("list-error", "");
+  const cursor = more ? nextCursor : null;
+  const query = `limit=${PAGE}${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
+  const result = await call(`/v1/accounts?${query}`);
+  if (mine !== listing) return;
+  if (result.status !== 200 || !Array.isArray(result.body?.accounts)) {
+    fail("list-error", result);
+    if (result.status === 200) showError("list-error", "The cell's list could not be shown. Try again.");
+    return;
+  }
+  const accounts = result.body.accounts.filter(
+    (a) => typeof a?.account_id === "string" && typeof a?.currency === "string" && typeof a?.status === "string",
+  );
+  const balances = await Promise.all(
+    accounts.map(async (a) => {
+      const read = await call(`/v1/accounts/${encodeURIComponent(a.account_id)}/balances`);
+      return read.status === 200 ? read.body : null;
+    }),
+  );
+  if (mine !== listing) return;
+  const cards = accounts.map((a, i) => accountCard(a, balances[i]));
+  const list = $("account-cards");
+  if (more) list.append(...cards);
+  else list.replaceChildren(...cards);
+  nextCursor = typeof result.body.next_cursor === "string" ? result.body.next_cursor : null;
+  $("list-more").hidden = nextCursor === null;
+  $("list-empty").hidden = list.children.length > 0;
+}
+
 // ---- Open an account ----
 
 async function openAccount(event) {
@@ -317,6 +442,7 @@ async function openAccount(event) {
     return;
   }
   $("account").value = id;
+  loadAccounts(false);
   $("opened").textContent = `Account opened. Its number is ${id}, and it is in the box below.`;
   $("opened").hidden = false;
 }
@@ -481,6 +607,9 @@ function newTransfer() {
 
 for (const screen of SCREENS) $(`nav-${screen}`).addEventListener("click", () => showScreen(screen, true));
 $("theme").addEventListener("click", switchTheme);
+$("list-refresh").addEventListener("click", () => loadAccounts(false));
+$("list-more").addEventListener("click", () => loadAccounts(true));
+$("list-open").addEventListener("click", () => $("currency").focus());
 labelTheme();
 showScreen("overview", false);
 $("sign-in").addEventListener("submit", signIn);

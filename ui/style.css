@@ -169,6 +169,17 @@ button[disabled] { opacity: 0.6; cursor: progress; }
 input:focus-visible, button:focus-visible { outline-offset: 3px; }
 h2:focus-visible, h3:focus-visible { outline-offset: 4px; border-radius: 4px; }
 
+/* Account cards */
+.card-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.75rem; }
+.card-head h3 { margin: 0; }
+.cards { list-style: none; margin: 0 0 0.5rem; padding: 0; display: grid; gap: 0.75rem; }
+.account-card { border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; background: var(--bg); }
+.account-card h4 { margin: 0 0 0.5rem; font-size: 1rem; display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; }
+.account-card dl { margin: 0; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: 0.75rem 1rem; }
+.account-card dl div { min-width: 0; }
+.account-card dt { color: var(--muted); font-weight: 500; font-size: 0.9rem; }
+.account-card button { padding: 0.25rem 0.75rem; font-size: 0.9rem; }
+
 /* Facts and money */
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 1rem; margin: 0 0 1rem; }
 dt { font-weight: 600; }
@@ -179,3 +190,5 @@ th, td { text-align: left; padding: 0.5rem 0.625rem; border-bottom: 1px solid va
 td { text-align: right; }
 .money-main { display: block; font-weight: 700; }
 .money-minor { display: block; color: var(--muted); font-size: 0.85rem; font-weight: 400; }
+
+.offscreen { position: absolute; left: -9999px; top: 0; width: 1px; height: 1px; opacity: 0; }
