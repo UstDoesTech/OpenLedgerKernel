@@ -4471,7 +4471,7 @@ tasks:
   - docs/design.md
 - id: S-13
   title: Sign the private PKI with ML-DSA
-  phase: P2
+  phase: P1
   workstream: S
   size: M
   status: blocked
