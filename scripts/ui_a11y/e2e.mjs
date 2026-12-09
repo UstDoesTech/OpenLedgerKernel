@@ -154,7 +154,11 @@ try {
     // looked like, in words that name no account.
     await page.waitForSelector("#read-button", { visible: true, timeout: 15000 });
     try {
-      await page.click("#read-button");
+      // The keyboard, not a mouse press: this step is about what the page does with the account, and
+      // a press needs the button to be inside the viewport at the moment it is made, which a tall
+      // page on a small CI window does not always give it. The keyboard walk covers real focus.
+      await page.focus("#read-button");
+      await page.keyboard.press("Enter");
     } catch (e) {
       const seen = await page.evaluate(() => {
         const b = document.getElementById("read-button");
