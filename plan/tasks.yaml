@@ -4445,7 +4445,7 @@ tasks:
   - The node agent writes ssl_groups so that X25519MLKEM768 is preferred and X25519 still works, and a test connects with only X25519MLKEM768 offered and checks the group used.
   - The API image moves to Debian 13 as well, so its OpenSSL is 3.5 or later, the API's own Postgres connection offers X25519MLKEM768, and a test checks that it was used against a node built from this image.
   - The three-node container test passes on the new image, and the image test that pins the version is changed to 18 in this pull request, so a person reviews it.
-  notes: Replaces Dependabot's Postgres 19 bump, which stays on Debian 12 and has no ML-KEM. Changing a pinned test means a person reviews it.
+  notes: Replaces Dependabot's Postgres 19 bump, which stays on Debian 12 and has no ML-KEM. The node agent refuses any postgres_version but 16 (crates/node-agent/src/config.rs), and node-agent tests, the image README and the image test pin 16, so each of those changes with the image and a person reviews them. ssl_groups exists only from PostgreSQL 18, so it is set only for 18 and later. The local compose file, the test workflow and the managed Postgres modules stay on 16, because the kernel still runs on any vanilla PostgreSQL 16 (D-02).
   refs:
   - images/postgres/README.md
 - id: S-12
