@@ -1,4 +1,4 @@
-//! The basic page (UI-01, D-20). Three files compiled into the binary and served at `/ui`, so the
+//! The basic page (UI-01, D-20). Five files compiled into the binary and served at `/ui`, so the
 //! page and the API share an origin and nothing else has to be set up. They need no token, because
 //! they hold none: the page asks for a token by signing in, and keeps it in memory only.
 //!
@@ -13,6 +13,8 @@ use axum::routing::get;
 const INDEX: &str = include_str!("../../../ui/index.html");
 const SCRIPT: &str = include_str!("../../../ui/app.js");
 const STYLE: &str = include_str!("../../../ui/style.css");
+const MONEY: &str = include_str!("../../../ui/money.js");
+const CURRENCIES: &str = include_str!("../../../ui/currencies.js");
 
 /// What the page may load and where it may send requests: its own origin and nothing else. It may
 /// not be framed, set a base address or post a form anywhere.
@@ -20,7 +22,14 @@ pub const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; script-src 'self'
 
 /// The paths the page is served at. They are not part of the API, so they are not in `ROUTES` or in
 /// `api/openapi.yaml`.
-pub const UI_PATHS: &[&str] = &["/ui", "/ui/", "/ui/app.js", "/ui/style.css"];
+pub const UI_PATHS: &[&str] = &[
+    "/ui",
+    "/ui/",
+    "/ui/app.js",
+    "/ui/style.css",
+    "/ui/money.js",
+    "/ui/currencies.js",
+];
 
 fn file(kind: &'static str, body: &'static str) -> Response {
     let mut response = (StatusCode::OK, body).into_response();
@@ -55,6 +64,14 @@ async fn style() -> Response {
     file("text/css; charset=utf-8", STYLE)
 }
 
+async fn money() -> Response {
+    file("text/javascript; charset=utf-8", MONEY)
+}
+
+async fn currencies() -> Response {
+    file("text/javascript; charset=utf-8", CURRENCIES)
+}
+
 /// The page's routes.
 pub fn routes() -> Router {
     Router::new()
@@ -62,6 +79,8 @@ pub fn routes() -> Router {
         .route("/ui/", get(index))
         .route("/ui/app.js", get(script))
         .route("/ui/style.css", get(style))
+        .route("/ui/money.js", get(money))
+        .route("/ui/currencies.js", get(currencies))
 }
 
 #[cfg(test)]
@@ -93,6 +112,8 @@ mod tests {
             ("/ui/", "text/html"),
             ("/ui/app.js", "text/javascript"),
             ("/ui/style.css", "text/css"),
+            ("/ui/money.js", "text/javascript"),
+            ("/ui/currencies.js", "text/javascript"),
         ] {
             let (status, headers, body) = get_path(path).await;
             assert_eq!(status, StatusCode::OK, "{path}");
@@ -147,7 +168,8 @@ mod tests {
         assert!(INDEX.contains("<html lang=\"en-GB\">"));
         assert!(INDEX.contains("<title>"));
         assert!(INDEX.contains("<main>"));
-        assert_eq!(INDEX.matches("<h1>").count(), 1);
+        assert_eq!(INDEX.matches("<h1").count(), 1);
+        assert!(INDEX.contains("<nav id=\"menu\" aria-label=\"Screens\""));
         for id in ["username", "password"] {
             assert!(INDEX.contains(&format!("<label for=\"{id}\">")), "{id}");
             assert!(INDEX.contains(&format!("<input id=\"{id}\"")), "{id}");
@@ -161,6 +183,8 @@ mod tests {
             ("index.html", INDEX),
             ("app.js", SCRIPT),
             ("style.css", STYLE),
+            ("money.js", MONEY),
+            ("currencies.js", CURRENCIES),
         ] {
             assert!(!text.contains("http://"), "{name}");
             assert!(!text.contains("https://"), "{name}");
@@ -196,30 +220,99 @@ mod tests {
     }
 
     #[test]
-    fn money_is_whole_minor_units_and_a_currency_and_never_a_decimal() {
-        for decimal in [
-            "parseFloat",
-            "toFixed",
-            "toLocale",
-            "NumberFormat",
-            "Math.round",
-            "Math.floor",
+    fn money_is_made_from_integers_by_one_function_and_never_from_a_float() {
+        for (name, text) in [
+            ("app.js", SCRIPT),
+            ("money.js", MONEY),
+            ("currencies.js", CURRENCIES),
         ] {
-            assert!(!SCRIPT.contains(decimal), "app.js must not use {decimal}");
-        }
-        // No scaling by a hundred, which is how pounds and pence get mixed up. (`* 1000` for a timer
-        // is not that, so only a standalone 100 counts.)
-        for op in ["/ 100", "* 100", "/100", "*100"] {
-            for (at, _) in SCRIPT.match_indices(op) {
-                let next = SCRIPT[at + op.len()..].chars().next().unwrap_or(' ');
-                assert!(next.is_ascii_digit(), "app.js scales by 100 with {op}");
+            for decimal in [
+                "parseFloat",
+                "toFixed",
+                "toLocale",
+                "NumberFormat",
+                "Math.",
+                "Number(",
+                "parseInt",
+                "toPrecision",
+            ] {
+                assert!(!text.contains(decimal), "{name} must not use {decimal}");
+            }
+            // No scaling by a hundred, which is how pounds and pence get mixed up. (`* 1000` for a
+            // timer is not that, so only a standalone 100 counts.)
+            for op in ["/ 100", "* 100", "/100", "*100"] {
+                for (at, _) in text.match_indices(op) {
+                    let next = text[at + op.len()..].chars().next().unwrap_or(' ');
+                    assert!(next.is_ascii_digit(), "{name} scales by 100 with {op}");
+                }
             }
         }
-        // The only way an amount is shown, and an amount that is not exact is refused.
-        assert!(SCRIPT.contains("`${value.minor} ${value.currency}`"));
-        assert!(SCRIPT.contains("Number.isSafeInteger(value.minor)"));
+        // The page shows an amount only through money.js, and reads every reply so that an amount
+        // stays text until money.js makes it an integer.
+        assert!(SCRIPT.contains("import { formatMoney, renderMoney } from \"./money.js\""));
+        assert!(SCRIPT.contains("function parseExact(text)"));
+        assert!(SCRIPT.contains("parseExact(await reply.text())"));
+        assert!(!SCRIPT.contains("reply.json()"));
+        assert!(!SCRIPT.contains(".minor"));
+        assert!(MONEY.contains("BigInt"));
         // An amount typed in is digits only.
         assert!(SCRIPT.contains("/^[0-9]{1,15}$/"));
+    }
+
+    #[test]
+    fn the_currency_exponents_are_the_kernels_own() {
+        // The page's table is written from the kernel's list. It must hold the same codes and the
+        // same exponent for every one.
+        let mut seen = 0;
+        for info in ledger_core::Currency::all() {
+            let code = info.code().as_str().to_owned();
+            let want = match info.minor_units() {
+                Some(n) => n.to_string(),
+                None => "null".to_owned(),
+            };
+            assert!(
+                CURRENCIES.contains(&format!("  {code}: {want},\n")),
+                "ui/currencies.js has the wrong exponent for {code}"
+            );
+            seen += 1;
+        }
+        let listed = CURRENCIES
+            .lines()
+            .filter(|l| l.starts_with("  ") && l.ends_with(','))
+            .count();
+        assert_eq!(
+            listed, seen,
+            "ui/currencies.js lists a different number of currencies"
+        );
+    }
+
+    #[test]
+    fn every_file_in_the_ui_folder_is_compiled_in_and_served() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui");
+        let mut found = 0;
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let name = entry.unwrap().file_name().into_string().unwrap();
+            if name.ends_with(".md") {
+                continue;
+            }
+            let served = if name == "index.html" {
+                "/ui".to_owned()
+            } else {
+                format!("/ui/{name}")
+            };
+            assert!(UI_PATHS.contains(&served.as_str()), "{name} is not served");
+            found += 1;
+        }
+        // index.html, app.js, style.css, money.js and currencies.js.
+        assert_eq!(found, 5);
+    }
+
+    #[test]
+    fn the_theme_is_kept_in_the_page_only() {
+        assert!(SCRIPT.contains("document.documentElement.dataset.theme"));
+        assert!(STYLE.contains("prefers-color-scheme: dark"));
+        assert!(STYLE.contains("[data-theme=\"dark\"]"));
+        assert!(STYLE.contains("font-variant-numeric: tabular-nums"));
     }
 
     #[test]

@@ -3,10 +3,12 @@
 // The token a sign-in returns is kept in `session` below and nowhere else: not in storage, not in
 // a cookie, not in a URL and not in any log. Reloading the page signs you out.
 //
-// Two rules for what the page says. Money is shown as whole minor units and its currency, and is
-// never turned into a decimal number, so there is no rounding to get wrong. And a failure is said
-// in the page's own words: nothing the server sends in an error is shown, because it could carry an
-// identifier.
+// Two rules for what the page says. Money is shown by ui/money.js alone: the figure in the
+// currency's usual units made from an integer, with the whole minor units beneath it, and never a
+// floating point number (D-32). And a failure is said in the page's own words: nothing the server
+// sends in an error is shown, because it could carry an identifier.
+
+import { formatMoney, renderMoney } from "./money.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -48,6 +50,42 @@ function showError(id, text) {
 function show(signedIn) {
   $("signed-out").hidden = signedIn;
   $("signed-in").hidden = !signedIn;
+  $("menu").hidden = !signedIn;
+  $("who-line").hidden = !signedIn;
+  $("sign-out").hidden = !signedIn;
+}
+
+// ---- The shell: screens and theme ----
+
+const SCREENS = ["overview", "accounts", "move", "activity", "pay", "products", "payees", "start"];
+
+// Shows one screen and marks its menu item. The heading takes focus when asked, so a keyboard or
+// screen reader person lands on the new screen.
+function showScreen(name, focus) {
+  for (const screen of SCREENS) {
+    const open = screen === name;
+    $(`screen-${screen}`).hidden = !open;
+    const item = $(`nav-${screen}`);
+    if (open) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
+  if (focus) $(name === "overview" ? "overview-heading" : `screen-${name}-heading`).focus();
+}
+
+function wantsDark() {
+  const set = document.documentElement.dataset.theme;
+  if (set) return set === "dark";
+  return window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
+function labelTheme() {
+  $("theme").textContent = wantsDark() ? "Use light theme" : "Use dark theme";
+}
+
+// The choice lives in the page only. Nothing is stored, so a reload follows the system again.
+function switchTheme() {
+  document.documentElement.dataset.theme = wantsDark() ? "light" : "dark";
+  labelTheme();
 }
 
 // ---- The cell ----
@@ -63,17 +101,27 @@ function readiness(body) {
   return "This cell is not ready.";
 }
 
+function setPill(text, good) {
+  const pill = $("cell-pill");
+  pill.textContent = text;
+  pill.dataset.state = good ? "good" : "bad";
+}
+
 async function checkCell() {
   const line = $("cell");
   const ready = $("ready");
   try {
     const reply = await fetch("/healthz", { cache: "no-store", credentials: "omit" });
-    const body = await reply.json();
-    line.textContent = `Served by cell ${body.cell}.`;
+    const body = parseExact(await reply.text());
+    line.textContent = `Cell ${body.cell}`;
     ready.textContent = readiness(body);
+    if (body.status === "ok") setPill("Ready", true);
+    else if (body.status === "draining") setPill("Draining", false);
+    else setPill("Not ready", false);
   } catch {
     line.textContent = "This cell did not answer.";
     ready.textContent = "This cell did not answer.";
+    setPill("No answer", false);
   }
 }
 
@@ -86,6 +134,7 @@ function forget() {
   pending = null;
   moving = null;
   $("who").textContent = "";
+  showScreen("overview", false);
   $("ready").textContent = "Not checked yet.";
   $("currency").value = "GBP";
   $("overdraft").value = "0";
@@ -98,7 +147,7 @@ function forget() {
   $("opened").textContent = "";
   $("account-view").hidden = true;
   for (const id of ["v-currency", "v-status", "v-cell", "b-posted", "b-held", "b-available", "b-overdraft"]) {
-    $(id).textContent = "";
+    $(id).replaceChildren();
   }
 }
 
@@ -131,7 +180,7 @@ async function signIn(event) {
       $("password").focus();
       return;
     }
-    const issued = await reply.json();
+    const issued = parseExact(await reply.text());
     session.token = issued.token;
     session.timer = setTimeout(
       () => signedOut("Your session ended. Sign in again."),
@@ -141,7 +190,7 @@ async function signIn(event) {
     $("username").value = "";
     $("password").value = "";
     show(true);
-    $("signed-in-heading").focus();
+    $("overview-heading").focus();
     checkCell();
   } catch {
     showError("sign-in-error", "This cell did not answer. Try again.");
@@ -180,7 +229,7 @@ async function call(path, options = {}) {
     const reply = await fetch(path, {
       method: options.method ?? "GET",
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.body === undefined ? undefined : stringifyExact(options.body),
       cache: "no-store",
       credentials: "omit",
     });
@@ -190,7 +239,7 @@ async function call(path, options = {}) {
     }
     let body = null;
     try {
-      body = await reply.json();
+      body = parseExact(await reply.text());
     } catch {
       // A reply with no body, or one that is not JSON.
     }
@@ -207,18 +256,20 @@ function fail(errorId, result) {
 
 // ---- Money ----
 
-// Whole minor units and the currency, as the server sent them. A number too big to be exact is
-// refused rather than shown wrong.
-function money(value) {
-  if (
-    value === null ||
-    typeof value !== "object" ||
-    !Number.isSafeInteger(value.minor) ||
-    typeof value.currency !== "string"
-  ) {
-    return null;
-  }
-  return `${value.minor} ${value.currency}`;
+// The other way round: an amount is held as digits (text), and goes out as a JSON integer, so it
+// is never a floating point number on the way out either. Only digits can reach the pattern.
+function stringifyExact(value) {
+  return JSON.stringify(value).replace(
+    /"minor":"(-?)0*([0-9]{1,19})"/g,
+    (_, sign, digits) => `"minor":${sign}${digits}`,
+  );
+}
+
+// Parses a reply so that no amount ever becomes a floating point number. Every "minor" value is
+// put in quotes first, as text, and money.js reads it as an integer. A number past 2^53 would lose
+// digits in JSON.parse, so it is never given the chance.
+function parseExact(text) {
+  return JSON.parse(text.replace(/"minor"\s*:\s*(-?[0-9]+)/g, '"minor":"$1"'));
 }
 
 // ---- Open an account ----
@@ -252,7 +303,7 @@ async function openAccount(event) {
   const result = await call("/v1/accounts", {
     method: "POST",
     key: pending.key,
-    body: { currency, overdraft_limit: { minor: Number(overdraft), currency } },
+    body: { currency, overdraft_limit: { minor: overdraft, currency } },
   });
   button.disabled = false;
   if (result.status !== 201 && result.status !== 200) {
@@ -296,22 +347,22 @@ async function readAccount(event) {
     }
   }
   const shown = [
-    money(balances.body?.posted),
-    money(balances.body?.held),
-    money(balances.body?.available),
-    money(balances.body?.arranged_overdraft),
+    balances.body?.posted,
+    balances.body?.held,
+    balances.body?.available,
+    balances.body?.arranged_overdraft,
   ];
-  if (shown.includes(null) || typeof account.body?.currency !== "string") {
+  if (shown.some((amount) => formatMoney(amount) === null) || typeof account.body?.currency !== "string") {
     showError("read-error", "The cell's answer could not be shown exactly. Try again.");
     return;
   }
   $("v-currency").textContent = account.body.currency;
   $("v-status").textContent = account.body.status;
   $("v-cell").textContent = account.body.home?.cell ?? "";
-  $("b-posted").textContent = shown[0];
-  $("b-held").textContent = shown[1];
-  $("b-available").textContent = shown[2];
-  $("b-overdraft").textContent = shown[3];
+  renderMoney($("b-posted"), shown[0]);
+  renderMoney($("b-held"), shown[1]);
+  renderMoney($("b-available"), shown[2]);
+  renderMoney($("b-overdraft"), shown[3]);
   $("account-view").hidden = false;
   $("account-heading").focus();
 }
@@ -383,7 +434,7 @@ async function moveMoney(event) {
     body: {
       payer_account_id: payer,
       payee_account_id: payee,
-      amount: { minor: Number(amount), currency },
+      amount: { minor: amount, currency },
     },
   });
   button.disabled = false;
@@ -393,7 +444,7 @@ async function moveMoney(event) {
     return;
   }
   const body = result.body;
-  const shown = money(body?.amount);
+  const shown = formatMoney(body?.amount);
   const rows = Array.isArray(body?.watermarks) ? watermarkRows(body.watermarks) : null;
   if (
     shown === null ||
@@ -412,7 +463,7 @@ async function moveMoney(event) {
     : "The transfer was posted. Pressing the button again sends the same key, so it is a repeat and writes nothing new.";
   $("m-status").textContent = body.status;
   $("m-journal").textContent = body.journal_id;
-  $("m-amount").textContent = shown;
+  renderMoney($("m-amount"), body.amount);
   $("m-payer").textContent = body.payer_account_id;
   $("m-payee").textContent = body.payee_account_id;
   $("m-key").textContent = moving.key;
@@ -428,6 +479,10 @@ function newTransfer() {
   $("payer").focus();
 }
 
+for (const screen of SCREENS) $(`nav-${screen}`).addEventListener("click", () => showScreen(screen, true));
+$("theme").addEventListener("click", switchTheme);
+labelTheme();
+showScreen("overview", false);
 $("sign-in").addEventListener("submit", signIn);
 $("sign-out").addEventListener("click", signOut);
 $("check").addEventListener("click", checkCell);
