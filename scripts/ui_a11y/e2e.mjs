@@ -55,6 +55,13 @@ try {
   await set("password", password);
   await page.keyboard.press("Enter");
   await shown("signed-in");
+  const go = async (name) => {
+    await page.click(`#nav-${name}`);
+    await shown(`screen-${name}`);
+  };
+  expect((await text("cell-pill")) === "Ready", "the header said the cell is ready");
+  expect((await text("cell")).startsWith("Cell "), "the header named the cell");
+  await go("accounts");
 
   // Two accounts. The payer may go below zero, so no funding is needed.
   await set("currency", "GBP");
@@ -69,6 +76,7 @@ try {
   expect(/^acc_/.test(payer) && /^acc_/.test(payee) && payer !== payee, "two different accounts were opened");
 
   // A transfer, then the same details again.
+  await go("move");
   await set("payer", payer);
   await set("payee", payee);
   await set("amount", "2500");
@@ -79,7 +87,7 @@ try {
   expect(/^[0-9a-f-]{36}$/.test(key) && (await text("m-key")) === key, "the page made and showed a request key");
   expect(/^jr_/.test(journal), "a journal was named");
   expect((await text("m-status")) === "posted", "the transfer was posted");
-  expect((await text("m-amount")) === "2500 GBP", "the amount was shown in minor units");
+  expect((await text("m-amount")) === "25.00 GBP 2500 GBP in minor units", "the amount was shown in pounds with the minor units beneath");
   expect((await text("moved-repeat")).includes("was posted"), "the first press was not a repeat");
 
   await page.click("#move-button");
@@ -91,6 +99,7 @@ try {
 
   // The money moved once, not twice.
   const balance = async (account) => {
+    await go("accounts");
     await set("account", account);
     await page.click("#read-button");
     await page.waitForFunction(
@@ -100,18 +109,20 @@ try {
     );
     return text("b-posted");
   };
-  expect((await balance(payee)) === "2500 GBP", "the payee holds the amount once");
-  expect((await balance(payer)) === "-2500 GBP", "the payer paid it once");
+  expect((await balance(payee)) === "25.00 GBP 2500 GBP in minor units", "the payee holds the amount once");
+  expect((await balance(payer)) === "-25.00 GBP -2500 GBP in minor units", "the payer paid it once");
 
   // A different amount is a new request with its own key and journal.
+  await go("move");
   await set("payer", payer);
   await set("payee", payee);
   await set("amount", "100");
   await page.click("#move-button");
-  await page.waitForFunction(() => document.getElementById("m-amount").textContent === "100 GBP", { timeout: 15000 });
+  await page.waitForFunction(() => document.getElementById("m-amount").textContent.startsWith("1.00 GBP"), { timeout: 15000 });
   expect((await text("key")) !== key, "a changed amount made a new key");
   expect((await text("m-journal")) !== journal, "a changed amount made a new journal");
-  expect((await balance(payee)) === "2600 GBP", "the second transfer was added");
+  expect((await balance(payee)) === "26.00 GBP 2600 GBP in minor units", "the second transfer was added");
+  await go("move");
 
   // A transfer the cell declines is said in the page's words.
   await set("payer", payee);

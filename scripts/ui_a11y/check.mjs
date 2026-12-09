@@ -3,8 +3,9 @@
 // It serves the real files in `ui/` under the real content security policy (read from the Rust
 // source, so the two cannot drift), stands in for the API with a few fixed answers, drives the page
 // in Chrome and runs axe-core in every state a person can reach: signed out, a failed sign-in, a
-// locked-out sign-in, signed in, and signed out again, in light and dark. Any violation fails it.
-// It also walks the page with the keyboard alone and checks that focus is visible.
+// locked-out sign-in, every one of the eight screens, the theme switched, and signed out again, in
+// light and dark. Any violation fails it. It also walks the page with the keyboard alone, through
+// the header controls, the menu and a screen, and checks that focus is visible.
 //
 // It prints counts, and the rule names of any violation. Nothing it uses is a real credential.
 
@@ -29,6 +30,8 @@ const files = {
   "/ui/": ["index.html", "text/html; charset=utf-8"],
   "/ui/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/ui/style.css": ["style.css", "text/css; charset=utf-8"],
+  "/ui/money.js": ["money.js", "text/javascript; charset=utf-8"],
+  "/ui/currencies.js": ["currencies.js", "text/javascript; charset=utf-8"],
 };
 
 const USER = "user@example.test";
@@ -229,6 +232,17 @@ try {
     await page.goto(`${base}/ui`);
     await page.waitForFunction(() => document.getElementById("cell").textContent.includes("cell-test"));
     await audit(page, `${scheme} signed out`);
+    if (!(await page.$eval("#cell-pill", (e) => e.textContent)).includes("Ready")) {
+      problems.push(`${scheme}: the header did not say the cell is ready`);
+    }
+    // The theme button works before sign-in: it flips the page to the other theme and back.
+    const colour = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    const before = await colour();
+    await page.click("#theme");
+    if ((await colour()) === before) problems.push(`${scheme}: the theme button did not change the colours`);
+    await audit(page, `${scheme} signed out, other theme`);
+    await page.click("#theme");
+    if ((await colour()) !== before) problems.push(`${scheme}: the theme did not switch back`);
 
     // A failed sign-in, then a locked-out one.
     await type(page, "#username", USER);
@@ -249,7 +263,7 @@ try {
     await page.reload();
     await page.waitForFunction(() => document.getElementById("cell").textContent.includes("cell-test"));
     const order = [];
-    for (let i = 0; i < 3; i += 1) {
+    for (let i = 0; i < 4; i += 1) {
       await page.keyboard.press("Tab");
       order.push(await page.evaluate(() => document.activeElement.id));
       const outline = await page.evaluate(() => {
@@ -258,7 +272,7 @@ try {
       });
       if (!outline) problems.push(`${scheme}: no visible focus on ${order.at(-1)}`);
     }
-    if (order.join() !== "username,password,sign-in-button") {
+    if (order.join() !== "theme,username,password,sign-in-button") {
       problems.push(`${scheme}: tab order was ${order.join()}`);
     }
     await page.focus("#username");
@@ -270,15 +284,68 @@ try {
     if ((await page.$eval("#who", (e) => e.textContent)) !== "usr_test") {
       problems.push(`${scheme}: the principal was not shown`);
     }
-    if ((await page.evaluate(() => document.activeElement.id)) !== "signed-in-heading") {
-      problems.push(`${scheme}: focus did not move to the signed-in heading`);
+    if ((await page.evaluate(() => document.activeElement.id)) !== "overview-heading") {
+      problems.push(`${scheme}: focus did not move to the overview heading`);
     }
+    await page.click("#check");
     await page.waitForFunction(() => document.getElementById("ready").textContent.includes("ready"));
     await audit(page, `${scheme} signed in`);
 
-    // The keyboard alone, through the whole signed-in page.
+    // Every screen: the menu item says where you are, the heading takes focus, and axe is clean.
+    const screens = ["overview", "accounts", "move", "activity", "pay", "products", "payees", "start"];
+    const go = async (name) => {
+      await page.click(`#nav-${name}`);
+      await page.waitForFunction((n) => !document.getElementById(`screen-${n}`).hidden, {}, name);
+    };
+    for (const name of screens) {
+      await go(name);
+      const current = await page.$$eval('[aria-current="page"]', (els) => els.map((e) => e.id));
+      if (current.join() !== `nav-${name}`) problems.push(`${scheme}: the menu marked ${current.join()} for ${name}`);
+      const shown = await page.$$eval(".screen", (els) => els.filter((e) => !e.hidden).length);
+      if (shown !== 1) problems.push(`${scheme}: ${shown} screens were showing for ${name}`);
+      const heading = name === "overview" ? "overview-heading" : `screen-${name}-heading`;
+      if ((await page.evaluate(() => document.activeElement.id)) !== heading) {
+        problems.push(`${scheme}: focus did not move to the ${name} heading`);
+      }
+      await audit(page, `${scheme} screen ${name}`);
+    }
+    await go("overview");
+    await page.click("#theme");
+    await audit(page, `${scheme} overview, other theme`);
+    await page.click("#theme");
+
+    // The keyboard alone, backwards from the overview heading to the header, then forwards again:
+    // the menu, the sign-out button and the theme button are all reachable, each with visible focus.
+    await page.focus("#overview-heading");
+    const back = [];
+    for (let i = 0; i < 10; i += 1) {
+      await page.keyboard.down("Shift");
+      await page.keyboard.press("Tab");
+      await page.keyboard.up("Shift");
+      back.push(await page.evaluate(() => document.activeElement.id));
+    }
+    const wantBack = [...screens].reverse().map((n) => `nav-${n}`).concat(["sign-out", "theme"]);
+    if (back.join() !== wantBack.join()) problems.push(`${scheme}: backwards tab order was ${back.join()}`);
+    const forward = [];
+    for (let i = 0; i < 10; i += 1) {
+      await page.keyboard.press("Tab");
+      forward.push(await page.evaluate(() => document.activeElement.id));
+      const outline = await page.evaluate(() => {
+        const s = getComputedStyle(document.activeElement);
+        return s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2;
+      });
+      if (!outline) problems.push(`${scheme}: no visible focus on ${forward.at(-1)}`);
+    }
+    const wantForward = ["sign-out", ...screens.map((n) => `nav-${n}`), "check"];
+    if (forward.join() !== wantForward.join()) problems.push(`${scheme}: forward tab order was ${forward.join()}`);
+    // The menu works from the keyboard: Enter on an item opens its screen.
+    await page.focus("#nav-accounts");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => !document.getElementById("screen-accounts").hidden);
+
+    // The keyboard alone, through the Accounts screen.
     const stops = [];
-    for (let i = 0; i < 7; i += 1) {
+    for (let i = 0; i < 5; i += 1) {
       await page.keyboard.press("Tab");
       stops.push(await page.evaluate(() => document.activeElement.id));
       const outline = await page.evaluate(() => {
@@ -287,7 +354,7 @@ try {
       });
       if (!outline) problems.push(`${scheme}: no visible focus on ${stops.at(-1)}`);
     }
-    if (stops.join() !== "sign-out,check,currency,overdraft,open-button,account,read-button") {
+    if (stops.join() !== "currency,overdraft,open-button,account,read-button") {
       problems.push(`${scheme}: signed-in tab order was ${stops.join()}`);
     }
 
@@ -327,10 +394,15 @@ try {
     await waitFor("account-view");
     const amounts = [];
     for (const id of ["b-posted", "b-held", "b-available", "b-overdraft"]) amounts.push(await said(id));
-    if (amounts.join() !== "12345 GBP,2000 GBP,60345 GBP,50000 GBP") {
-      problems.push(`${scheme}: amounts were shown as ${amounts.join()}`);
-    }
-    if (amounts.some((a) => /[.,£$]/.test(a))) problems.push(`${scheme}: an amount has a decimal or a symbol`);
+    // 12345 GBP is 123.45 GBP, with the whole minor units beneath it (D-32).
+    const want = [
+      "123.45 GBP 12345 GBP in minor units",
+      "20.00 GBP 2000 GBP in minor units",
+      "603.45 GBP 60345 GBP in minor units",
+      "500.00 GBP 50000 GBP in minor units",
+    ];
+    if (amounts.join("|") !== want.join("|")) problems.push(`${scheme}: amounts were shown as ${amounts.join("|")}`);
+    if (amounts.some((a) => /[£$€]/.test(a))) problems.push(`${scheme}: an amount has a currency symbol`);
     if ((await page.evaluate(() => document.activeElement.id)) !== "account-heading") {
       problems.push(`${scheme}: focus did not move to the account`);
     }
@@ -351,6 +423,7 @@ try {
     await audit(page, `${scheme} read: not an account number`);
 
     // Move money: mistakes caught at once, one the cell declines, a transfer, and its repeat.
+    await go("move");
     const fill = async (id, text) => {
       await page.$eval(`#${id}`, (e) => (e.value = ""));
       await type(page, `#${id}`, text);
@@ -384,7 +457,7 @@ try {
     if (!/^[0-9a-f-]{36}$/.test(first) || (await said("m-key")) !== first) {
       problems.push(`${scheme}: the request key was not made and shown`);
     }
-    if ((await said("m-amount")) !== "2500 GBP" || !(await said("moved-repeat")).includes("was posted")) {
+    if ((await said("m-amount")) !== "25.00 GBP 2500 GBP in minor units" || !(await said("moved-repeat")).includes("was posted")) {
       problems.push(`${scheme}: the first transfer was not shown as posted`);
     }
     if ((await page.evaluate(() => document.activeElement.id)) !== "moved-heading") {
@@ -404,7 +477,7 @@ try {
     // A different amount is a different request, with a key of its own.
     await fill("amount", "100");
     await page.click("#move-button");
-    await page.waitForFunction(() => document.getElementById("m-amount").textContent === "100 GBP");
+    await page.waitForFunction(() => document.getElementById("m-amount").textContent.startsWith("1.00 GBP"));
     if ((await said("key")) === first) problems.push(`${scheme}: a changed amount kept the old key`);
     if (!(await said("moved-repeat")).includes("was posted")) {
       problems.push(`${scheme}: a changed amount was shown as a repeat`);
@@ -416,10 +489,14 @@ try {
     }
     await audit(page, `${scheme} move: new transfer`);
 
-    // A cell that is not ready says so.
+    // A cell that is not ready says so, in the header as well.
+    await go("overview");
     await fetch(`${base}/__ready/off`);
     await page.click("#check");
     await page.waitForFunction(() => document.getElementById("ready").textContent.includes("draining"));
+    if (!(await page.$eval("#cell-pill", (e) => e.textContent)).includes("Draining")) {
+      problems.push(`${scheme}: the header did not say the cell is draining`);
+    }
     await audit(page, `${scheme} cell draining`);
     await fetch(`${base}/__ready/on`);
 
