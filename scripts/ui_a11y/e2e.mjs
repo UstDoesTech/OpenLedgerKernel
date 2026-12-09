@@ -75,6 +75,26 @@ try {
   const payee = await page.$eval("#account", (e) => e.value);
   expect(/^acc_/.test(payer) && /^acc_/.test(payee) && payer !== payee, "two different accounts were opened");
 
+  // Both accounts are in the list, each with its balances. The list may run to more than one page.
+  await go("accounts");
+  await page.waitForFunction(() => document.querySelectorAll("#account-cards .account-card").length > 0, {
+    timeout: 15000,
+  });
+  for (let i = 0; i < 20; i += 1) {
+    const listed = await page.$eval("#account-cards", (e) => e.textContent);
+    if ((listed.includes(payer) && listed.includes(payee)) || (await page.$eval("#list-more", (e) => e.hidden))) break;
+    await page.click("#list-more");
+    await page.waitForFunction(
+      (n) => document.querySelectorAll("#account-cards .account-card").length > n,
+      { timeout: 15000 },
+      await page.$$eval("#account-cards .account-card", (e) => e.length),
+    );
+  }
+  const listed = await page.$eval("#account-cards", (e) => e.textContent);
+  expect(listed.includes(payer) && listed.includes(payee), "both new accounts were in the list");
+  expect(listed.includes("0.00 GBP"), "the list showed balances");
+  expect((await text("list-empty")).length > 0 && (await page.$eval("#list-empty", (e) => e.hidden)), "the empty state was hidden");
+
   // A transfer, then the same details again.
   await go("move");
   await set("payer", payer);

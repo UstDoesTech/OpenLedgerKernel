@@ -38,6 +38,7 @@ const USER = "user@example.test";
 const RIGHT = "the right password";
 const TOKEN = "not-a-real-token";
 let ready = true;
+let accountsMode = "none";
 const seenKeys = new Set();
 const sentKeys = [];
 
@@ -65,6 +66,10 @@ const server = http.createServer(async (req, res) => {
     res.end();
   } else if (req.method === "GET" && path === "/__ready/on") {
     ready = true;
+    res.writeHead(204);
+    res.end();
+  } else if (req.method === "GET" && path.startsWith("/__accounts/")) {
+    accountsMode = path.split("/")[2];
     res.writeHead(204);
     res.end();
   } else if (req.method === "GET" && path === "/healthz") {
@@ -127,9 +132,32 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(201, { "content-type": "application/json" });
       res.end(JSON.stringify({ account_id: "acc_test1", currency: body.currency, status: "open" }));
     }
+  } else if (req.method === "GET" && path === "/v1/accounts" && req.headers.authorization === `Bearer ${TOKEN}`) {
+    if (accountsMode === "fail") {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ title: "acc_leaky went wrong" }));
+    } else {
+      const home = { cell: "cell-test", epoch: 1 };
+      const some = [
+        { account_id: "acc_test1", product: "current", currency: "GBP", status: "open", home },
+        { account_id: "acc_test2", product: "current", currency: "JPY", status: "open", home },
+      ];
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ accounts: accountsMode === "some" ? some : [] }));
+    }
   } else if (req.method === "GET" && path.startsWith("/v1/accounts/")) {
     const [, , , id, rest] = path.split("/");
-    if (id === "acc_missing") {
+    if (id === "acc_broken") {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ title: "acc_broken blew up" }));
+    } else if (id === "acc_test2" && rest === "balances") {
+      const m = (minor) => ({ minor, currency: "JPY" });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ account_id: id, posted: m(5000), held: m(0), available: m(5000), arranged_overdraft: m(0) }));
+    } else if (id === "acc_test2") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ account_id: id, currency: "JPY", status: "open", home: { cell: "cell-test", epoch: 1 } }));
+    } else if (id === "acc_missing") {
       res.writeHead(404, { "content-type": "application/json" });
       res.end(JSON.stringify({ title: "acc_missing was not found" }));
     } else if (id !== "acc_test1") {
@@ -224,6 +252,7 @@ const axeProblems = () => problems.filter((p) => /\(\d+\)$/.test(p)).length;
 try {
   for (const scheme of ["light", "dark"]) {
     const page = await browser.newPage();
+    await browser.defaultBrowserContext().overridePermissions(base, ["clipboard-read", "clipboard-write"]);
     await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: scheme }]);
     page.on("console", (m) => {
       if (/content security policy/i.test(m.text())) problems.push(`${scheme}: ${m.text()}`);
@@ -345,7 +374,7 @@ try {
 
     // The keyboard alone, through the Accounts screen.
     const stops = [];
-    for (let i = 0; i < 5; i += 1) {
+    for (let i = 0; i < 7; i += 1) {
       await page.keyboard.press("Tab");
       stops.push(await page.evaluate(() => document.activeElement.id));
       const outline = await page.evaluate(() => {
@@ -354,13 +383,47 @@ try {
       });
       if (!outline) problems.push(`${scheme}: no visible focus on ${stops.at(-1)}`);
     }
-    if (stops.join() !== "currency,overdraft,open-button,account,read-button") {
+    if (stops.join() !== "list-refresh,list-open,currency,overdraft,open-button,account,read-button") {
       problems.push(`${scheme}: signed-in tab order was ${stops.join()}`);
     }
 
     const said = (id) => page.$eval(`#${id}`, (e) => e.textContent);
     const visible = (id) => page.$eval(`#${id}`, (e) => !e.hidden);
     const waitFor = (id) => page.waitForFunction((i) => !document.getElementById(i).hidden, {}, id);
+
+    // Your accounts: the empty state, a list of two with money in each currency, a copy, a failure.
+    await go("accounts");
+    await page.waitForFunction(() => !document.getElementById("list-empty").hidden);
+    await audit(page, `${scheme} accounts: empty`);
+    await fetch(`${base}/__accounts/some`);
+    await page.click("#list-refresh");
+    await page.waitForFunction(() => document.querySelectorAll("#account-cards .account-card").length === 2);
+    if (!(await page.$eval("#list-empty", (e) => e.hidden))) problems.push(`${scheme}: the empty state stayed on a list`);
+    const cards = await page.$$eval("#account-cards .account-card", (els) => els.map((e) => e.textContent));
+    if (!cards[0].includes("acc_test1") || !cards[0].includes("123.45 GBP") || !cards[0].includes("603.45 GBP")) {
+      problems.push(`${scheme}: the first card was ${cards[0]}`);
+    }
+    if (!cards[1].includes("5,000 JPY") || cards[1].includes("5000.")) {
+      problems.push(`${scheme}: the second card did not show yen without decimals: ${cards[1]}`);
+    }
+    await audit(page, `${scheme} accounts: list`);
+    await page.bringToFront();
+    await page.click("#account-cards .account-card:nth-child(2) button");
+    await page.waitForFunction(() => document.getElementById("copied").textContent !== "");
+    if (!(await said("copied")).includes("copied.")) problems.push(`${scheme}: copy said: ${await said("copied")}`);
+    if ((await page.evaluate(() => navigator.clipboard.readText())) !== "acc_test2") {
+      problems.push(`${scheme}: the account number was not copied`);
+    }
+    await audit(page, `${scheme} accounts: copied`);
+    await fetch(`${base}/__accounts/fail`);
+    await page.click("#list-refresh");
+    await waitFor("list-error");
+    if ((await said("list-error")).includes("acc_leaky")) problems.push(`${scheme}: the server's words were shown in the list`);
+    await audit(page, `${scheme} accounts: list failed`);
+    await fetch(`${base}/__accounts/none`);
+    await page.click("#list-refresh");
+    await page.waitForFunction(() => document.getElementById("list-error").hidden);
+
 
     // Open an account: first a mistake caught at once, then one the server refuses, then it works.
     await page.$eval("#currency", (e) => (e.value = ""));
@@ -421,6 +484,12 @@ try {
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.getElementById("read-error").textContent.includes("starts with"));
     await audit(page, `${scheme} read: not an account number`);
+    await page.$eval("#account", (e) => (e.value = ""));
+    await type(page, "#account", "acc_broken");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.getElementById("read-error").textContent.includes("went wrong"));
+    if ((await said("read-error")).includes("acc_broken")) problems.push(`${scheme}: a failed read repeated an identifier`);
+    await audit(page, `${scheme} read: failed`);
 
     // Move money: mistakes caught at once, one the cell declines, a transfer, and its repeat.
     await go("move");
