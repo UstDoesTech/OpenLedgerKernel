@@ -327,7 +327,9 @@ try {
     expect(!haystack.includes(P_NUMBER) && !haystack.includes(P_SORT), `the saved payee was not in ${what}`);
   }
   await page.click("#sign-out");
-  await page.waitForFunction(() => !document.getElementById("sign-in").hidden);
+  // The sign-in form is never hidden, so wait for the signed-in part to go: sign-out finishes with
+  // a request to end the session and clears the form afterwards, which a fast machine hides.
+  await page.waitForFunction(() => document.getElementById("signed-in").hidden, { timeout: 15000 });
   expect(!(await page.evaluate(() => document.body.innerText)).includes(P_NUMBER), "sign-out left no saved payee in the page");
   await set("username", username);
   await set("password", password);
