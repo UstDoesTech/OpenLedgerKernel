@@ -13,7 +13,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 RUN cargo build --release --locked -p node-agent
 
-FROM postgres:19-bookworm
+FROM postgres:16-bookworm
 
 COPY --from=build /src/target/release/ledger-node /usr/local/bin/ledger-node
 # The agent reaches a cloud's secret store over HTTPS and must verify its certificate. The
