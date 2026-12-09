@@ -2820,19 +2820,19 @@ tasks:
   phase: P1
   workstream: K
   size: M
-  status: todo
+  status: in_progress
   depends_on:
   - K-12
   deliverables:
   - crates/api
-  - ledger
+  - docs/conformance.md
   - docs/api-design.md
   - api
   acceptance:
   - GET /v1/accounts/{id}/entries returns entries in (epoch, sequence) order with a cursor, filtered by posting time, and GET /v1/journals/{id} returns a journal's entries and command, both with the freshness headers.
   - A page never skips or repeats an entry across a failover, shown by a test against three real Postgres nodes.
   - Neither route returns personal data, and a caller of another tenant gets the same answer as for an account that does not exist.
-  - The Python reference gives the same answers and the conformance suite compares them.
+  - The Python reference keeps entries by transfer with no tenants, journals, commands or posting dates, so these reads have no Python pair. The Rust answers are shown by tests against real Postgres instead, and docs/conformance.md says why.
   - The OpenAPI document and docs/api-design.md describe both routes.
   notes: Supports the Activity screen and the receipt. Transfers made from another cell appear here once replicated, with the home cell named.
   refs:
