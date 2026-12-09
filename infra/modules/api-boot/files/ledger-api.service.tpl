@@ -14,9 +14,9 @@ TimeoutStartSec=0
 StandardOutput=journal+console
 StandardError=journal+console
 ExecStartPre=-/usr/bin/docker rm -f ${name}
-ExecStartPre=/opt/ledger-api/fetch-secrets.sh ${secret_arguments}
-ExecStartPre=/opt/ledger-api/registry-login.sh ${login_arguments}
-ExecStartPre=/usr/bin/docker pull ${image}
+ExecStartPre=/opt/ledger-api/report.sh fetch-secrets /opt/ledger-api/fetch-secrets.sh ${secret_arguments}
+${databricks_pre}ExecStartPre=/opt/ledger-api/report.sh registry-login /opt/ledger-api/registry-login.sh ${login_arguments}
+ExecStartPre=/opt/ledger-api/report.sh pull /usr/bin/docker pull ${image}
 ExecStart=/usr/bin/docker run --name ${name} --read-only --cap-drop ALL --security-opt no-new-privileges --stop-timeout 30 --tmpfs /tmp:rw,mode=1777 --volume /etc/ledger-api/secrets:/run/secrets/api:ro --publish ${public_port}:${public_port} --publish ${internal_port}:${internal_port} ${environment_arguments} ${image}
 ExecStop=/usr/bin/docker stop ${name}
 

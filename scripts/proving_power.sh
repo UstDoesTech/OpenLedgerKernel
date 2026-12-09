@@ -16,7 +16,7 @@
 set -euo pipefail
 
 TENANT_SLUG="${TENANT_SLUG:-bankofmumanddad}"
-AWS_REGION="${AWS_REGION:-eu-north-1}"
+AWS_REGION="${AWS_REGION:-eu-west-2}"
 CP_PREFIX="${CP_PREFIX:-ledger-cp-m}"
 
 usage() {

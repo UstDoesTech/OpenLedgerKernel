@@ -50,7 +50,7 @@ def test_it_sets_only_inputs_that_exist_and_values_that_are_allowed():
 
 def test_the_layers_it_names_exist():
     for layer in ["cell-first", "api"]:
-        assert (ROOT / "infra" / "envs" / "europe" / layer / "main.tf").is_file(), layer
+        assert (ROOT / "infra" / "envs" / "uk" / layer / "main.tf").is_file(), layer
     assert "`layer` = `cell-first`" in TEXT and "`layer` = `api`" in TEXT
 
 
@@ -81,7 +81,7 @@ def test_every_machine_address_it_gives_is_one_the_workflow_will_accept():
     for address in addresses:
         assert guard.valid_address(address), address
     # And each is the real resource: the module and the machine are named so in the api layer.
-    layer = (ROOT / "infra" / "envs" / "europe" / "api" / "main.tf").read_text()
+    layer = (ROOT / "infra" / "envs" / "uk" / "api" / "main.tf").read_text()
     for address in addresses:
         module = address.split(".")[1]
         assert f'module "{module}"' in layer, module
@@ -93,9 +93,9 @@ def test_every_machine_address_it_gives_is_one_the_workflow_will_accept():
 
 def test_the_digest_is_recorded_where_the_layers_read_it_from():
     assert "`api` entry of `infra/images.json`" in TEXT
-    assert (ROOT / "infra" / "envs" / "europe" / "cell-first" / "main.tf").read_text().count("images.json") >= 1
+    assert (ROOT / "infra" / "envs" / "uk" / "cell-first" / "main.tf").read_text().count("images.json") >= 1
     message = "The cell-first layer holds a different API image digest from infra/images.json"
-    assert message in (ROOT / "infra" / "envs" / "europe" / "api" / "main.tf").read_text()
+    assert message in (ROOT / "infra" / "envs" / "uk" / "api" / "main.tf").read_text()
     assert message in TEXT
 
 

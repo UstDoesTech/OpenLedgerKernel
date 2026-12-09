@@ -31,12 +31,47 @@ pub struct Database {
     pub host: String,
     pub port: u16,
     pub kind: DatabaseKind,
-    /// The reference to the secret that holds the administrator's credential. Never the credential.
-    pub credential_secret: String,
     /// A self-hosted cell's machines, each with the secret its certificates go in. Left out for a
     /// cell someone else runs, and then no certificate is issued for it.
     #[serde(default)]
     pub nodes: Vec<Node>,
+    /// A managed cell's sign-in: how the service proves who it is to the database (D-24). Needed for
+    /// a managed cell and refused for any other.
+    #[serde(default)]
+    pub sign_in: Option<SignIn>,
+    /// The database role the service signs in as, for a managed cell. Default `ledger_app`.
+    #[serde(default)]
+    pub role: Option<String>,
+    /// The database's name, for a managed cell. Default `postgres`.
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// How the service signs in to a managed database, as `LEDGER_DB_SIGN_IN` spells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignIn {
+    AwsIam,
+    AzureEntra,
+    GcpIam,
+    LakebaseOauth,
+}
+
+impl SignIn {
+    pub fn word(self) -> &'static str {
+        match self {
+            SignIn::AwsIam => "aws_iam",
+            SignIn::AzureEntra => "azure_entra",
+            SignIn::GcpIam => "gcp_iam",
+            SignIn::LakebaseOauth => "lakebase_oauth",
+        }
+    }
+}
+
+impl Database {
+    pub fn is_managed(&self) -> bool {
+        self.kind == DatabaseKind::Managed
+    }
 }
 
 /// One machine of a self-hosted cell's database.
@@ -82,7 +117,7 @@ pub struct CellEntry {
     /// trusts it. It is public. Left out, the secret keeps whatever it already holds.
     #[serde(default)]
     pub db_ca: Option<String>,
-    /// This cell's own database. Needed only for a proving environment.
+    /// This cell's own database: where it is, how the service signs in, and for a self-hosted cell its machines.
     #[serde(default)]
     pub database: Option<Database>,
 }
@@ -163,22 +198,15 @@ impl Manifest {
             if c.name.is_empty() || c.secret.is_empty() {
                 return Err(PkiError::Manifest("a cell has a name and a secret"));
             }
-            if self.proving {
-                let Some(d) = &c.database else {
-                    return Err(PkiError::Manifest(
-                        "a proving environment gives each cell's database",
-                    ));
-                };
+            if let Some(d) = &c.database {
                 let plain = |s: &str| {
                     !s.is_empty()
                         && s.chars().all(|ch| {
                             ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | ':' | '_')
                         })
                 };
-                if !plain(&d.host) || d.credential_secret.is_empty() {
-                    return Err(PkiError::Manifest(
-                        "a cell's database has a plain host and a credential secret",
-                    ));
+                if !plain(&d.host) {
+                    return Err(PkiError::Manifest("a cell's database has a plain host"));
                 }
             }
             if let Some(d) = &c.database
@@ -211,6 +239,47 @@ impl Manifest {
                     }
                 }
             }
+            if let Some(d) = &c.database {
+                let plain = |s: &str| {
+                    !s.is_empty()
+                        && s.len() <= 63
+                        && s.chars()
+                            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+                };
+                if d.is_managed() {
+                    if d.sign_in.is_none() {
+                        return Err(PkiError::Manifest(
+                            "a managed cell's database says how the service signs in",
+                        ));
+                    }
+                    if c.db_ca.is_none() {
+                        return Err(PkiError::Manifest(
+                            "a managed cell's database gives its db_ca, the cloud's public CA bundle",
+                        ));
+                    }
+                    // A Lakebase role is the service principal's application id: a lower case UUID,
+                    // which is the one place a hyphen is allowed. It has no default, because there
+                    // is no name to guess (K-24bm).
+                    // A Google Cloud role is the IAM database user the infrastructure made, the one name
+                    // Cloud SQL lets the service sign in as, so it has no default either (K-24ce).
+                    let role_ok = match d.sign_in {
+                        Some(SignIn::LakebaseOauth) => {
+                            d.role.as_deref().is_some_and(application_id)
+                        }
+                        Some(SignIn::GcpIam) => d.role.as_deref().is_some_and(iam_user),
+                        _ => d.role.as_deref().is_none_or(plain),
+                    };
+                    if !role_ok || !d.name.as_deref().is_none_or(plain) {
+                        return Err(PkiError::Manifest(
+                            "a managed cell's role and database are lower case letters, digits and underscores, a Lakebase cell's role is its service principal's application id, and a Google Cloud cell's role is its IAM user (name@project.iam)",
+                        ));
+                    }
+                } else if d.sign_in.is_some() || d.role.is_some() || d.name.is_some() {
+                    return Err(PkiError::Manifest(
+                        "only a managed cell has a sign-in, a role or a database name",
+                    ));
+                }
+            }
             if let Some(ca) = &c.db_ca
                 && !(ca.contains("-----BEGIN CERTIFICATE-----")
                     && ca.contains("-----END CERTIFICATE-----"))
@@ -222,4 +291,31 @@ impl Manifest {
         }
         Ok(())
     }
+}
+
+/// A Cloud SQL IAM database user: a service account's name, `@`, then the project and `.iam`. Lower
+/// case letters, digits, hyphens, underscores and dots, so it cannot carry a statement or a path.
+fn iam_user(s: &str) -> bool {
+    let Some((account, domain)) = s.split_once('@') else {
+        return false;
+    };
+    s.len() <= 63
+        && account.starts_with(|c: char| c.is_ascii_lowercase())
+        && account
+            .chars()
+            .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
+        && domain.len() > ".iam".len()
+        && domain.ends_with(".iam")
+        && domain
+            .chars()
+            .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_' | '.'))
+}
+
+/// A lower case UUID, the form of a Databricks service principal's application id.
+fn application_id(s: &str) -> bool {
+    s.len() == 36
+        && s.char_indices().all(|(i, ch)| match i {
+            8 | 13 | 18 | 23 => ch == '-',
+            _ => ch.is_ascii_digit() || ('a'..='f').contains(&ch),
+        })
 }

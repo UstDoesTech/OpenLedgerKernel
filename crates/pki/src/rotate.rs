@@ -22,10 +22,9 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
 
-use crate::database::DatabaseSource;
 use crate::error::PkiError;
 use crate::manifest::{CellEntry, Cloud, Database, EtcdMember, Manifest, Node, NodeRole};
-use crate::signer::{Signer, key_pair};
+use crate::signer::{Remote, Signer, key_pair};
 use crate::store::SecretStore;
 
 /// Certificates last this long.
@@ -109,8 +108,9 @@ pub const SECRET_FILES: [&str; 10] = [
 ];
 
 /// Entries the service reads when they are there and does without when they are not. A rotation
-/// writes one only when the manifest gives it, and never removes one.
-pub const OPTIONAL_FILES: [&str; 2] = ["db-ca.crt", "users.json"];
+/// writes one only when the manifest gives it, and removes only `db-sign-in`, from a cell that is
+/// no longer managed (K-24h).
+pub const OPTIONAL_FILES: [&str; 3] = ["db-ca.crt", "users.json", "db-sign-in"];
 
 pub struct Rotation<'a> {
     pub manifest: &'a Manifest,
@@ -120,8 +120,6 @@ pub struct Rotation<'a> {
     /// How long to wait between steps.
     pub settle: Duration,
     pub sleep: &'a (dyn Fn(Duration) + Sync),
-    /// Where a missing `db.conn` comes from. Used only when the manifest says `proving`.
-    pub database: Option<&'a dyn DatabaseSource>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -206,7 +204,7 @@ struct Issued {
 }
 
 impl<'a> Rotation<'a> {
-    fn authority(&self) -> Result<(rcgen::Certificate, KeyPair, String), PkiError> {
+    fn authority(&self) -> Result<(rcgen::Issuer<'static, Remote>, String), PkiError> {
         let key = key_pair(self.signer.clone())?;
         let cert = authority_params()
             .self_signed(&key)
@@ -228,7 +226,7 @@ impl<'a> Rotation<'a> {
                 pem
             }
         };
-        Ok((cert, key, pem))
+        Ok((rcgen::Issuer::new(authority_params(), key), pem))
     }
 
     /// The five files of one database node, as the node agent lists them for its role: a server
@@ -239,8 +237,7 @@ impl<'a> Rotation<'a> {
         db: &Database,
         node: &Node,
         ca_pem: &str,
-        issuer: &rcgen::Certificate,
-        issuer_key: &KeyPair,
+        issuer: &rcgen::Issuer<'_, Remote>,
     ) -> Result<(Entries, usize), PkiError> {
         let ip = |a: &str| {
             a.parse::<std::net::IpAddr>()
@@ -268,7 +265,7 @@ impl<'a> Rotation<'a> {
             p.not_before = self.now - time::Duration::minutes(10);
             p.not_after = self.now + time::Duration::days(CERTIFICATE_DAYS);
             let cert = p
-                .signed_by(&key, issuer, issuer_key)
+                .signed_by(&key, issuer)
                 .map_err(|_| PkiError::Issuing("the authority could not sign it"))?;
             Ok::<_, PkiError>((cert.pem(), key.serialize_pem()))
         };
@@ -298,8 +295,7 @@ impl<'a> Rotation<'a> {
         &self,
         member: &EtcdMember,
         ca_pem: &str,
-        issuer: &rcgen::Certificate,
-        issuer_key: &KeyPair,
+        issuer: &rcgen::Issuer<'_, Remote>,
     ) -> Result<Entries, PkiError> {
         let ip: std::net::IpAddr = member
             .address
@@ -318,7 +314,7 @@ impl<'a> Rotation<'a> {
             p.not_before = self.now - time::Duration::minutes(10);
             p.not_after = self.now + time::Duration::days(CERTIFICATE_DAYS);
             let cert = p
-                .signed_by(&key, issuer, issuer_key)
+                .signed_by(&key, issuer)
                 .map_err(|_| PkiError::Issuing("the authority could not sign it"))?;
             Ok::<_, PkiError>((cert.pem(), key.serialize_pem()))
         };
@@ -339,8 +335,7 @@ impl<'a> Rotation<'a> {
     fn issue(
         &self,
         cell: &CellEntry,
-        issuer: &rcgen::Certificate,
-        issuer_key: &KeyPair,
+        issuer: &rcgen::Issuer<'_, Remote>,
     ) -> Result<Issued, PkiError> {
         let ip: std::net::IpAddr = cell
             .address
@@ -360,7 +355,7 @@ impl<'a> Rotation<'a> {
             p.not_before = self.now - time::Duration::minutes(10);
             p.not_after = self.now + time::Duration::days(CERTIFICATE_DAYS);
             let cert = p
-                .signed_by(&key, issuer, issuer_key)
+                .signed_by(&key, issuer)
                 .map_err(|_| PkiError::Issuing("the authority could not sign it"))?;
             Ok::<_, PkiError>((cert.pem(), key.serialize_pem()))
         };
@@ -427,18 +422,35 @@ impl<'a> Rotation<'a> {
             .map(|c| self.current(c))
             .collect::<Result<_, _>>()?;
 
-        // A proving environment's missing entries. An entry that is there is a person's, or an
-        // earlier run's, and is left as it is. Everything is made before anything is written, so
-        // a credential that cannot be read stops the run with nothing changed.
-        if self.manifest.proving {
-            let source = self.database.ok_or(PkiError::Manifest(
-                "a proving environment needs a source for the database connection",
-            ))?;
+        // A managed cell's connection. It holds no password and no secret, so it is written whenever
+        // credentials are, and always as the manifest says, so a stale one cannot stop the service.
+        // The managed service's administrator secret is not read: nothing here has a source for it.
+        if kind.credentials() {
             for (cell, entries) in cells.iter().zip(now.iter_mut()) {
-                if entries.get("db.conn").is_none_or(String::is_empty) {
-                    entries.insert("db.conn".into(), source.connection(cell)?);
-                    report.databases += 1;
-                }
+                let Some(db) = cell.database.as_ref().filter(|d| d.is_managed()) else {
+                    // A cell that is not managed (any more) keeps nothing of a managed cell's
+                    // sign-in. `db-sign-in` beside a database that wants a password stops the
+                    // service, and the passwordless `db.conn` that went with it is no use. Both go,
+                    // so a proving run or a person fills a new `db.conn`. A cell that never had
+                    // `db-sign-in` is left exactly as it was (K-24h).
+                    if entries.remove("db-sign-in").is_some() {
+                        entries.remove("db.conn");
+                    }
+                    continue;
+                };
+                let Some(sign_in) = db.sign_in else { continue };
+                entries.insert("db.conn".into(), crate::database::identity_connection(db));
+                entries.insert("db-sign-in".into(), sign_in.word().into());
+                report.databases += 1;
+            }
+        }
+
+        // A proving environment's missing entries. An entry that is there is a person's, or an
+        // earlier run's, and is left as it is. A missing `db.conn` is not made here: the node agent
+        // writes a self-hosted cell's, and nothing in a run reads a database's administrator
+        // credential (K-19dd).
+        if self.manifest.proving {
+            for entries in now.iter_mut() {
                 if entries.get("tokens.json").is_none_or(String::is_empty) {
                     entries.insert(
                         "tokens.json".into(),
@@ -457,11 +469,11 @@ impl<'a> Rotation<'a> {
             }
         }
 
-        let (issuer, issuer_key, ca_pem) = self.authority()?;
+        let (issuer, ca_pem) = self.authority()?;
 
         if kind.certificates() {
             for (cell, entries) in cells.iter().zip(now.iter_mut()) {
-                let issued = self.issue(cell, &issuer, &issuer_key)?;
+                let issued = self.issue(cell, &issuer)?;
                 entries.insert("server.crt".into(), issued.server.0);
                 entries.insert("server.key".into(), issued.server.1);
                 entries.insert("etcd-client.crt".into(), issued.etcd.0);
@@ -485,7 +497,7 @@ impl<'a> Rotation<'a> {
                     continue;
                 }
                 for node in &db.nodes {
-                    let (files, made) = self.issue_node(db, node, &ca_pem, &issuer, &issuer_key)?;
+                    let (files, made) = self.issue_node(db, node, &ca_pem, &issuer)?;
                     let text = serde_json::to_string(&files).map_err(|_| PkiError::Stopped {
                         step: 1,
                         why: "a secret could not be encoded",
@@ -504,7 +516,7 @@ impl<'a> Rotation<'a> {
         // The etcd members' files, made with everything else and written with the database machines'.
         if kind.certificates() {
             for member in &self.manifest.etcd_members {
-                let files = self.issue_member(member, &ca_pem, &issuer, &issuer_key)?;
+                let files = self.issue_member(member, &ca_pem, &issuer)?;
                 let text = serde_json::to_string(&files).map_err(|_| PkiError::Stopped {
                     step: 1,
                     why: "a secret could not be encoded",

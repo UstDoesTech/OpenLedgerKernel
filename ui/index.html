@@ -8,141 +8,502 @@
   <script type="module" src="/ui/app.js"></script>
 </head>
 <body>
-  <header>
-    <p class="brand">Open Ledger Kernel</p>
+  <header class="top">
+    <h1 class="brand">Open Ledger Kernel</h1>
+    <div class="top-status">
+      <p id="cell" role="status">Checking which cell this is.</p>
+      <p id="cell-pill" class="pill" role="status">Checking</p>
+    </div>
+    <div class="top-actions">
+      <button type="button" id="theme" class="quiet">Switch theme</button>
+      <p id="who-line" class="who" hidden>Signed in as <strong id="who"></strong></p>
+      <button type="button" id="sign-out" class="quiet" hidden>Sign out</button>
+    </div>
   </header>
-  <main>
-    <h1>Try the ledger</h1>
-    <p id="cell" role="status">Checking which cell this is.</p>
-
-    <section id="signed-out" aria-labelledby="sign-in-heading">
-      <h2 id="sign-in-heading">Sign in</h2>
-      <form id="sign-in" novalidate>
-        <p id="sign-in-error" class="error" role="alert" hidden></p>
-        <div class="field">
-          <label for="username">Username</label>
-          <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
-        </div>
-        <div class="field">
-          <label for="password">Password</label>
-          <input id="password" name="password" type="password" autocomplete="current-password" required>
-        </div>
-        <button type="submit" id="sign-in-button">Sign in</button>
-      </form>
-    </section>
-
-    <section id="signed-in" aria-labelledby="signed-in-heading" hidden>
-      <h2 id="signed-in-heading" tabindex="-1">Signed in</h2>
-      <p>You are signed in as <strong id="who"></strong>.</p>
-      <p><button type="button" id="sign-out">Sign out</button></p>
-
-      <section aria-labelledby="check-heading">
-        <h3 id="check-heading">This cell</h3>
-        <p id="ready" role="status">Not checked yet.</p>
-        <button type="button" id="check">Check this cell</button>
+  <div class="layout">
+    <nav id="menu" aria-label="Screens" hidden>
+      <ul>
+          <li><button type="button" id="nav-overview" class="nav-item" data-screen="overview">Overview</button></li>
+          <li><button type="button" id="nav-accounts" class="nav-item" data-screen="accounts">Accounts</button></li>
+          <li><button type="button" id="nav-move" class="nav-item" data-screen="move">Move money</button></li>
+          <li><button type="button" id="nav-activity" class="nav-item" data-screen="activity">Activity</button></li>
+          <li><button type="button" id="nav-pay" class="nav-item" data-screen="pay">Pay another bank</button></li>
+          <li><button type="button" id="nav-products" class="nav-item" data-screen="products">Products</button></li>
+          <li><button type="button" id="nav-payees" class="nav-item" data-screen="payees">Payees and limits</button></li>
+          <li><button type="button" id="nav-start" class="nav-item" data-screen="start">Get started</button></li>
+      </ul>
+    </nav>
+    <main>
+      <section id="signed-out" class="card narrow" aria-labelledby="sign-in-heading">
+        <h2 id="sign-in-heading">Sign in</h2>
+        <form id="sign-in" novalidate>
+          <p id="sign-in-error" class="error" role="alert" hidden></p>
+          <div class="field">
+            <label for="username">Username</label>
+            <input id="username" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          </div>
+          <div class="field">
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required>
+          </div>
+          <button type="submit" id="sign-in-button">Sign in</button>
+        </form>
       </section>
 
-      <section aria-labelledby="open-heading">
-        <h3 id="open-heading">Open an account</h3>
-        <form id="open" novalidate>
-          <p id="open-error" class="error" role="alert" hidden></p>
-          <div class="field">
-            <label for="currency">Currency</label>
-            <input id="currency" name="currency" type="text" value="GBP" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="currency-hint" required>
-            <p id="currency-hint" class="hint">Three letters, such as GBP.</p>
+      <div id="signed-in" hidden>
+        <section id="screen-overview" class="screen" aria-labelledby="overview-heading">
+          <h2 id="overview-heading" tabindex="-1">Overview</h2>
+          <div class="card" role="group" aria-labelledby="check-heading">
+            <h3 id="check-heading">This cell</h3>
+            <p id="ready" role="status">Not checked yet.</p>
+            <dl id="ov-cell-facts" hidden>
+              <div id="ov-name-row" hidden><dt>Cell</dt><dd id="ov-name"></dd></div>
+              <div id="ov-leases-row" hidden><dt>Leases held</dt><dd id="ov-leases"></dd></div>
+            </dl>
+            <button type="button" id="check">Check this cell</button>
+            <button type="button" id="ov-refresh" class="quiet">Refresh the overview</button>
           </div>
-          <div class="field">
-            <label for="overdraft">Overdraft limit, in minor units</label>
-            <input id="overdraft" name="overdraft" type="text" inputmode="numeric" value="0" autocomplete="off" aria-describedby="overdraft-hint" required>
-            <p id="overdraft-hint" class="hint">Whole pence, cents or the currency's smallest unit. 0 means none.</p>
+          <div class="card" role="group" aria-labelledby="ov-accounts-heading">
+            <h3 id="ov-accounts-heading">Your accounts</h3>
+            <p id="ov-accounts-error" class="error" role="alert" hidden></p>
+            <p id="ov-count" role="status"></p>
+            <div id="ov-accounts-empty" hidden>
+              <p>You have no accounts yet.</p>
+              <button type="button" id="ov-open">Open an account</button>
+              <button type="button" id="ov-tour" class="quiet">Take the walkthrough</button>
+            </div>
+            <table id="ov-accounts" hidden>
+              <caption>What is available in each account</caption>
+              <thead>
+                <tr><th scope="col">Account</th><th scope="col">Available</th></tr>
+              </thead>
+              <tbody id="ov-accounts-rows"></tbody>
+            </table>
+            <p><button type="button" id="ov-all-accounts" class="quiet" hidden>See all accounts</button></p>
           </div>
-          <button type="submit" id="open-button">Open account</button>
-        </form>
-        <p id="opened" role="status" hidden></p>
-      </section>
-
-      <section aria-labelledby="read-heading">
-        <h3 id="read-heading">Read an account</h3>
-        <form id="read" novalidate>
-          <p id="read-error" class="error" role="alert" hidden></p>
-          <div class="field">
-            <label for="account">Account number</label>
-            <input id="account" name="account" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="account-hint" required>
-            <p id="account-hint" class="hint">It starts with acc_.</p>
+          <div class="card" role="group" aria-labelledby="ov-moves-heading">
+            <h3 id="ov-moves-heading">Latest movements</h3>
+            <p id="ov-moves-error" class="error" role="alert" hidden></p>
+            <p id="ov-moves-note" class="hint" role="status"></p>
+            <table id="ov-moves" hidden>
+              <caption>The newest movements in your first accounts</caption>
+              <thead>
+                <tr><th scope="col">When</th><th scope="col">Account</th><th scope="col">Side</th><th scope="col">Amount</th></tr>
+              </thead>
+              <tbody id="ov-moves-rows"></tbody>
+            </table>
+            <p><button type="button" id="ov-all-moves" class="quiet">See all activity</button></p>
           </div>
-          <button type="submit" id="read-button">Read account</button>
-        </form>
-        <section id="account-view" aria-labelledby="account-heading" hidden>
-          <h3 id="account-heading" tabindex="-1">Account</h3>
-          <dl>
-            <dt>Currency</dt><dd id="v-currency"></dd>
-            <dt>Status</dt><dd id="v-status"></dd>
-            <dt>Kept at cell</dt><dd id="v-cell"></dd>
-          </dl>
-          <table>
-            <caption>Balances, in minor units</caption>
-            <thead>
-              <tr><th scope="col">Balance</th><th scope="col">Amount</th></tr>
-            </thead>
-            <tbody>
-              <tr><th scope="row">Posted</th><td id="b-posted"></td></tr>
-              <tr><th scope="row">Held</th><td id="b-held"></td></tr>
-              <tr><th scope="row">Available</th><td id="b-available"></td></tr>
-              <tr><th scope="row">Arranged overdraft</th><td id="b-overdraft"></td></tr>
-            </tbody>
-          </table>
         </section>
-      </section>
 
-      <section aria-labelledby="move-heading">
-        <h3 id="move-heading">Move money</h3>
-        <form id="move" novalidate>
-          <p id="move-error" class="error" role="alert" hidden></p>
-          <div class="field">
-            <label for="payer">Pay from</label>
-            <input id="payer" name="payer" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="payer-hint" required>
-            <p id="payer-hint" class="hint">An account number kept at this cell. It starts with acc_.</p>
+        <section id="screen-accounts" class="screen" aria-labelledby="screen-accounts-heading" hidden>
+          <h2 id="screen-accounts-heading" tabindex="-1">Accounts</h2>
+          <div class="card" role="group" aria-labelledby="list-heading">
+            <div class="card-head">
+              <h3 id="list-heading">Your accounts</h3>
+              <button type="button" id="list-refresh" class="quiet">Refresh</button>
+            </div>
+            <p id="list-error" class="error" role="alert" hidden></p>
+            <p id="copied" class="hint" role="status"></p>
+            <div id="list-empty" hidden>
+              <p>You have no accounts yet. Open one to start.</p>
+              <button type="button" id="list-open">Open an account</button>
+              <button type="button" id="list-tour" class="quiet">Take the walkthrough</button>
+            </div>
+            <ul id="account-cards" class="cards"></ul>
+            <p><button type="button" id="list-more" class="quiet" hidden>Show more accounts</button></p>
           </div>
-          <div class="field">
-            <label for="payee">Pay to</label>
-            <input id="payee" name="payee" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="payee-hint" required>
-            <p id="payee-hint" class="hint">An account number, kept at this cell or at another cell.</p>
+          <div class="card" aria-labelledby="open-heading" role="group">
+            <h3 id="open-heading">Open an account</h3>
+            <p id="open-chosen" class="hint" role="status"></p>
+            <form id="open" novalidate>
+              <p id="open-error" class="error" role="alert" hidden></p>
+              <div class="field">
+                <label for="currency">Currency</label>
+                <input id="currency" name="currency" type="text" value="GBP" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="currency-hint" required>
+                <p id="currency-hint" class="hint">Three letters, such as GBP.</p>
+              </div>
+              <div class="field">
+                <label for="overdraft">Overdraft limit, in minor units</label>
+                <input id="overdraft" name="overdraft" type="text" inputmode="numeric" value="0" autocomplete="off" aria-describedby="overdraft-hint" required>
+                <p id="overdraft-hint" class="hint">Whole pence, cents or the currency's smallest unit. 0 means none.</p>
+              </div>
+              <button type="submit" id="open-button">Open account</button>
+            </form>
+            <p id="opened" role="status" hidden></p>
+
           </div>
-          <div class="field">
-            <label for="amount">Amount, in minor units</label>
-            <input id="amount" name="amount" type="text" inputmode="numeric" autocomplete="off" aria-describedby="amount-hint" required>
-            <p id="amount-hint" class="hint">A whole number of pence, cents or the currency's smallest unit, such as 2500.</p>
+          <div class="card" aria-labelledby="read-heading" role="group">
+            <h3 id="read-heading">Read an account</h3>
+            <form id="read" novalidate>
+              <p id="read-error" class="error" role="alert" hidden></p>
+              <div class="field">
+                <label for="account">Account number</label>
+                <input id="account" name="account" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="account-hint" required>
+                <p id="account-hint" class="hint">It starts with acc_.</p>
+              </div>
+              <button type="submit" id="read-button">Read account</button>
+            </form>
+            <section id="account-view" aria-labelledby="account-heading" hidden>
+              <h3 id="account-heading" tabindex="-1">Account</h3>
+              <dl>
+                <dt>Currency</dt><dd id="v-currency"></dd>
+                <dt>Status</dt><dd id="v-status"></dd>
+                <dt>Kept at cell</dt><dd id="v-cell"></dd>
+              </dl>
+              <table>
+                <caption>Balances, in minor units</caption>
+                <thead>
+                  <tr><th scope="col">Balance</th><th scope="col">Amount</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">Posted</th><td id="b-posted"></td></tr>
+                  <tr><th scope="row">Held</th><td id="b-held"></td></tr>
+                  <tr><th scope="row">Available</th><td id="b-available"></td></tr>
+                  <tr><th scope="row">Arranged overdraft</th><td id="b-overdraft"></td></tr>
+                </tbody>
+              </table>
+            </section>
+
           </div>
-          <div class="field">
-            <label for="move-currency">Currency</label>
-            <input id="move-currency" name="move-currency" type="text" value="GBP" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="move-currency-hint" required>
-            <p id="move-currency-hint" class="hint">Three letters, such as GBP. It must be the accounts' currency.</p>
-          </div>
-          <p id="key-line" class="hint" hidden>Request key: <code id="key"></code>. The page made it. Pressing the button again with the same details sends the same key, so it is a repeat and writes nothing new.</p>
-          <button type="submit" id="move-button">Move money</button>
-          <button type="button" id="move-new" hidden>Start a new transfer</button>
-        </form>
-        <section id="moved" aria-labelledby="moved-heading" hidden>
-          <h3 id="moved-heading" tabindex="-1">Transfer</h3>
-          <p id="moved-repeat" role="status"></p>
-          <dl>
-            <dt>Status</dt><dd id="m-status"></dd>
-            <dt>Journal</dt><dd id="m-journal"></dd>
-            <dt>Amount</dt><dd id="m-amount"></dd>
-            <dt>From</dt><dd id="m-payer"></dd>
-            <dt>To</dt><dd id="m-payee"></dd>
-            <dt>Request key</dt><dd id="m-key"></dd>
-          </dl>
-          <table>
-            <caption>Where it was recorded</caption>
-            <thead>
-              <tr><th scope="col">Cell</th><th scope="col">Watermark</th></tr>
-            </thead>
-            <tbody id="m-watermarks"></tbody>
-          </table>
         </section>
-      </section>
-    </section>
-  </main>
+
+        <section id="screen-move" class="screen" aria-labelledby="screen-move-heading" hidden>
+          <h2 id="screen-move-heading" tabindex="-1">Move money</h2>
+          <div class="card" aria-labelledby="move-heading" role="group">
+            <ol class="steps" aria-label="Steps">
+              <li id="step-1" aria-current="step">1. Details</li>
+              <li id="step-2">2. Review</li>
+              <li id="step-3">3. Receipt</li>
+            </ol>
+
+            <section id="step-details" class="step" aria-labelledby="move-heading">
+              <h3 id="move-heading" tabindex="-1">Details</h3>
+              <form id="move" novalidate>
+                <p id="move-error" class="error" role="alert" hidden></p>
+                <div class="field">
+                  <label for="payer">Pay from</label>
+                  <input id="payer" name="payer" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="payer-hint" required>
+                  <p id="payer-hint" class="hint">An account number kept at this cell. It starts with acc_.</p>
+                </div>
+                <div class="field">
+                  <label for="payee">Pay to</label>
+                  <input id="payee" name="payee" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="payee-hint" required>
+                  <p id="payee-hint" class="hint">An account number, kept at this cell or at another cell.</p>
+                </div>
+                <div class="field">
+                  <label for="amount">Amount</label>
+                  <input id="amount" name="amount" type="text" inputmode="decimal" autocomplete="off" aria-describedby="amount-hint" required>
+                  <p id="amount-hint" class="hint">In the currency's usual units, such as 25.50 for pounds. A currency with no pence or cents takes whole numbers.</p>
+                </div>
+                <div class="field">
+                  <label for="move-currency">Currency</label>
+                  <input id="move-currency" name="move-currency" type="text" value="GBP" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="move-currency-hint" required>
+                  <p id="move-currency-hint" class="hint">Three letters, such as GBP. It must be the accounts' currency.</p>
+                </div>
+                <button type="submit" id="move-button">Review transfer</button>
+              </form>
+            </section>
+
+            <section id="review" class="step" aria-labelledby="review-heading" hidden>
+              <h3 id="review-heading" tabindex="-1">Review</h3>
+              <p id="send-error" class="error" role="alert" hidden></p>
+              <dl>
+                <dt>From</dt><dd id="r-payer"></dd>
+                <dt>To</dt><dd id="r-payee"></dd>
+                <dt>Amount</dt><dd id="r-amount"></dd>
+                <dt>Request key</dt><dd id="key"></dd>
+              </dl>
+              <p class="hint">The page made the request key. Sending the same details again uses the same key, so the cell treats it as a repeat and writes nothing new.</p>
+              <button type="button" id="send-button">Send money</button>
+              <button type="button" id="review-back" class="quiet">Back to details</button>
+            </section>
+
+            <section id="moved" class="step" aria-labelledby="moved-heading" hidden>
+              <h3 id="moved-heading" tabindex="-1">Receipt</h3>
+              <p id="moved-error" class="error" role="alert" hidden></p>
+              <p id="moved-repeat" role="status"></p>
+              <dl>
+                <dt>Status</dt><dd id="m-status"></dd>
+                <dt>Journal</dt><dd id="m-journal"></dd>
+                <dt>Amount</dt><dd id="m-amount"></dd>
+                <dt>From</dt><dd id="m-payer"></dd>
+                <dt>To</dt><dd id="m-payee"></dd>
+                <dt>Request key</dt><dd id="m-key"></dd>
+              </dl>
+              <table>
+                <caption>Where it was recorded</caption>
+                <thead>
+                  <tr><th scope="col">Cell</th><th scope="col">Watermark</th></tr>
+                </thead>
+                <tbody id="m-watermarks"></tbody>
+              </table>
+              <p>
+                <button type="button" id="move-again" class="quiet">Send the same transfer again</button>
+                <button type="button" id="move-new">Start a new transfer</button>
+              </p>
+            </section>
+          </div>
+        </section>
+
+        <section id="screen-activity" class="screen" aria-labelledby="screen-activity-heading" hidden>
+          <h2 id="screen-activity-heading" tabindex="-1">Activity</h2>
+          <div class="card" role="group" aria-labelledby="act-heading">
+            <div class="card-head">
+              <h3 id="act-heading">Timeline</h3>
+              <button type="button" id="act-refresh" class="quiet">Refresh</button>
+            </div>
+            <p id="act-error" class="error" role="alert" hidden></p>
+            <p id="act-note" class="hint" role="status"></p>
+            <div id="act-empty" hidden>
+              <p>Nothing has moved yet. Money you move will appear here, newest first.</p>
+              <button type="button" id="act-move">Move money</button>
+            </div>
+            <ol id="act-list" class="timeline"></ol>
+            <p><button type="button" id="act-more" class="quiet" hidden>Show more</button></p>
+          </div>
+        </section>
+
+        <section id="screen-pay" class="screen" aria-labelledby="screen-pay-heading" hidden>
+          <h2 id="screen-pay-heading" tabindex="-1">Pay another bank</h2>
+          <p class="notice" id="pay-notice"><strong>Simulated.</strong> The payment network on this cell is a simulator. No real money moves, and no bank is contacted.</p>
+          <div class="card" aria-labelledby="pay-heading" role="group">
+            <ol class="steps" aria-label="Steps">
+              <li id="pay-step-1" aria-current="step">1. Details</li>
+              <li id="pay-step-2">2. Review</li>
+              <li id="pay-step-3">3. Receipt</li>
+            </ol>
+
+            <section id="pay-details" class="step" aria-labelledby="pay-heading">
+              <h3 id="pay-heading" tabindex="-1">Details</h3>
+              <form id="pay-form" novalidate>
+                <p id="pay-error" class="error" role="alert" hidden></p>
+                <div class="field">
+                  <label for="pay-payer">Pay from</label>
+                  <input id="pay-payer" name="pay-payer" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="pay-payer-hint" required>
+                  <p id="pay-payer-hint" class="hint">An account number kept at this cell. It starts with acc_.</p>
+                </div>
+                <fieldset class="field">
+                  <legend>Pay to</legend>
+                  <p><label><input type="radio" id="pay-route-bank" name="pay-route" value="bank" checked> Another bank</label></p>
+                  <p><label><input type="radio" id="pay-route-ledger" name="pay-route" value="ledger"> An account inside this ledger</label></p>
+                </fieldset>
+                <div id="pay-bank-fields">
+                  <div class="field">
+                    <label for="pay-sort">Sort code</label>
+                    <input id="pay-sort" name="pay-sort" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="pay-sort-hint" required>
+                    <p id="pay-sort-hint" class="hint">Six digits, such as 12-34-56 or 123456.</p>
+                  </div>
+                  <div class="field">
+                    <label for="pay-number">Account number</label>
+                    <input id="pay-number" name="pay-number" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="pay-number-hint" required>
+                    <p id="pay-number-hint" class="hint">Eight digits. This page keeps the sort code and account number only until the payment is sent. The cell does not store them.</p>
+                  </div>
+                </div>
+                <div id="pay-ledger-fields" hidden>
+                  <div class="field">
+                    <label for="pay-payee">Pay to account</label>
+                    <input id="pay-payee" name="pay-payee" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="pay-payee-hint">
+                    <p id="pay-payee-hint" class="hint">An account number inside this ledger. It starts with acc_. This is a transfer, not a payment to a bank.</p>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="pay-amount">Amount</label>
+                  <input id="pay-amount" name="pay-amount" type="text" inputmode="decimal" autocomplete="off" aria-describedby="pay-amount-hint" required>
+                  <p id="pay-amount-hint" class="hint">In the currency's usual units, such as 25.50 for pounds.</p>
+                </div>
+                <div class="field">
+                  <label for="pay-currency">Currency</label>
+                  <input id="pay-currency" name="pay-currency" type="text" value="GBP" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="pay-currency-hint" required>
+                  <p id="pay-currency-hint" class="hint">Three letters, such as GBP. It must be the paying account's currency.</p>
+                </div>
+                <p class="hint">The payment network here is simulated. No real money moves.</p>
+                <button type="submit" id="pay-button">Review payment</button>
+              </form>
+            </section>
+
+            <section id="pay-review" class="step" aria-labelledby="pay-review-heading" hidden>
+              <h3 id="pay-review-heading" tabindex="-1">Review</h3>
+              <p id="pay-send-error" class="error" role="alert" hidden></p>
+              <dl>
+                <dt>From</dt><dd id="pr-payer"></dd>
+                <dt>To</dt><dd id="pr-payee"></dd>
+                <dt>Amount</dt><dd id="pr-amount"></dd>
+                <dt>Request key</dt><dd id="pay-key"></dd>
+              </dl>
+              <p class="hint">Simulated: no real money moves. The sort code and account number go to the simulated network for this one payment and are not stored by the cell.</p>
+              <button type="button" id="pay-send">Send payment</button>
+              <button type="button" id="pay-back" class="quiet">Back to details</button>
+            </section>
+
+            <section id="pay-receipt" class="step" aria-labelledby="pay-receipt-heading" hidden>
+              <h3 id="pay-receipt-heading" tabindex="-1">Receipt</h3>
+              <p id="pay-receipt-error" class="error" role="alert" hidden></p>
+              <p id="pay-state" class="state-line" role="status"></p>
+              <dl>
+                <dt>Reference</dt><dd id="pm-ref"></dd>
+                <dt>State</dt><dd id="pm-state"></dd>
+                <dt>Amount</dt><dd id="pm-amount"></dd>
+                <dt>From</dt><dd id="pm-payer"></dd>
+                <dt>To</dt><dd id="pm-payee"></dd>
+                <dt>Returned by journal</dt><dd id="pm-return"></dd>
+                <dt>Request key</dt><dd id="pm-key"></dd>
+                <dt>Read</dt><dd id="pm-read"></dd>
+              </dl>
+              <p class="hint">Simulated: no real money moved.</p>
+              <div id="pay-sim" hidden>
+                <p class="hint">This cell runs the payment simulator, so you can say what the simulated network does next.</p>
+                <button type="button" id="pay-settle" class="quiet">Settle this payment</button>
+                <button type="button" id="pay-return" class="quiet">Return this payment</button>
+              </div>
+              <p>
+                <button type="button" id="pay-refresh" class="quiet">Check the state</button>
+                <button type="button" id="pay-new">Start a new payment</button>
+              </p>
+            </section>
+          </div>
+        </section>
+
+        <section id="screen-products" class="screen" aria-labelledby="screen-products-heading" hidden>
+          <h2 id="screen-products-heading" tabindex="-1">Products</h2>
+          <div class="card" role="group" aria-labelledby="products-heading">
+            <h3 id="products-heading">Kinds of account</h3>
+            <p class="hint">These are the kinds of account this cell can hold. Choose Open to go to the opening form with that kind chosen.</p>
+            <ul id="product-list" class="cards">
+              <li class="account-card">
+                <h4>Plain account</h4>
+                <p>Holds money in one currency and cannot go below zero.</p>
+                <button type="button" class="product-open" data-product="plain" data-name="Plain account" data-currency="GBP" data-overdraft="0" aria-label="Open a plain account">Open</button>
+              </li>
+              <li class="account-card">
+                <h4>Account with an overdraft</h4>
+                <p>Can go below zero, up to a limit set when the account is opened. The form starts with a limit of 500.00 in pounds, which you can change.</p>
+                <button type="button" class="product-open" data-product="overdraft" data-name="Account with an overdraft" data-currency="GBP" data-overdraft="50000" aria-label="Open an account with an overdraft">Open</button>
+              </li>
+              <li class="account-card">
+                <h4>Account in another currency</h4>
+                <p>Holds money in a currency other than pounds. The form starts with euros, and any currency on the kernel's list works. An account never mixes currencies.</p>
+                <button type="button" class="product-open" data-product="currency" data-name="Account in another currency" data-currency="EUR" data-overdraft="0" aria-label="Open an account in another currency">Open</button>
+              </li>
+              <li class="account-card">
+                <h4>Settlement account</h4>
+                <p>Holds the money for payments to another bank while they are on their way. The cell makes it by itself the first time a payment is sent, so you cannot open one here.</p>
+              </li>
+            </ul>
+          </div>
+        </section>
+
+        <section id="screen-payees" class="screen" aria-labelledby="screen-payees-heading" hidden>
+          <h2 id="screen-payees-heading" tabindex="-1">Payees and limits</h2>
+          <p class="notice" id="payees-notice"><strong>Kept in this page only.</strong> Saved payees and limits are held in this page and nowhere else. The cell does not keep them, and they are gone when you sign out or reload. The limits are a guard rail in this page. The kernel does not enforce them.</p>
+          <div class="card" role="group" aria-labelledby="payees-heading">
+            <h3 id="payees-heading" tabindex="-1">Saved payees</h3>
+            <p id="payee-status" class="hint" role="status"></p>
+            <div id="payees-empty">
+              <p>No payees are saved. Add one below, then pay them from here.</p>
+            </div>
+            <ul id="payee-list" class="cards"></ul>
+            <h4 id="payee-add-heading">Add a payee</h4>
+            <form id="payee-form" novalidate aria-labelledby="payee-add-heading">
+              <p id="payee-error" class="error" role="alert" hidden></p>
+              <div class="field">
+                <label for="payee-name">Name</label>
+                <input id="payee-name" name="payee-name" type="text" maxlength="40" autocomplete="off" aria-describedby="payee-name-hint" required>
+                <p id="payee-name-hint" class="hint">Any name you will recognise, up to 40 characters.</p>
+              </div>
+              <div class="field">
+                <label for="payee-sort">Sort code</label>
+                <input id="payee-sort" name="payee-sort" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="payee-sort-hint" required>
+                <p id="payee-sort-hint" class="hint">Six digits, such as 12-34-56 or 123456.</p>
+              </div>
+              <div class="field">
+                <label for="payee-number">Account number</label>
+                <input id="payee-number" name="payee-number" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" aria-describedby="payee-number-hint" required>
+                <p id="payee-number-hint" class="hint">Eight digits. It is shown with all but the last four hidden.</p>
+              </div>
+              <button type="submit" id="payee-add">Save payee</button>
+            </form>
+          </div>
+          <div class="card" role="group" aria-labelledby="limits-heading">
+            <h3 id="limits-heading">Limits</h3>
+            <p class="hint">A limit stops this page sending a payment. It is a guard rail in this page. The kernel does not enforce it, so another page or a direct call to the cell is not stopped. The day is the day in UTC, and counts what this page has sent since you signed in.</p>
+            <form id="limit-form" novalidate aria-labelledby="limits-heading">
+              <p id="limit-error" class="error" role="alert" hidden></p>
+              <div class="field">
+                <label for="limit-currency">Currency</label>
+                <input id="limit-currency" name="limit-currency" type="text" value="GBP" maxlength="3" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-describedby="limit-currency-hint" required>
+                <p id="limit-currency-hint" class="hint">Three letters. Limits apply to payments in this currency only.</p>
+              </div>
+              <div class="field">
+                <label for="limit-payment">Limit for one payment</label>
+                <input id="limit-payment" name="limit-payment" type="text" inputmode="decimal" autocomplete="off" aria-describedby="limit-payment-hint">
+                <p id="limit-payment-hint" class="hint">In the currency's usual units, such as 100.00. Leave empty for no limit.</p>
+              </div>
+              <div class="field">
+                <label for="limit-day">Limit for the day</label>
+                <input id="limit-day" name="limit-day" type="text" inputmode="decimal" autocomplete="off" aria-describedby="limit-day-hint">
+                <p id="limit-day-hint" class="hint">The most this page will send in a day. Leave empty for no limit.</p>
+              </div>
+              <button type="submit" id="limit-save">Save limits</button>
+              <button type="button" id="limit-clear" class="quiet">Remove limits</button>
+            </form>
+            <p id="limit-status" role="status"></p>
+          </div>
+        </section>
+
+        <section id="screen-start" class="screen" aria-labelledby="screen-start-heading" hidden>
+          <h2 id="screen-start-heading" tabindex="-1">Get started</h2>
+          <div class="card">
+            <p>A short walk through the ledger: open two test accounts, move money between them, then send the same transfer again to see that a repeat writes nothing. Each step shows what it did, and you can skip any of them.</p>
+            <p class="hint">It makes only the requests the other screens make. Running it again opens new accounts and leaves every other account alone.</p>
+            <p><button type="button" id="tour-restart" class="quiet">Start again</button></p>
+          </div>
+          <ol id="tour" class="tour">
+            <li id="tour-1" class="tour-step">
+              <h3 id="tour-1-heading" tabindex="-1">1. Open the first account</h3>
+              <p>Opens a GBP account that may go 1,000.00 GBP below zero, so it can pay with nothing in it.</p>
+              <p id="tour-1-error" class="error" role="alert" hidden></p>
+              <p id="tour-1-result" role="status"></p>
+              <p>
+                <button type="button" id="tour-1-do">Open the account</button>
+                <button type="button" id="tour-1-skip" class="quiet">Skip this step</button>
+              </p>
+            </li>
+            <li id="tour-2" class="tour-step">
+              <h3 id="tour-2-heading" tabindex="-1">2. Open the second account</h3>
+              <p>Opens a second GBP account with no overdraft. It will receive the money.</p>
+              <p id="tour-2-error" class="error" role="alert" hidden></p>
+              <p id="tour-2-result" role="status"></p>
+              <p>
+                <button type="button" id="tour-2-do">Open the account</button>
+                <button type="button" id="tour-2-skip" class="quiet">Skip this step</button>
+              </p>
+            </li>
+            <li id="tour-3" class="tour-step">
+              <h3 id="tour-3-heading" tabindex="-1">3. Send one transfer</h3>
+              <p>Sends 25.00 GBP from the first account to the second. The page makes a request key and sends it with the transfer.</p>
+              <p id="tour-3-error" class="error" role="alert" hidden></p>
+              <p id="tour-3-result" role="status"></p>
+              <p>
+                <button type="button" id="tour-3-do">Send the transfer</button>
+                <button type="button" id="tour-3-skip" class="quiet">Skip this step</button>
+              </p>
+            </li>
+            <li id="tour-4" class="tour-step">
+              <h3 id="tour-4-heading" tabindex="-1">4. Send it again</h3>
+              <p>Sends the same transfer with the same key. The cell recognises it as a repeat and writes nothing new, so the second account still holds 25.00 GBP.</p>
+              <p id="tour-4-error" class="error" role="alert" hidden></p>
+              <p id="tour-4-result" role="status"></p>
+              <p>
+                <button type="button" id="tour-4-do">Send it again</button>
+                <button type="button" id="tour-4-skip" class="quiet">Skip this step</button>
+              </p>
+            </li>
+          </ol>
+          <p id="tour-end" class="card" role="status" hidden>That is the walkthrough. The Accounts, Move money and Activity screens show what it made.</p>
+        </section>
+      </div>
+    </main>
+  </div>
 </body>
 </html>

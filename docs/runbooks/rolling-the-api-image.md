@@ -10,7 +10,7 @@ Every step below changes a real cloud account, so a person runs it, through its 
 
 ## Before you start
 
-- The environment is `europe`, or the one you are rolling. Its `cell-first`, `registries` and `api` layers have been applied.
+- The environment is `uk`, or the one you are rolling. Its `cell-first`, `registries` and `api` layers have been applied.
 - You are on `main`, as the repository's owner, and can approve the `infra-apply` and `rotate-credentials` environments.
 - Every cell is healthy. From inside the network, run `scripts/first_entry_check.sh` (see [First entry](first-entry.md)) or ask each cell for `/healthz`: `status` is `ok`. Stop if one is not.
 
@@ -24,13 +24,13 @@ Put the digest in the `api` entry of `infra/images.json`, in a pull request, and
 
 ## 3. Apply the `cell-first` layer
 
-Dispatch **`infra-apply`** with `env` = `europe`, `layer` = `cell-first` and `action` = `plan`. Read the plan: it should change the API image address to the new digest and nothing else. Then dispatch it again with `action` = `apply` and approve the `infra-apply` environment.
+Dispatch **`infra-apply`** with `env` = `uk`, `layer` = `cell-first` and `action` = `plan`. Read the plan: it should change the API image address to the new digest and nothing else. Then dispatch it again with `action` = `apply` and approve the `infra-apply` environment.
 
 If you skip this, step 5 stops with *"The cell-first layer holds a different API image digest from infra/images.json"*. Nothing is changed when it does.
 
 ## 4. Copy the image into the three registries
 
-Dispatch **`publish-images`** with `env` = `europe` and `image` = `api`, and approve the `infra-apply` environment. It copies the image into each cloud's private registry by digest, and fails unless each registry gives back exactly that digest.
+Dispatch **`publish-images`** with `env` = `uk` and `image` = `api`, and approve the `infra-apply` environment. It copies the image into each cloud's private registry by digest, and fails unless each registry gives back exactly that digest.
 
 ## 5. Apply the `api` layer's image address
 
@@ -38,7 +38,7 @@ Dispatch **`infra-apply`** with `layer` = `api` and `action` = `plan`. Expect `t
 
 ## 6. Make the test user, if you want one
 
-A cell that has no user list cannot be signed in to. Dispatch **`rotate-credentials`** with `env` = `europe`, `kind` = `all` and `proving` ticked, only for a proving environment, and read [Rotating certificates and credentials](rotating-credentials.md) first: the run also issues new certificates and credentials and takes about 15 minutes. Its counts line says `test users made`. A cell that already has a user list keeps it.
+A cell that has no user list cannot be signed in to. Dispatch **`rotate-credentials`** with `env` = `uk`, `kind` = `all` and `proving` ticked, only for a proving environment, and read [Rotating certificates and credentials](rotating-credentials.md) first: the run also issues new certificates and credentials and takes about 15 minutes. Its counts line says `test users made`. A cell that already has a user list keeps it.
 
 The service reads `users.json` again when it appears or changes, so this works before or after the machines are replaced. A machine reads its secret every 5 minutes, and the service looks for a change every 30 seconds.
 
@@ -48,7 +48,7 @@ One machine, then check its cell, then the next. Never replace two at once, and 
 
 For each cell:
 
-1. Dispatch **`infra-apply`** with `env` = `europe`, `layer` = `api`, `action` = `plan` and `replace` set to the machine's address:
+1. Dispatch **`infra-apply`** with `env` = `uk`, `layer` = `api`, `action` = `plan` and `replace` set to the machine's address:
 
    | Cloud | `replace` |
    | --- | --- |

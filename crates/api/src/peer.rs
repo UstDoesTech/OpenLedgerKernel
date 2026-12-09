@@ -8,7 +8,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{IntoResponse, Response};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper_util::rt::TokioIo;
@@ -42,7 +43,79 @@ impl std::fmt::Debug for PeerClient {
     }
 }
 
+/// The reply of the home cell to a request that was sent on to it (D-30), ready to give back to
+/// the caller as it came.
+#[derive(Debug)]
+pub struct ForwardReply {
+    status: StatusCode,
+    content_type: Option<String>,
+    replayed: bool,
+    retry_after: Option<String>,
+    body: Value,
+}
+
+impl ForwardReply {
+    pub fn into_response(self) -> Response {
+        let mut response = (self.status, axum::Json(self.body)).into_response();
+        let headers = response.headers_mut();
+        if let Some(kind) = self
+            .content_type
+            .and_then(|c| HeaderValue::from_str(&c).ok())
+        {
+            headers.insert(header::CONTENT_TYPE, kind);
+        }
+        if self.replayed {
+            headers.insert("idempotent-replayed", HeaderValue::from_static("true"));
+        }
+        if let Some(after) = self
+            .retry_after
+            .and_then(|a| HeaderValue::from_str(&a).ok())
+        {
+            headers.insert(header::RETRY_AFTER, after);
+        }
+        response
+    }
+}
+
 impl PeerClient {
+    /// Sends a request of one tenant's principal on to this cell, which is the account's home, and
+    /// returns its reply whatever the status. `method` and `path` are the public API's own.
+    pub async fn forward(
+        &self,
+        tenant: &TenantId,
+        principal: &str,
+        method: &str,
+        path: &str,
+        key: Option<&str>,
+        body: Option<&Value>,
+    ) -> Result<ForwardReply, PeerError> {
+        let envelope = serde_json::json!({
+            "method": method,
+            "path": path,
+            "principal": principal,
+            "key": key,
+            "body": body,
+        });
+        let (status, answer) = self
+            .call("POST", "/internal/v1/forward", tenant, Some(&envelope))
+            .await?;
+        let unusable = || PeerError::Unreachable("the reply could not be used".to_owned());
+        if status != StatusCode::OK {
+            return Err(unusable());
+        }
+        let code = answer["status"].as_u64().ok_or_else(unusable)?;
+        Ok(ForwardReply {
+            status: u16::try_from(code)
+                .ok()
+                .and_then(|c| StatusCode::from_u16(c).ok())
+                .ok_or_else(unusable)?,
+            content_type: answer["content_type"].as_str().map(str::to_owned),
+            replayed: answer["replayed"].as_bool().unwrap_or(false),
+            retry_after: answer["retry_after"].as_str().map(str::to_owned),
+            body: answer["body"].clone(),
+        })
+    }
+
     /// `url` is `https://host:port`. Plain `http://` is accepted for a loopback host only, for tests
     /// and a single machine. `tls` is needed for `https`.
     pub fn new(url: &str, token: &str, tls: Option<Arc<ClientConfig>>) -> Result<Self, String> {

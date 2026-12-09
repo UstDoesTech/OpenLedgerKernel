@@ -6,7 +6,7 @@
 data "google_project" "this" {}
 
 resource "google_sql_database_instance" "this" {
-  name                = var.name
+  name                = "${var.name}${var.name_suffix}"
   region              = var.region
   database_version    = "POSTGRES_16"
   encryption_key_name = var.kms_key_id

@@ -11,21 +11,31 @@ locals {
 }
 
 module "regions" {
-  source = "../../../modules/regions"
+  source = "../../../frozen-europe/modules/regions"
   geo    = local.geo
 }
 
 module "address_plan" {
-  source = "../../../modules/address-plan"
+  source = "../../../frozen-europe/modules/address-plan"
   geo    = local.geo
 }
 
 provider "aws" {
   region = module.regions.aws[0]
+
+  default_tags {
+    tags = { ledger_environment = local.env_name }
+  }
 }
 
 provider "azurerm" {
-  features {}
+  features {
+    key_vault {
+      purge_soft_delete_on_destroy          = local.disposable
+      purge_soft_deleted_keys_on_destroy    = local.disposable
+      purge_soft_deleted_secrets_on_destroy = local.disposable
+    }
+  }
   subscription_id = var.azure_subscription_id
 
   # The plan identity only reads, so it cannot register resource providers. A person registers
@@ -35,6 +45,8 @@ provider "azurerm" {
 
 provider "google" {
   region = module.regions.gcp[0]
+
+  default_labels = { ledger_environment = local.env_name }
 }
 
 data "terraform_remote_state" "network" {
@@ -67,7 +79,7 @@ data "terraform_remote_state" "cell_first" {
 data "azurerm_client_config" "current" {}
 
 locals {
-  images         = jsondecode(file("${path.module}/../../../images.json"))
+  images         = jsondecode(file("${path.module}/../../../frozen-europe/images.json"))
   flatcar        = local.images.flatcar
   flatcar_dashed = replace(local.flatcar.version, ".", "-")
   postgres       = local.images.postgres

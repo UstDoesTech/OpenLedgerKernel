@@ -20,7 +20,6 @@ pub mod runner;
 pub mod signer;
 pub mod store;
 
-pub use database::{AdministratorCopy, DatabaseSource, Simulated};
 pub use error::PkiError;
 pub use manifest::{Cloud, Manifest};
 pub use rotate::{Kind, Report, Rotation};

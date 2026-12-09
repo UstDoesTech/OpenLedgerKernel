@@ -18,6 +18,13 @@ IDENTIFYING = {
     "AWS_ROLE_ARN", "AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID",
     "GCP_WORKLOAD_IDENTITY_PROVIDER", "GCP_SERVICE_ACCOUNT", "TOFU_BACKEND_CONFIG", "PLAN_STORE",
     "AZURE_KEY_VAULT_NAME", "AZURE_KEY_VAULT_RESOURCE_GROUP",
+    # S-08: the Databricks account-level credential, named one by one in a single step
+    # (tests/test_databricks_credential.py checks where it may be read).
+    "DATABRICKS_AWS_HOST", "DATABRICKS_AWS_CLIENT_ID", "DATABRICKS_AWS_OAUTH_SECRET",
+    "DATABRICKS_AZURE_HOST", "DATABRICKS_AZURE_CLIENT_ID", "DATABRICKS_AZURE_OAUTH_SECRET",
+    # I-04: the Cloudflare token for the public name, read by the plan and apply steps only and given to one
+    # layer by scripts/cloudflare_credential.py (tests/test_public_name.py checks where it may be read).
+    "CLOUDFLARE_API_TOKEN",
 }
 # The only variables: public anyway (infra/geos.json and the docs).
 PLAIN_VARIABLES = {"AWS_REGION", "TOFU_STATE_KEY_NAME"}
@@ -48,13 +55,16 @@ def test_only_a_person_dispatching_it_starts_a_run():
 # The only workflows with cloud access. publish-images only copies images (tests in
 # test_publish_images_workflow.py); rotate-credentials only signs and writes the API secrets
 # (tests in test_rotate_credentials_workflow.py); only infra-apply may apply.
-CLOUD_ACCESS = {PATH.name, "publish-images.yml", "rotate-credentials.yml"}
+# infra-environment runs the same layers one after another (tests in test_infra_environment_workflow.py)
+# and is the only other workflow that may apply.
+APPLIES = {PATH.name, "infra-environment.yml"}
+CLOUD_ACCESS = APPLIES | {"publish-images.yml", "rotate-credentials.yml", "lakebase-administrator.yml", "renew-certificate.yml"}  # K-24bs, I-06c
 
 
-def test_it_is_the_only_workflow_that_applies_and_only_three_have_cloud_access():
+def test_it_is_the_only_workflow_that_applies_and_only_a_few_have_cloud_access():
     for wf in WORKFLOWS.glob("*.yml"):
         text = wf.read_text()
-        if wf.name != PATH.name:
+        if wf.name not in APPLIES:
             assert "tofu apply" not in re.sub(r"(?m)^\s*#.*$", "", text), wf.name
         if wf.name in CLOUD_ACCESS:
             continue

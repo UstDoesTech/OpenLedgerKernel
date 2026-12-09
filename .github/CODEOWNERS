@@ -6,6 +6,11 @@
 /scripts/quiet.sh                 @UstDoesTech
 /scripts/keep_logs.sh             @UstDoesTech
 /scripts/plan_counts.py           @UstDoesTech
+/scripts/plan_gate.py             @UstDoesTech
+/scripts/environment_sequence.py  @UstDoesTech
+/scripts/image_published.sh       @UstDoesTech
+/scripts/count_leftovers.py       @UstDoesTech
+/scripts/leftover_listing.sh      @UstDoesTech
 /scripts/replace_guard.py         @UstDoesTech
 /infra/                           @UstDoesTech
 /docs/credentialed-workflows.md   @UstDoesTech
@@ -15,4 +20,6 @@
 /TRADEMARK.md                     @UstDoesTech
 /scripts/proving_power.sh         @UstDoesTech
 /scripts/rotation_manifest.py        @UstDoesTech
+/scripts/fetch_database_ca.py        @UstDoesTech
+/scripts/lakebase_administrator_files.py @UstDoesTech
 /crates/pki/                      @UstDoesTech

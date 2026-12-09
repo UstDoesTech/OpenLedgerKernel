@@ -116,12 +116,45 @@ impl ApiError {
         )
     }
 
+    /// The same answer for a thing that is not there and one that belongs to another tenant.
+    pub fn not_found_of(what: &str) -> Self {
+        Self::new(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "Not found",
+            format!("no such {what} for this tenant"),
+            false,
+        )
+    }
+
     pub fn idempotency_conflict() -> Self {
         Self::new(
             StatusCode::CONFLICT,
             "idempotency_conflict",
             "The idempotency key was used with a different request",
             "use a new key for a different request",
+            false,
+        )
+    }
+
+    /// A simulator control was used in a cell that was not started in simulator mode.
+    pub fn simulator_off() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "simulator_off",
+            "This cell is not running the payment simulator",
+            "the simulator controls only work in a cell started in simulator mode",
+            false,
+        )
+    }
+
+    /// The payment is not in a state the move needs.
+    pub fn payment_state(detail: impl Into<String>) -> Self {
+        Self::new(
+            StatusCode::CONFLICT,
+            "payment_state",
+            "The payment cannot move like that",
+            detail,
             false,
         )
     }
@@ -213,7 +246,7 @@ impl From<LegError> for ApiError {
             LegError::IdempotencyConflict(_) => ApiError::idempotency_conflict(),
             LegError::UnknownAccount(_) | LegError::UnknownHold(_) => ApiError::not_found(),
             LegError::CurrencyMismatch(d) => ApiError::invalid(d),
-            LegError::HoldState(d) => ApiError::invalid(d),
+            LegError::HoldState(d) | LegError::PaymentState(d) => ApiError::invalid(d),
             // The details of a database failure never reach the caller.
             LegError::BadId(_) | LegError::Schema(_) | LegError::Database(_) => {
                 // Kept here, in the service's own log, and never sent to the caller.

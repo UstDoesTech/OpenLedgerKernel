@@ -71,7 +71,6 @@ fn run(
         now: OffsetDateTime::now_utc(),
         settle: Duration::ZERO,
         sleep: &|_| {},
-        database: None,
     }
     .run(kind)
 }

@@ -36,12 +36,12 @@ http-body-util = "0.1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pki-types = { version = "1", features = ["std"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tower = { version = "0.5", features = ["util"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc", "password-hash"] }
 
 [dev-dependencies]
 ledger-check = { path = "../ledger-check", version = "0.0.0" }
-rcgen = { version = "0.13", default-features = false, features = ["ring", "pem"] }
-tower = { version = "0.5", features = ["util"] }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }
 
 [lints]
 workspace = true

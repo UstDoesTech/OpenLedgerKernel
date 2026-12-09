@@ -10,7 +10,14 @@ locals {
   addresses = [for cidr in var.subnet_cidrs : cidrhost(cidr, 10)]
   names     = [for i in range(3) : "${var.name}-n${i + 1}"]
 
-  node_config = [for i in range(3) : jsonencode({
+  # The cell's API secret is made by the api layer, after this one, under a name both layers
+  # build the same way (tests/test_node_api_secret.py pins it). The primary writes the application
+  # role's connection into it on its first start (K-19db). Only the primary is told: a standby
+  # never makes the role, and its configuration refuses these fields.
+  api_secret = "arn:aws:secretsmanager:${var.region}:${split(":", aws_secretsmanager_secret.administrator.arn)[4]}:secret:${var.name}-api/api"
+  api_fields = { api_secret = local.api_secret, api_host = local.addresses[0] }
+
+  node_config = [for i in range(3) : jsonencode(merge({
     tenant                    = var.tenant
     node                      = local.names[i]
     role                      = i == 0 ? "primary" : "standby"
@@ -19,7 +26,7 @@ locals {
     synchronous_standby_names = i == 0 ? "ANY 1 (${join(", ", slice(local.names, 1, 3))})" : ""
     secret_id                 = aws_secretsmanager_secret.administrator.arn
     secret_store              = { kind = "aws_secrets_manager" }
-  })]
+  }, i == 0 ? local.api_fields : {}))]
 }
 
 locals {
@@ -59,7 +66,7 @@ module "boot" {
 resource "aws_secretsmanager_secret" "administrator" {
   name                    = "${var.name}/administrator"
   kms_key_id              = var.kms_key_arn
-  recovery_window_in_days = 7
+  recovery_window_in_days = var.disposable ? 0 : 7
   tags                    = var.tags
 }
 
@@ -71,7 +78,7 @@ resource "aws_secretsmanager_secret" "tls" {
 
   name                    = "${var.name}/tls/${local.names[count.index]}"
   kms_key_id              = var.kms_key_arn
-  recovery_window_in_days = 7
+  recovery_window_in_days = var.disposable ? 0 : 7
   tags                    = var.tags
 }
 

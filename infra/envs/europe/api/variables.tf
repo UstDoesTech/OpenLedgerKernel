@@ -9,8 +9,9 @@ variable "state_bucket" {
 }
 
 variable "azure_flatcar_image_id" {
-  description = "The Flatcar Container Linux image in Azure, as a resource id of a managed or gallery image in the deploying subscription and the geo's region. Supply it as the TF_VAR_azure_flatcar_image_id secret."
+  description = "The Flatcar Container Linux image in Azure, as a resource id of a managed or gallery image in the deploying subscription and the geo's region. Supply it as the TF_VAR_azure_flatcar_image_id secret. Tearing the environment down does not use it, so it has an empty default here."
   type        = string
+  default     = ""
 }
 
 variable "administrator_ssh_public_key" {
@@ -67,6 +68,12 @@ variable "open_to_internet" {
 
 variable "migrate_database" {
   description = "Runs `ledger-api migrate` once before each API machine's service starts, so a cell built empty gets its ledger schema (K-25). Off by default. Switch it on only for the time it takes: it uses the role in db.conn, and a machine takes it only when it is replaced. See docs/runbooks/applying-the-ledger-schema.md. Not a secret."
+  type        = bool
+  default     = false
+}
+
+variable "create_database_role" {
+  description = "Makes each managed AWS cell's application role from its API machine, once, before the schema step (K-24cc). Off by default. Switch it on for one apply: while it is on the machine's role can read the database's administrator secret, and a machine takes it only when it is replaced. Switch it off and apply again afterwards. See docs/runbooks/applying-the-ledger-schema.md. Not a secret."
   type        = bool
   default     = false
 }

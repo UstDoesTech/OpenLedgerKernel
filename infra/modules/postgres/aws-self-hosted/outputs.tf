@@ -20,5 +20,7 @@ output "nodes" {
     role       = i == 0 ? "primary" : "standby"
     address    = local.addresses[i]
     secret_ref = aws_secretsmanager_secret.tls[i].arn
+    # The name of the node's role, which the api layer lets write the cell's API secret.
+    identity = aws_iam_role.node[i].name
   }]
 }

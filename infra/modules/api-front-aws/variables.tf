@@ -1,5 +1,5 @@
 variable "name" {
-  description = "Name prefix for every resource, for example \"ledger-europe-aws-api\"."
+  description = "Name prefix for every resource, for example \"ledger-uk-aws-api\"."
   type        = string
 }
 

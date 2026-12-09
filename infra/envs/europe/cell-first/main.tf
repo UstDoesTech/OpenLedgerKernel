@@ -18,7 +18,7 @@ locals {
 
   # The API image's digest is the manifest's, because the manifest is where a person records what
   # was published.
-  api_digest = jsondecode(file("${path.module}/../../../images.json")).api.digest
+  api_digest = jsondecode(file("${path.module}/../../../frozen-europe/images.json")).api.digest
 }
 
 resource "terraform_data" "tenant" {
@@ -31,16 +31,26 @@ resource "terraform_data" "tenant" {
 }
 
 module "regions" {
-  source = "../../../modules/regions"
+  source = "../../../frozen-europe/modules/regions"
   geo    = local.geo
 }
 
 provider "aws" {
   region = module.regions.aws[0]
+
+  default_tags {
+    tags = { ledger_environment = local.env_name }
+  }
 }
 
 provider "azurerm" {
-  features {}
+  features {
+    key_vault {
+      purge_soft_delete_on_destroy          = local.disposable
+      purge_soft_deleted_keys_on_destroy    = local.disposable
+      purge_soft_deleted_secrets_on_destroy = local.disposable
+    }
+  }
   subscription_id = var.azure_subscription_id
 
   # The plan identity only reads, so it cannot register resource providers. A person registers
@@ -50,6 +60,8 @@ provider "azurerm" {
 
 provider "google" {
   region = module.regions.gcp[0]
+
+  default_labels = { ledger_environment = local.env_name }
 }
 
 data "terraform_remote_state" "network" {

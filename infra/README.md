@@ -4,8 +4,8 @@ OpenTofu for three clouds, AWS, Azure and Google Cloud, deployed by geo. Two geo
 
 - **`uk`**: AWS London (`eu-west-2`), Azure UK South and UK West, and Google Cloud London
   (`europe-west2`). This is the production rule: customer and ledger data stays in the UK.
-- **`europe`**: the north Europe region of each cloud, AWS `eu-north-1` (Stockholm), Azure
-  `northeurope` (Dublin) and Google Cloud `europe-north1` (Finland). It exists to **prove the
+- **`europe`**: the north Europe region of each cloud, as `geos.json` lists them. It
+  is kept as a geo, with no environment in it now. It exists to **prove the
   platform** (failover drills, latency, the infrastructure workflow) because the accounts could
   be made there. **No real customer or ledger data goes in it.** The three regions are in
   different countries, so cross-cloud latency is higher than the London design assumes; latency
@@ -99,7 +99,7 @@ network modules' outputs, the address plan, and the tunnels' pre-shared keys.
 
 Things to know:
 
-- **Lakebase cannot be proven private or keyed here.** Private Link and the customer-managed key belong to the Databricks workspace, not the database. The caller sets `private_link` and `customer_managed_key` to true to say the tenant's workspace has both. The module cannot check this, and refuses without it. Whether Lakebase commits synchronously is not stated in its documentation.
+- **Lakebase cannot be proven private or keyed here.** Private Link and the customer-managed key belong to the Databricks workspace, not the database. The caller sets `private_link` and `customer_managed_key` to true to say the tenant's workspace has both. The module cannot check this, and refuses without it. Its commit is durable once a majority of its storage nodes hold the log, and its high availability is extra compute, not extra copies; see `docs/lakebase-fit.md`.
 - **Self-hosted runs the node image as a container.** Each machine boots Flatcar Container Linux, a minimal operating system that holds docker and little else, from an Ignition file made by `modules/node-boot` (one for all three clouds). The `image` input is the node image from `images/postgres`, in your private registry, **by digest**: `registry.example/repo/name@sha256:<64 hex digits>`. A tag is refused, because a tag can change under a running cell. The machine signs in to the registry with its own cloud identity, so no credential is stored, pulls the image, and runs it read-only with no added privileges. The operating system's own updates are off: they need the internet, and a node image is updated by replacing machines one at a time. `operating_system_image_id` (Google: `operating_system_image`) is the Flatcar image for the region. It is not checked until I-01f applies it.
 - **Self-hosted nodes have no internet.** They have no public address and no route out. They reach the registry and the cloud's secret store only over private endpoints, made by `modules/private-access-aws`, `-azure` and `-gcp`: AWS interface endpoints for the registry and Secrets Manager plus a gateway endpoint for image layers; Azure private endpoints and private DNS for the registry (Premium tier) and the Key Vault; Google Private Service Connect for Google's APIs with private DNS. The registry itself is yours to make, in the same tenant.
 - **Self-hosted nodes reach one secret.** The node configuration names the cloud's secret store (`secret_store`) and the secret, and the machine's own identity may read and write that secret and nothing else: an IAM policy on the one secret on AWS; a custom role with two data actions, assigned on the one secret, on Azure (the module makes the secret with a placeholder value that it never overwrites); and the version-adder and accessor roles on the one secret on Google. Each may also read the node image from the registry.

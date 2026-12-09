@@ -5,7 +5,7 @@ from pathlib import Path
 from test_envs import ENVS, blocks, text
 
 ROOT = Path(__file__).resolve().parent.parent
-LAYER = ENVS / "europe" / "cell-first"
+LAYER = ENVS / "uk" / "cell-first"
 POSTGRES = ROOT / "infra" / "modules" / "postgres" / "variables.tf"
 
 
@@ -84,6 +84,9 @@ def test_both_google_service_agents_may_use_only_this_tenants_key():
     s = src()
     body = re.search(r'resource "google_kms_crypto_key_iam_member" "agents" \{(.*?)\n\}', s, re.S).group(1)
     assert "compute-system.iam.gserviceaccount.com" in body and "gcp-sa-secretmanager.iam.gserviceaccount.com" in body
-    assert "crypto_key_id = google_kms_crypto_key.cell.id" in body
+    # The key is named through a local that holds the one key this layer makes (the protected one, or
+    # its twin in a disposable environment, I-04b), and no other.
+    assert "crypto_key_id = local.gcp_key_id" in body
+    assert "one(concat(google_kms_crypto_key.cell[*].id, google_kms_crypto_key.cell_disposable[*].id))" in s
     assert 'role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"' in body
 

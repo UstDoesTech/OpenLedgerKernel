@@ -3,12 +3,12 @@
 # identity the infra-apply workflow sets up, and the Google Cloud project comes from that
 # identity (GOOGLE_CLOUD_PROJECT).
 module "regions" {
-  source = "../../../modules/regions"
+  source = "../../../frozen-europe/modules/regions"
   geo    = local.geo
 }
 
 module "address_plan" {
-  source = "../../../modules/address-plan"
+  source = "../../../frozen-europe/modules/address-plan"
   geo    = local.geo
 }
 
@@ -19,6 +19,10 @@ locals {
 
 provider "aws" {
   region = module.regions.aws[0]
+
+  default_tags {
+    tags = { ledger_environment = local.env_name }
+  }
 }
 
 provider "azurerm" {
@@ -38,10 +42,12 @@ provider "azurerm" {
 
 provider "google" {
   region = module.regions.gcp[0]
+
+  default_labels = { ledger_environment = local.env_name }
 }
 
 module "network_aws" {
-  source = "../../../modules/network-aws"
+  source = "../../../frozen-europe/modules/network-aws"
 
   name   = local.name
   region = module.regions.aws[0]
@@ -49,15 +55,16 @@ module "network_aws" {
 }
 
 module "network_azure" {
-  source = "../../../modules/network-azure"
+  source = "../../../frozen-europe/modules/network-azure"
 
   name     = local.name
   location = module.regions.azure[0]
   plan     = module.address_plan.azure
+  tags     = { ledger_environment = local.env_name }
 }
 
 module "network_gcp" {
-  source = "../../../modules/network-gcp"
+  source = "../../../frozen-europe/modules/network-gcp"
 
   name   = local.name
   region = module.regions.gcp[0]

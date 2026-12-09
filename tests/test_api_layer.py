@@ -8,8 +8,8 @@ from pathlib import Path
 from test_envs import ENVS, blocks, text
 
 ROOT = Path(__file__).resolve().parent.parent
-LAYER = ENVS / "europe" / "api"
-CELL_FIRST = ENVS / "europe" / "cell-first"
+LAYER = ENVS / "uk" / "api"
+CELL_FIRST = ENVS / "uk" / "cell-first"
 FLOWS = json.loads((ROOT / "infra" / "flows.json").read_text())
 
 
@@ -30,7 +30,7 @@ def test_it_reads_the_earlier_layers_and_the_cell_names_match_the_cells_layer():
     s = src()
     for layer in ("network", "private_access", "control_plane", "cell_first"):
         assert f'data "terraform_remote_state" "{layer}"' in s, layer
-    cells = (ENVS / "europe" / "cells" / "cells.tf").read_text()
+    cells = (ENVS / "uk" / "cells" / "cells.tf").read_text()
     for cloud in ("aws", "azure", "gcp"):
         assert f'name                 = "${{local.slug}}-{cloud}-001"' in cells
         assert f'{cloud}   = "${{local.slug}}-{cloud}-001"' in s or f'{cloud} = "${{local.slug}}-{cloud}-001"' in s
@@ -87,8 +87,10 @@ def test_nothing_secret_is_a_value_here_and_the_one_variable_is_named_as_a_secre
     s = src()
     assert not re.search(r"password|secret_version|BEGIN|postgres://", s, re.I)
     variables = {name for name, _ in blocks(s, "variable")}
-    assert variables == {"azure_subscription_id", "state_bucket", "azure_flatcar_image_id", "administrator_ssh_public_key", "client_cidrs", "edge_enabled",
-                         "front_domain_name", "certificate_validated", "edge_client_cidrs", "open_to_internet", "migrate_database"}
+    assert variables == {"azure_subscription_id", "state_bucket", "administrator_ssh_public_key", "client_cidrs", "edge_enabled",
+                         "front_domain_name", "certificate_validated", "edge_client_cidrs", "open_to_internet", "migrate_database", "create_database_role", "rotation_identity_email",
+                         "front_gcp_enabled", "front_gcp_certificate_validated", "front_azure_enabled", "front_azure_certificate_ready",
+                         "front_azure_backend_root_certificate", "front_azure_backend_host_name"}
 
 
 def test_outputs_say_where_each_secret_is_and_hold_no_contents():

@@ -17,6 +17,10 @@ Kubernetes or on plain hosts.
   the customer to keep in their own secret store. Inside AWS, Azure or Google Cloud the node can
   write it straight to that cloud's secret store instead, using the machine's own identity (see
   [the image's README](../images/postgres/README.md#where-the-administrators-credential-goes)).
+- An application role for the API, made on the primary's first start when the node is told where
+  the cell's API secret is. In the infrastructure, each node's identity may read and write that one
+  secret and no other, and the primary writes the role's connection string into it (see
+  [the image's README](../images/postgres/README.md#the-application-role)).
 
 **Failover is manual.** If the primary is lost, a person promotes a standby. See
 [Failover](#failover-is-manual).

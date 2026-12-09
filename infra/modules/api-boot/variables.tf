@@ -94,3 +94,37 @@ variable "migrate_database" {
   type        = bool
   default     = false
 }
+
+variable "create_database_role" {
+  description = "Makes a one-off unit run `ledger-api managed-role` before the schema step and the API start, so a managed cell's application role is made from inside the network (K-24cc). Off by default: with it off there is no such unit, no fetch of the administrator's credential and no change to the other units. AWS, Google Cloud and Azure (K-24cd, K-24cda). Switch it on for one apply and off again: a machine takes it only when it is replaced, and while it is on the machine can read the administrator's secret (AWS) make a token for the administrator (Google Cloud) or is itself the administrator (Azure). See docs/runbooks/applying-the-ledger-schema.md."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.create_database_role || contains(["aws", "gcp", "azure"], var.cloud)
+    error_message = "Only an AWS, Google Cloud or Azure cell can have its application role made this way."
+  }
+}
+
+variable "administrator_secret" {
+  description = "The reference to the managed database's administrator, which the one-off unit uses with the machine's own identity: its secret on AWS, its service account's email on Google Cloud, its own name on Azure. For a Lakebase cell it is the cloud secret that holds the project administrator's two files, admin-oauth.json and admin.conn (K-24bo). Needed when create_database_role is on, and never given otherwise. It is a reference, not the credential."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.create_database_role || var.administrator_secret != ""
+    error_message = "create_database_role needs administrator_secret."
+  }
+}
+
+variable "application_role" {
+  description = "Google Cloud only: the IAM database user the infrastructure made for this machine's service account (name@project.iam), which the one-off role step finds and limits (K-24cd). Passed to the step as LEDGER_APPLICATION_ROLE. Empty everywhere else, where the role has its default name. A name, not a credential."
+  type        = string
+  default     = ""
+}
+
+variable "databricks_secret" {
+  description = "A Lakebase cell only: the cloud secret that holds the one entry db-oauth.json, which the service signs in to the project with (K-24bd). It is a reference: the machine reads the contents with its own identity, and they never pass through OpenTofu on this side. Empty for any other cell, which then has no such fetch."
+  type        = string
+  default     = ""
+}

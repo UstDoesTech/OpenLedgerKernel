@@ -25,6 +25,9 @@ resource "azurerm_key_vault" "this" {
   tenant_id                  = data.azurerm_client_config.current.tenant_id
   sku_name                   = "premium"
   rbac_authorization_enabled = true
+  # FROZEN COPY: the vault was made with purge protection on and a 90 day recovery window, and
+  # Azure never lets protection be turned off. These match what exists, so Down has nothing to
+  # change here and can destroy the vault.
   purge_protection_enabled   = true
   soft_delete_retention_days = 90
   # The endpoint is public but the firewall is on Deny with no standing address. Each plan or

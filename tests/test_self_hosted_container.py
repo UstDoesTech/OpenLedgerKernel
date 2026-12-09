@@ -71,7 +71,9 @@ def test_aws_role_reaches_one_secret_and_its_key_and_one_repository():
     text = form("aws")
     secrets = re.search(r'statement \{\s*actions\s*=\s*\["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"\]\s*resources\s*=\s*\[aws_secretsmanager_secret.administrator.arn\]', text)
     assert secrets
-    assert text.count("secretsmanager:") == 3  # get and put on the administrator's secret, get on the node's certificates
+    # get and put on the administrator's secret, get on the node's certificates. The ARN that names
+    # the cell's API secret in the configuration (K-19dc) is not an action.
+    assert text.replace("arn:aws:secretsmanager:", "").count("secretsmanager:") == 3
     assert 'resources = ["*"]' in text and text.count('resources = ["*"]') == 1  # only the token call
     assert "ecr:GetAuthorizationToken" in text
     assert "resources = [var.registry_repository_arn]" in text
@@ -167,7 +169,7 @@ def test_azure_machines_may_send_https_to_the_endpoints_and_the_endpoints_accept
 
 
 def test_the_private_access_layer_gives_the_cells_the_api_and_the_control_plane_the_rules():
-    text = (ROOT / "infra" / "envs" / "europe" / "private-access" / "main.tf").read_text()
+    text = (ROOT / "infra" / "envs" / "uk" / "private-access" / "main.tf").read_text()
     assert '["cell", "api", "control_plane"]' in text
     assert 'endpoint_cidrs                       = local.plan.azure.subnets["control_plane"]' in text
 

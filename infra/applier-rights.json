@@ -31,7 +31,7 @@
       "Microsoft.Authorization/roleAssignments/write",
       "Microsoft.Authorization/roleAssignments/delete"
     ],
-    "assignable_roles": ["Key Vault Contributor", "Key Vault Secrets Officer", "Key Vault Secrets User"]
+    "assignable_roles": ["Key Vault Contributor", "Key Vault Secrets Officer"]
   },
   "gcp": {
     "custom_role": "ledgerRotationIdentityManager",

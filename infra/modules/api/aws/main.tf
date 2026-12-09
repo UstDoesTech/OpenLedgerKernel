@@ -1,7 +1,8 @@
 # One small machine, on Flatcar Container Linux, that runs the API image next to a cell. It has a
 # private address and no public one, and a volume encrypted with the tenant's key. Its role may
 # read the cell's one API secret, decrypt with the tenant's key and pull the API image, and
-# nothing else: not the database's administrator secret, not another cell's secrets.
+# nothing else: not another cell's secrets, and not the database's administrator secret, except for
+# the one apply in which a person turns on create_database_role (K-24cc).
 module "boot" {
   source = "../../api-boot"
 
@@ -15,6 +16,34 @@ module "boot" {
 
   trusted_proxy_cidrs = var.trusted_proxy_cidrs
   migrate_database    = var.migrate_database
+
+  create_database_role = var.create_database_role
+  administrator_secret = local.administrator_arn == null ? "" : local.administrator_arn
+
+  # A Lakebase cell's second secret, made by lakebase-access-aws. Its name is known here, so the reference is a
+  # name-only ARN and needs no state from a layer that comes later. The read policy takes any suffix.
+  databricks_secret = var.lakebase ? "arn:aws:secretsmanager:${split(":", aws_secretsmanager_secret.api.arn)[3]}:${split(":", aws_secretsmanager_secret.api.arn)[4]}:secret:${local.databricks_secret_name}" : ""
+}
+
+locals {
+  databricks_secret_name = "${var.name}/databricks-client"
+
+  # A Lakebase cell's administrator is a Databricks service principal, and its two files are in a secret of
+  # its own, made here only while the one-off role step is on (K-24bo, D-29). Any other cell uses the managed
+  # database's own administrator secret, as before.
+  lakebase_administrator = var.lakebase && var.create_database_role
+  administrator_arn      = local.lakebase_administrator ? aws_secretsmanager_secret.administrator[0].arn : var.administrator_secret_arn
+}
+
+# Made empty. A person puts the two files in as the secret's value (admin-oauth.json and admin.conn), from the
+# administrator's credentials, which are held in GitHub secrets and are never in OpenTofu's state. With the step
+# off there is no such secret.
+resource "aws_secretsmanager_secret" "administrator" {
+  count                   = local.lakebase_administrator ? 1 : 0
+  name                    = "${var.name}/databricks-administrator"
+  kms_key_id              = var.kms_key_arn
+  recovery_window_in_days = var.disposable ? 0 : 7
+  tags                    = var.tags
 }
 
 # The secret is made empty. Whoever issues the certificates and tokens puts the values in, so
@@ -22,7 +51,7 @@ module "boot" {
 resource "aws_secretsmanager_secret" "api" {
   name                    = "${var.name}/api"
   kms_key_id              = var.kms_key_arn
-  recovery_window_in_days = 7
+  recovery_window_in_days = var.disposable ? 0 : 7
   tags                    = var.tags
 }
 
@@ -136,4 +165,47 @@ resource "aws_iam_role_policy" "database" {
   name   = "api-database"
   role   = aws_iam_role.api.id
   policy = data.aws_iam_policy_document.database[0].json
+}
+
+# The managed database's administrator secret, readable only while the one-off role step is on. It
+# is the one secret named, and the key to decrypt it is the one the role already holds. With the
+# step off there is no such policy.
+data "aws_iam_policy_document" "administrator" {
+  count = var.create_database_role ? 1 : 0
+
+  statement {
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = [local.administrator_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "administrator" {
+  count = var.create_database_role ? 1 : 0
+
+  name   = "api-administrator-once"
+  role   = aws_iam_role.api.id
+  policy = data.aws_iam_policy_document.administrator[0].json
+}
+
+# A self-hosted cell's database machines may read and write this one secret, and nothing else
+# here (K-19dc). The primary's first start sets the entry `db.conn` in it. A managed cell has no
+# such machines, so nothing is made.
+data "aws_iam_policy_document" "database_node_secret" {
+  statement {
+    actions   = ["secretsmanager:GetSecretValue", "secretsmanager:PutSecretValue"]
+    resources = [aws_secretsmanager_secret.api.arn]
+  }
+
+  statement {
+    actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
+    resources = [var.kms_key_arn]
+  }
+}
+
+resource "aws_iam_role_policy" "database_node_secret" {
+  for_each = toset(var.node_identities)
+
+  name   = "api-secret-write"
+  role   = each.value
+  policy = data.aws_iam_policy_document.database_node_secret.json
 }

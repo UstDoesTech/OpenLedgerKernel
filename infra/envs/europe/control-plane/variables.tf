@@ -9,8 +9,9 @@ variable "state_bucket" {
 }
 
 variable "azure_flatcar_image_id" {
-  description = "The Flatcar Container Linux image in Azure, as a resource id of a managed or gallery image in the geo's region. Supply it as the TF_VAR_azure_flatcar_image_id secret."
+  description = "The Flatcar Container Linux image in Azure, as a resource id of a managed or gallery image in the geo's region. Supply it as the TF_VAR_azure_flatcar_image_id secret. Tearing the environment down does not use it, so it has an empty default here."
   type        = string
+  default     = ""
 }
 
 variable "administrator_ssh_public_key" {

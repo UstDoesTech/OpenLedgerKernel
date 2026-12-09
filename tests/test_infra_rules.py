@@ -11,6 +11,7 @@ CLOUDS = {
     "azurerm": "hashicorp/azurerm",
     "google": "hashicorp/google",
     "databricks": "databricks/databricks",  # I-01d: Lakebase
+    "cloudflare": "cloudflare/cloudflare",  # I-04: the public name
 }
 
 
@@ -61,7 +62,7 @@ def test_no_state_secrets_or_provider_caches_are_committed():
                 assert not re.search(r"(?i)(password|secret|token)\s*=\s*\"[^\"$]+\"", text), f"{path} has a literal secret"
 
 
-def test_provider_pins_exist_for_all_three_clouds_and_databricks():
+def test_provider_pins_exist_for_all_three_clouds_databricks_and_cloudflare():
     pins = json.loads((INFRA / "providers.json").read_text())
     assert set(pins) == set(CLOUDS)
     for name, pin in pins.items():
@@ -78,7 +79,8 @@ def test_every_module_uses_the_pinned_provider_versions():
         for name, pin in pins.items():
             for block in re.finditer(rf"\b{name}\s*=\s*\{{([^}}]*)\}}", text):
                 body = block.group(1)
-                assert f'source  = "{pin["source"]}"' in body or f'source = "{pin["source"]}"' in body, f"{tf}: {name} source"
+                # tofu fmt pads the equals signs when a block also holds configuration_aliases.
+                assert re.search(rf'source\s*=\s*"{re.escape(pin["source"])}"', body), f"{tf}: {name} source"
                 assert pin["version"] in body, f"{tf}: {name} must use version {pin['version']}"
 
 

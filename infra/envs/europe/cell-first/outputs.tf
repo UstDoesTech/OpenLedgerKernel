@@ -30,7 +30,7 @@ output "azure" {
 output "gcp" {
   description = "What the Google Cloud cells of this tenant take: its key, administrator and repository."
   value = {
-    kms_key_id             = google_kms_crypto_key.cell.id
+    kms_key_id             = local.gcp_key_id
     administrator_email    = google_service_account.administrator.email
     registry_repository_id = google_artifact_registry_repository.postgres.id
     image                  = "${module.regions.gcp[0]}-docker.pkg.dev/${data.google_project.current.project_id}/${google_artifact_registry_repository.postgres.repository_id}/postgres@${var.postgres_image_digest}"

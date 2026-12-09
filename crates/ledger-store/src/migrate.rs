@@ -51,6 +51,11 @@ pub const MIGRATIONS: &[Migration] = &[
         name: "transfers",
         sql: include_str!("../migrations/0008_transfers.sql"),
     },
+    Migration {
+        version: 9,
+        name: "payments",
+        sql: include_str!("../migrations/0009_payments.sql"),
+    },
 ];
 
 #[derive(Debug, thiserror::Error)]

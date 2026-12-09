@@ -77,13 +77,19 @@ def test_the_edge_tier_is_three_subnets_after_the_api_tier_and_clear_of_everythi
     ]
 
 
-def test_only_aws_has_the_edge_tier():
+def test_only_aws_and_azure_have_the_edge_tier():
+    # Azure's gateway sits in the network (D-30, I-06b). Google Cloud's load balancer does not.
     plan = read("modules", "address-plan", "main.tf")
-    assert re.search(r'cloud == "aws" \? try\(local\.layout\.aws_only_tiers, \[\]\) : \[\]', plan)
+    assert 'try(local.layout["${cloud}_only_tiers"], [])' in plan
     assert "tiers[cloud]" in plan
-    for cloud in ("azure", "gcp"):
-        for path in (INFRA / "modules" / f"network-{cloud}").glob("*.tf"):
-            assert not re.search(r"\bedge\b", path.read_text()), path
+    layout = json.loads((INFRA / "address_plan.json").read_text())["layout"]
+    assert layout["aws_only_tiers"] == ["edge"] and layout["azure_only_tiers"] == ["edge"]
+    assert "gcp_only_tiers" not in layout
+    for path in (INFRA / "modules" / "network-gcp").glob("*.tf"):
+        assert not re.search(r"\bedge\b", path.read_text()), path
+    # The one place the Azure network names the edge tier: it has no rule that denies the internet.
+    azure = read("modules", "network-azure", "main.tf")
+    assert azure.count('"edge"') == 1 and 'startswith(pair[1], "deny-internet")' in azure
     # Nothing the three clouds share is told to expect it.
     for path in (INFRA / "modules" / "interconnect").glob("*.tf"):
         assert '"edge"' not in path.read_text(), path
@@ -132,28 +138,29 @@ def test_the_edge_module_makes_one_gateway_one_route_and_puts_only_the_edge_subn
 
 
 def test_no_other_module_or_layer_can_make_a_way_to_the_internet():
-    allowed = INFRA / "modules" / "edge-aws" / "main.tf"
+    # The live module, and the frozen copy of the old one that tears down the old Europe estate.
+    allowed = {INFRA / "modules" / "edge-aws" / "main.tf", INFRA / "frozen-europe" / "modules" / "edge-aws" / "main.tf"}
     pattern = re.compile(r'resource "(aws_internet_gateway|aws_egress_only_internet_gateway|aws_nat_gateway|aws_eip)"')
     for path in INFRA.rglob("*.tf"):
-        if path == allowed or ".terraform" in path.parts:
+        if path in allowed or ".terraform" in path.parts:
             continue
         assert not pattern.search(read(*path.relative_to(INFRA).parts)), path
 
 
 def test_the_api_layer_makes_the_edge_only_when_asked_and_gives_it_only_the_edge_subnets():
-    main = read("envs", "europe", "api", "main.tf")
+    main = read("envs", "uk", "api", "main.tf")
     block = main[main.index('module "edge_aws"'):]
     block = block[: block.index("\n}\n") + 3]
     assert "count  = var.edge_enabled ? 1 : 0" in block
     assert 'subnet_ids = local.network.aws.subnet_ids["edge"]' in block
     assert "local.network.aws.vpc_id" in block
-    variables = read("envs", "europe", "api", "variables.tf")
+    variables = read("envs", "uk", "api", "variables.tf")
     declared = variables[variables.index('variable "edge_enabled"'):]
     assert re.search(r"type\s*=\s*bool", declared) and re.search(r"default\s*=\s*false", declared)
 
 
 def test_the_network_layer_hands_on_the_vpc_and_every_tier_including_edge():
-    out = read("envs", "europe", "network", "outputs.tf")
+    out = read("envs", "uk", "network", "outputs.tf")
     assert "vpc_id" in out and "module.network_aws.subnet_ids" in out
     outputs = read("modules", "network-aws", "outputs.tf")
     assert "keys(var.plan.subnets)" in outputs, "every tier in the plan is handed on, edge included"

@@ -22,3 +22,18 @@ output "instance_id" {
   description = "The machine's id, so a load balancer can send it traffic."
   value       = aws_instance.api.id
 }
+
+output "machine_role_arn" {
+  description = "The machine's IAM role. It is the identity a Databricks federation policy trusts for a Lakebase cell (I-01we). A role's ARN names it and is not a credential."
+  value       = aws_iam_role.api.arn
+}
+
+output "machine_role_name" {
+  description = "The machine's IAM role name, for the one policy that lets it read a Databricks client secret when federation is not allowed (decision D-28)."
+  value       = aws_iam_role.api.name
+}
+
+output "databricks_secret_name" {
+  description = "The name of the secret that holds the machine's Databricks sign-in for a Lakebase cell. lakebase-access-aws makes the secret under exactly this name and lets the machine's role read it. A name, never a value."
+  value       = local.databricks_secret_name
+}

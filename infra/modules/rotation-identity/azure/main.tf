@@ -10,6 +10,7 @@ locals {
 resource "azurerm_resource_group" "this" {
   name     = "${var.name}-identity"
   location = var.location
+  tags     = var.tags
 }
 
 resource "azurerm_user_assigned_identity" "this" {
@@ -31,16 +32,6 @@ resource "azurerm_role_assignment" "vault" {
   for_each = toset(local.azure.vault_roles)
 
   scope                            = var.vault_id
-  role_definition_name             = each.value
-  principal_id                     = azurerm_user_assigned_identity.this.principal_id
-  principal_type                   = "ServicePrincipal"
-  skip_service_principal_aad_check = true
-}
-
-resource "azurerm_role_assignment" "administrator_vault" {
-  for_each = var.administrator_vault_id == "" ? toset([]) : toset(local.azure.administrator_vault_roles)
-
-  scope                            = var.administrator_vault_id
   role_definition_name             = each.value
   principal_id                     = azurerm_user_assigned_identity.this.principal_id
   principal_type                   = "ServicePrincipal"

@@ -4,6 +4,7 @@
 
 resource "aws_ecr_repository" "postgres" {
   name                 = "${local.tenant}/postgres"
+  force_delete         = local.disposable
   image_tag_mutability = "IMMUTABLE"
 
   image_scanning_configuration {
@@ -35,6 +36,7 @@ resource "google_artifact_registry_repository" "postgres" {
 # carries it and nothing can differ from what was published.
 resource "aws_ecr_repository" "api" {
   name                 = "${local.tenant}/api"
+  force_delete         = local.disposable
   image_tag_mutability = "IMMUTABLE"
 
   image_scanning_configuration {

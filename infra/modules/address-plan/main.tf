@@ -4,8 +4,9 @@
 # three clouds: subnet number is tier index times tier_stride plus zone index. Each network
 # also gets one small gateway subnet, the last /27, which sits in a slot no tier uses.
 #
-# AWS has one more tier, edge, for the load balancer in front of the API (D-22). It is numbered
-# after the other tiers, so no address that exists moves, and Azure and Google Cloud have none.
+# AWS and Azure have one more tier, edge, for the load balancer or gateway in front of the API (D-22,
+# D-30). It is numbered after the other tiers, so no address that exists moves. Google Cloud has none:
+# its load balancer is not in the network.
 locals {
   plan   = jsondecode(file("${path.module}/../../address_plan.json"))
   layout = local.plan.layout
@@ -15,7 +16,7 @@ locals {
   tiers = {
     for cloud in keys(local.cidrs) : cloud => concat(
       local.layout.tiers,
-      cloud == "aws" ? try(local.layout.aws_only_tiers, []) : [],
+      try(local.layout["${cloud}_only_tiers"], []),
     )
   }
 

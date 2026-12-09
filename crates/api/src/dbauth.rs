@@ -224,7 +224,61 @@ struct Reply {
     body: Vec<u8>,
 }
 
+/// How long each call to an identity service may take, how often an unavailable answer is tried again and
+/// the pause between tries. A name lookup that takes five seconds, which a private network can do, must not
+/// fail a sign-in whose answers are good (K-24br). A refused or malformed answer is never tried again.
+#[derive(Clone, Copy)]
+struct CallPolicy {
+    attempt_limit: Duration,
+    attempts: u32,
+    pause: Duration,
+}
+
+const CALL_POLICY: CallPolicy = CallPolicy {
+    attempt_limit: Duration::from_secs(15),
+    attempts: 3,
+    pause: Duration::from_millis(500),
+};
+
+/// The longest a whole sign-in may take, whatever the number of calls in it. A sign-in that is still going
+/// at this point ends as `Unavailable`, so a reconnect gives up on a fixed schedule and not an open one.
+pub const SIGN_IN_LIMIT: Duration = Duration::from_secs(60);
+
 async fn call(
+    method: &str,
+    url: &str,
+    headers: &[(&str, String)],
+    body: Option<(&str, Vec<u8>)>,
+) -> Result<Reply, TokenError> {
+    call_with(CALL_POLICY, method, url, headers, body).await
+}
+
+/// One call, tried again while the answer is `Unavailable`, up to the policy's number of tries.
+async fn call_with(
+    policy: CallPolicy,
+    method: &str,
+    url: &str,
+    headers: &[(&str, String)],
+    body: Option<(&str, Vec<u8>)>,
+) -> Result<Reply, TokenError> {
+    let mut tries = 0;
+    loop {
+        tries += 1;
+        match call_once(policy.attempt_limit, method, url, headers, body.clone()).await {
+            Err(TokenError::Unavailable) if tries < policy.attempts => {
+                tokio::time::sleep(policy.pause).await;
+            }
+            // A server error is also an unavailable answer, so it is tried again too.
+            Ok(reply) if reply.status >= 500 && tries < policy.attempts => {
+                tokio::time::sleep(policy.pause).await;
+            }
+            other => return other,
+        }
+    }
+}
+
+async fn call_once(
+    limit: Duration,
     method: &str,
     url: &str,
     headers: &[(&str, String)],
@@ -249,7 +303,7 @@ async fn call(
             send(TokioIo::new(tcp), method, &u, headers, body).await
         }
     };
-    tokio::time::timeout(Duration::from_secs(5), work)
+    tokio::time::timeout(limit, work)
         .await
         .map_err(|_| TokenError::Unavailable)?
 }
@@ -675,18 +729,176 @@ impl TokenSource for AwsIam {
 // ---------------------------------------------------------------------------------------------
 // Lakebase: a Databricks service principal, in two steps.
 
+/// Where a machine's own identity comes from, for a Lakebase sign-in with no client secret (K-24bl).
+/// Every field is for a test or a setting; none is a credential.
+#[derive(Clone, Default)]
+pub struct Federation {
+    /// The AWS region of the machine, for the regional token service.
+    pub region: Option<String>,
+    /// Picks a user-assigned managed identity on Azure.
+    pub client_id: Option<String>,
+    /// For tests: the AWS metadata service, and the token service, at other addresses.
+    pub aws_metadata: Option<String>,
+    pub aws_sts: Option<String>,
+    /// For tests: the Azure metadata service at another address.
+    pub azure_metadata: Option<String>,
+}
+
 /// A Databricks service principal. The file holds JSON with `workspace` (an https address),
-/// `client_id`, `client_secret` and `endpoint` (the Lakebase endpoint's resource name). It is read
-/// each time, so a new secret is used as soon as it is written.
+/// `client_id`, `endpoint` (the Lakebase endpoint's resource name) and, usually, `client_secret`.
+/// It is read each time, so a new secret is used as soon as it is written.
+///
+/// With no `client_secret` the service signs in by federation: it asks its own cloud for an
+/// identity token (`identity` is `aws` or `azure`, for the account's federation `audience`), and
+/// exchanges that for a Databricks token. No secret is kept anywhere.
 pub struct LakebaseOauth {
     file: PathBuf,
+    federation: Federation,
 }
 
 impl LakebaseOauth {
     pub fn new(file: PathBuf) -> Self {
-        LakebaseOauth { file }
+        Self::with_federation(file, Federation::default())
+    }
+
+    pub fn with_federation(file: PathBuf, federation: Federation) -> Self {
+        LakebaseOauth { file, federation }
+    }
+
+    /// The machine's identity token, for the audience the account's federation policy names.
+    async fn identity_token(&self, v: &Value, audience: &str) -> Result<String, TokenError> {
+        let f = &self.federation;
+        match text_of(v, "identity")? {
+            "azure" => {
+                let base = f.azure_metadata.as_deref().unwrap_or(AZURE_METADATA);
+                let mut url = format!(
+                    "{}/metadata/identity/oauth2/token?api-version=2018-02-01&resource={}",
+                    base.trim_end_matches('/'),
+                    encode(audience)
+                );
+                if let Some(id) = &f.client_id {
+                    url.push_str(&format!("&client_id={}", encode(id)));
+                }
+                let reply = call("GET", &url, &[("metadata", "true".to_owned())], None).await?;
+                Ok(text_of(&json(&ok(reply)?)?, "access_token")?.to_owned())
+            }
+            "aws" => {
+                let region = f
+                    .region
+                    .as_deref()
+                    .or_else(|| v.get("region").and_then(Value::as_str))
+                    .filter(|r| r.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+                    .ok_or(TokenError::Malformed)?;
+                let metadata = f.aws_metadata.as_deref().unwrap_or(AWS_METADATA);
+                let creds = AwsIam::at(metadata, "", 0, "", region)
+                    .credentials()
+                    .await?;
+                let base = f
+                    .aws_sts
+                    .clone()
+                    .unwrap_or_else(|| format!("https://sts.{region}.amazonaws.com"));
+                let base = base.trim_end_matches('/');
+                let host = split(base).ok_or(TokenError::Malformed)?.authority;
+                let query = sts_identity_query(&host, region, audience, &creds, now_secs());
+                let reply = call("GET", &format!("{base}/?{query}"), &[], None).await?;
+                let body = String::from_utf8(ok(reply)?).map_err(|_| TokenError::Malformed)?;
+                let token = between(&body, "WebIdentityToken").ok_or(TokenError::Malformed)?;
+                Ok(token.to_owned())
+            }
+            _ => Err(TokenError::Malformed),
+        }
     }
 }
+
+/// The text between `<tag>` and `</tag>`, when there is some.
+fn between<'a>(text: &'a str, tag: &str) -> Option<&'a str> {
+    let start = text.find(&format!("<{tag}>"))? + tag.len() + 2;
+    let end = start + text[start..].find(&format!("</{tag}>"))?;
+    Some(text[start..end].trim()).filter(|t| !t.is_empty())
+}
+
+/// The signed query of a regional STS request for an identity token that names one audience. It
+/// is signed with the machine role's short-lived credentials and valid for five minutes.
+fn sts_identity_query(
+    host: &str,
+    region: &str,
+    audience: &str,
+    creds: &AwsCredentials,
+    unix_secs: u64,
+) -> String {
+    let (date, stamp) = civil(unix_secs);
+    let scope = format!("{date}/{region}/sts/aws4_request");
+    let mut params = vec![
+        ("Action", "GetWebIdentityToken".to_owned()),
+        ("Audience.member.1", audience.to_owned()),
+        ("DurationSeconds", "300".to_owned()),
+        ("SigningAlgorithm", "ES384".to_owned()),
+        ("Version", "2011-06-15".to_owned()),
+        ("X-Amz-Algorithm", "AWS4-HMAC-SHA256".to_owned()),
+        (
+            "X-Amz-Credential",
+            format!("{}/{scope}", creds.access_key_id),
+        ),
+        ("X-Amz-Date", stamp.clone()),
+        ("X-Amz-Expires", "300".to_owned()),
+        ("X-Amz-SignedHeaders", "host".to_owned()),
+    ];
+    if !creds.session_token.is_empty() {
+        params.push(("X-Amz-Security-Token", creds.session_token.clone()));
+    }
+    params.sort();
+    let query = params
+        .iter()
+        .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let empty = hex(digest::digest(&digest::SHA256, b"").as_ref());
+    let canonical = format!("GET\n/\n{query}\nhost:{host}\n\nhost\n{empty}");
+    let to_sign = format!(
+        "AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{}",
+        hex(digest::digest(&digest::SHA256, canonical.as_bytes()).as_ref())
+    );
+    let mut key = hmac::sign(
+        &hmac::Key::new(
+            hmac::HMAC_SHA256,
+            format!("AWS4{}", creds.secret_access_key).as_bytes(),
+        ),
+        date.as_bytes(),
+    );
+    for part in [region, "sts", "aws4_request"] {
+        key = hmac::sign(
+            &hmac::Key::new(hmac::HMAC_SHA256, key.as_ref()),
+            part.as_bytes(),
+        );
+    }
+    let signature = hmac::sign(
+        &hmac::Key::new(hmac::HMAC_SHA256, key.as_ref()),
+        to_sign.as_bytes(),
+    );
+    format!("{query}&X-Amz-Signature={}", hex(signature.as_ref()))
+}
+
+/// The scope a Lakebase sign-in asks for. The file may name one in `scope`; without it the request
+/// asks for `all-apis`. Databricks never issues a token wider than the secret, so a secret made
+/// with a narrow scope needs the same scope here. The value is only letters, digits, spaces and
+/// `-_.:/`; anything else is a malformed file, and no part of it is put in an error.
+fn scope_of(v: &Value) -> Result<String, TokenError> {
+    match v.get("scope") {
+        None | Some(Value::Null) => Ok(DEFAULT_SCOPE.to_owned()),
+        Some(Value::String(s)) if s.is_empty() => Ok(DEFAULT_SCOPE.to_owned()),
+        Some(Value::String(s))
+            if s.len() <= 200
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || " -_.:/".contains(c)) =>
+        {
+            Ok(s.trim().to_owned())
+        }
+        Some(_) => Err(TokenError::Malformed),
+    }
+}
+
+/// What a Lakebase sign-in asks for when its file names no scope.
+const DEFAULT_SCOPE: &str = "all-apis";
 
 impl TokenSource for LakebaseOauth {
     fn token(&self) -> TokenFuture<'_> {
@@ -695,19 +907,46 @@ impl TokenSource for LakebaseOauth {
             let v = json(text.as_bytes())?;
             let workspace = text_of(&v, "workspace")?.trim_end_matches('/');
             let id = text_of(&v, "client_id")?;
-            let secret = text_of(&v, "client_secret")?;
             let endpoint = text_of(&v, "endpoint")?;
-            let basic = base64(format!("{id}:{secret}").as_bytes());
-            let first = call(
-                "POST",
-                &format!("{workspace}/oidc/v1/token"),
-                &[("authorization", format!("Basic {basic}"))],
-                Some((
-                    "application/x-www-form-urlencoded",
-                    b"grant_type=client_credentials&scope=all-apis".to_vec(),
-                )),
-            )
-            .await?;
+            let secret = v
+                .get("client_secret")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty());
+            let scope = scope_of(&v)?;
+            let first = match secret {
+                Some(secret) => {
+                    let basic = base64(format!("{id}:{secret}").as_bytes());
+                    call(
+                        "POST",
+                        &format!("{workspace}/oidc/v1/token"),
+                        &[("authorization", format!("Basic {basic}"))],
+                        Some((
+                            "application/x-www-form-urlencoded",
+                            format!("grant_type=client_credentials&scope={}", encode(&scope))
+                                .into_bytes(),
+                        )),
+                    )
+                    .await?
+                }
+                None => {
+                    let subject = self.identity_token(&v, text_of(&v, "audience")?).await?;
+                    let form = format!(
+                        "grant_type={}&subject_token={}&subject_token_type={}&client_id={}&scope={}",
+                        encode("urn:ietf:params:oauth:grant-type:token-exchange"),
+                        encode(&subject),
+                        encode("urn:ietf:params:oauth:token-type:jwt"),
+                        encode(id),
+                        encode(&scope),
+                    );
+                    call(
+                        "POST",
+                        &format!("{workspace}/oidc/v1/token"),
+                        &[],
+                        Some(("application/x-www-form-urlencoded", form.into_bytes())),
+                    )
+                    .await?
+                }
+            };
             let workspace_token = text_of(&json(&ok(first)?)?, "access_token")?.to_owned();
             let body = serde_json::json!({ "endpoint": endpoint }).to_string();
             let second = call(
@@ -753,6 +992,33 @@ pub fn source_for(
     target: &Target,
     settings: &Settings,
 ) -> Result<Arc<dyn TokenSource>, String> {
+    Ok(Arc::new(Bounded {
+        inner: unbounded_source_for(sign_in, target, settings)?,
+        limit: SIGN_IN_LIMIT,
+    }))
+}
+
+/// A source whose every token is had within a fixed time, whatever the source does.
+struct Bounded {
+    inner: Arc<dyn TokenSource>,
+    limit: Duration,
+}
+
+impl TokenSource for Bounded {
+    fn token(&self) -> TokenFuture<'_> {
+        Box::pin(async move {
+            tokio::time::timeout(self.limit, self.inner.token())
+                .await
+                .unwrap_or(Err(TokenError::Unavailable))
+        })
+    }
+}
+
+fn unbounded_source_for(
+    sign_in: SignIn,
+    target: &Target,
+    settings: &Settings,
+) -> Result<Arc<dyn TokenSource>, String> {
     Ok(match sign_in {
         SignIn::Password => return Err("password sign-in has no token source".to_owned()),
         SignIn::AwsIam => {
@@ -775,7 +1041,14 @@ pub fn source_for(
                 .oauth_file
                 .clone()
                 .ok_or("lakebase_oauth: set LEDGER_DB_OAUTH_FILE")?;
-            Arc::new(LakebaseOauth::new(file))
+            Arc::new(LakebaseOauth::with_federation(
+                file,
+                Federation {
+                    region: settings.region.clone(),
+                    client_id: settings.identity_client_id.clone(),
+                    ..Federation::default()
+                },
+            ))
         }
     })
 }
@@ -894,5 +1167,349 @@ mod tests {
         s.set_failing(true);
         assert_eq!(s.token().await.unwrap_err(), TokenError::Unavailable);
         assert_eq!(s.issued(), 2);
+    }
+
+    // ---- K-24br: the limit, the retry and the total time, against a simulated identity service ----
+
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// One step of a script: how long to wait before answering, the status and the body.
+    type Step = (Duration, u16, &'static str);
+
+    /// An HTTP service on this machine that answers each request as the script says, in order, and repeats
+    /// the last step after the script ends. It counts the requests that reach it.
+    async fn serve(script: Vec<Step>) -> (u16, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = count.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let n = seen.fetch_add(1, Ordering::SeqCst);
+                let (wait, status, body) = script[n.min(script.len() - 1)];
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 4096];
+                    let mut got = 0;
+                    loop {
+                        let Ok(read) = stream.read(&mut buf[got..]).await else {
+                            return;
+                        };
+                        if read == 0 {
+                            return;
+                        }
+                        got += read;
+                        let text = String::from_utf8_lossy(&buf[..got]).to_string();
+                        if let Some(end) = text.find("\r\n\r\n") {
+                            let length = text
+                                .to_ascii_lowercase()
+                                .split("content-length: ")
+                                .nth(1)
+                                .and_then(|r| r.split("\r\n").next())
+                                .and_then(|n| n.trim().parse::<usize>().ok())
+                                .unwrap_or(0);
+                            if got >= end + 4 + length {
+                                break;
+                            }
+                        }
+                        if got == buf.len() {
+                            return;
+                        }
+                    }
+                    tokio::time::sleep(wait).await;
+                    let reply = format!(
+                        "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                });
+            }
+        });
+        (port, count)
+    }
+
+    const QUICK: CallPolicy = CallPolicy {
+        attempt_limit: Duration::from_millis(300),
+        attempts: 3,
+        pause: Duration::from_millis(10),
+    };
+
+    fn url(port: u16) -> String {
+        format!("http://127.0.0.1:{port}/x")
+    }
+
+    #[tokio::test]
+    async fn a_name_lookup_that_takes_six_seconds_does_not_fail_a_call() {
+        // The by-hand run on a real project took 5.5 seconds for every call and failed on a 5 second limit.
+        let (port, count) = serve(vec![(Duration::from_secs(6), 200, "{}")]).await;
+        let reply = call("GET", &url(port), &[], None).await.unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        assert!(CALL_POLICY.attempt_limit > Duration::from_secs(6));
+    }
+
+    #[tokio::test]
+    async fn an_unavailable_answer_is_tried_again_a_fixed_number_of_times_and_then_given_up() {
+        // Every try is slower than its limit, so each is unavailable.
+        let (port, count) = serve(vec![(Duration::from_secs(5), 200, "{}")]).await;
+        let err = call_with(QUICK, "GET", &url(port), &[], None).await.err();
+        assert_eq!(err, Some(TokenError::Unavailable));
+        assert_eq!(count.load(Ordering::SeqCst), QUICK.attempts as usize);
+    }
+
+    #[tokio::test]
+    async fn a_server_error_is_tried_again_and_a_later_good_answer_is_used() {
+        let (port, count) = serve(vec![
+            (Duration::ZERO, 503, ""),
+            (Duration::ZERO, 502, ""),
+            (Duration::ZERO, 200, "{}"),
+        ])
+        .await;
+        let reply = call_with(QUICK, "GET", &url(port), &[], None)
+            .await
+            .unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(count.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_server_error_that_does_not_clear_ends_as_unavailable_after_the_fixed_tries() {
+        let (port, count) = serve(vec![(Duration::ZERO, 503, "")]).await;
+        let reply = call_with(QUICK, "GET", &url(port), &[], None)
+            .await
+            .unwrap();
+        assert_eq!(ok(reply).unwrap_err(), TokenError::Unavailable);
+        assert_eq!(count.load(Ordering::SeqCst), QUICK.attempts as usize);
+    }
+
+    #[tokio::test]
+    async fn a_refused_answer_is_never_tried_again() {
+        for status in [400u16, 401, 403, 404] {
+            let (port, count) = serve(vec![(Duration::ZERO, status, "")]).await;
+            let reply = call_with(QUICK, "GET", &url(port), &[], None)
+                .await
+                .unwrap();
+            assert_eq!(ok(reply).unwrap_err(), TokenError::Refused);
+            assert_eq!(count.load(Ordering::SeqCst), 1, "status {status}");
+        }
+    }
+
+    fn lakebase_file(port: u16, name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("dbauth-k24br-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("db-oauth.json");
+        let body = serde_json::json!({
+            "workspace": format!("http://127.0.0.1:{port}"),
+            "client_id": "00000000-0000-0000-0000-000000000000",
+            "client_secret": "not-a-real-secret",
+            "endpoint": "projects/p/branches/b/endpoints/e",
+        });
+        std::fs::write(&file, body.to_string()).unwrap();
+        file
+    }
+
+    const ACCESS: &str = r#"{"access_token":"workspace-token"}"#;
+    const CREDENTIAL: &str = r#"{"token":"database-token"}"#;
+
+    #[tokio::test]
+    async fn a_lakebase_sign_in_with_a_six_second_lookup_on_each_call_still_gives_a_token() {
+        let (port, count) = serve(vec![
+            (Duration::from_secs(6), 200, ACCESS),
+            (Duration::from_secs(6), 200, CREDENTIAL),
+        ])
+        .await;
+        let source = LakebaseOauth::new(lakebase_file(port, "slow"));
+        let token = source.token().await.unwrap();
+        assert_eq!(token.secret(), "database-token");
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_lakebase_sign_in_is_refused_or_malformed_on_the_first_answer_without_a_second_try() {
+        let (port, count) = serve(vec![(Duration::ZERO, 403, "")]).await;
+        let source = LakebaseOauth::new(lakebase_file(port, "refused"));
+        assert_eq!(source.token().await.unwrap_err(), TokenError::Refused);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+        let (port, count) = serve(vec![(Duration::ZERO, 200, "not json")]).await;
+        let source = LakebaseOauth::new(lakebase_file(port, "malformed"));
+        assert_eq!(source.token().await.unwrap_err(), TokenError::Malformed);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_lakebase_sign_in_that_is_unavailable_once_then_answers_gives_a_token() {
+        let (port, count) = serve(vec![
+            (Duration::ZERO, 503, ""),
+            (Duration::ZERO, 200, ACCESS),
+            (Duration::ZERO, 200, CREDENTIAL),
+        ])
+        .await;
+        let source = LakebaseOauth::new(lakebase_file(port, "once"));
+        assert_eq!(source.token().await.unwrap().secret(), "database-token");
+        assert_eq!(count.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_that_does_not_finish_ends_within_the_fixed_total_time_as_unavailable() {
+        struct Never;
+        impl TokenSource for Never {
+            fn token(&self) -> TokenFuture<'_> {
+                Box::pin(async {
+                    tokio::time::sleep(Duration::from_secs(3600)).await;
+                    Ok(Token::new("late".to_owned(), Duration::from_secs(1)))
+                })
+            }
+        }
+        let bounded = Bounded {
+            inner: Arc::new(Never),
+            limit: Duration::from_millis(100),
+        };
+        let started = std::time::Instant::now();
+        assert_eq!(bounded.token().await.unwrap_err(), TokenError::Unavailable);
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn the_limits_hold_together_one_call_in_the_worst_case_fits_inside_the_total_for_a_sign_in() {
+        let one_call = CALL_POLICY.attempt_limit * CALL_POLICY.attempts
+            + CALL_POLICY.pause * (CALL_POLICY.attempts - 1);
+        assert_eq!(CALL_POLICY.attempts, 3);
+        assert_eq!(SIGN_IN_LIMIT, Duration::from_secs(60));
+        assert!(one_call < SIGN_IN_LIMIT, "{one_call:?}");
+        // The text of every error still names no host, user or token.
+        for e in [
+            TokenError::Unavailable,
+            TokenError::Refused,
+            TokenError::Malformed,
+        ] {
+            assert!(!e.text().contains("127.0.0.1") && !e.text().contains("token:"));
+        }
+    }
+
+    // ---- K-24bq: the scope of the token request ----
+
+    /// A server that keeps the body of every request, so a test can see the scope that was sent.
+    async fn serve_keeping_bodies(
+        script: Vec<(u16, &'static str)>,
+    ) -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let kept = bodies.clone();
+        tokio::spawn(async move {
+            let mut n = 0;
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let (status, body) = script[n.min(script.len() - 1)];
+                n += 1;
+                let mut buf = vec![0u8; 8192];
+                let mut got = 0;
+                while let Ok(read) = stream.read(&mut buf[got..]).await {
+                    if read == 0 {
+                        break;
+                    }
+                    got += read;
+                    let text = String::from_utf8_lossy(&buf[..got]).to_string();
+                    if let Some(end) = text.find("\r\n\r\n") {
+                        let length = text
+                            .to_ascii_lowercase()
+                            .split("content-length: ")
+                            .nth(1)
+                            .and_then(|r| r.split("\r\n").next())
+                            .and_then(|n| n.trim().parse::<usize>().ok())
+                            .unwrap_or(0);
+                        if got >= end + 4 + length {
+                            kept.lock().unwrap().push(text[end + 4..].to_owned());
+                            break;
+                        }
+                    }
+                }
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        (port, bodies)
+    }
+
+    fn lakebase_file_with(port: u16, name: &str, scope: Option<Value>) -> PathBuf {
+        let file = lakebase_file(port, name);
+        let mut v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        if let Some(scope) = scope {
+            v["scope"] = scope;
+        }
+        std::fs::write(&file, v.to_string()).unwrap();
+        file
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_file_without_a_scope_asks_for_all_apis() {
+        let (port, bodies) = serve_keeping_bodies(vec![(200, ACCESS), (200, CREDENTIAL)]).await;
+        let source = LakebaseOauth::new(lakebase_file_with(port, "scope-none", None));
+        source.token().await.unwrap();
+        let first = bodies.lock().unwrap()[0].clone();
+        assert_eq!(first, "grant_type=client_credentials&scope=all-apis");
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_file_with_a_scope_sends_that_scope_and_an_empty_one_means_the_default() {
+        for (name, scope, want) in [
+            ("one", "postgres", "postgres"),
+            ("two", "postgres sql", "postgres%20sql"),
+            ("empty", "", "all-apis"),
+        ] {
+            let (port, bodies) = serve_keeping_bodies(vec![(200, ACCESS), (200, CREDENTIAL)]).await;
+            let file = lakebase_file_with(
+                port,
+                &format!("scope-{name}"),
+                Some(Value::String(scope.into())),
+            );
+            let token = LakebaseOauth::new(file).token().await.unwrap();
+            assert_eq!(token.secret(), "database-token");
+            let first = bodies.lock().unwrap()[0].clone();
+            assert_eq!(first, format!("grant_type=client_credentials&scope={want}"));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_scope_that_is_not_plain_text_is_a_malformed_file_and_nothing_is_sent() {
+        for scope in [
+            Value::String("all-apis&grant_type=x".into()),
+            Value::String("a\nb".into()),
+            Value::String("x".repeat(201)),
+            Value::from(5),
+        ] {
+            let (port, bodies) = serve_keeping_bodies(vec![(200, ACCESS)]).await;
+            let file = lakebase_file_with(port, "scope-bad", Some(scope));
+            let err = LakebaseOauth::new(file).token().await.unwrap_err();
+            assert_eq!(err, TokenError::Malformed);
+            assert!(bodies.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_secret_that_the_endpoint_refuses_for_the_scope_gives_the_fixed_refusal() {
+        let (port, bodies) = serve_keeping_bodies(vec![(
+            400,
+            r#"{"error":"invalid_scope","secret":"not-a-real-secret"}"#,
+        )])
+        .await;
+        let file = lakebase_file_with(
+            port,
+            "scope-refused",
+            Some(Value::String("all-apis".into())),
+        );
+        let err = LakebaseOauth::new(file).token().await.unwrap_err();
+        assert_eq!(err, TokenError::Refused);
+        let text = err.text();
+        assert!(!text.contains("not-a-real-secret") && !text.contains("invalid_scope"));
+        assert_eq!(bodies.lock().unwrap().len(), 1);
     }
 }

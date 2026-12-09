@@ -29,7 +29,7 @@ Do one machine at a time, and one cloud at a time.
 
 ## The address to replace
 
-Set the workflow's `env` to the environment (for example `europe`), `layer` to the layer in the table, `action` to `plan` first, and `replace` to one address from the table. Write the address exactly as shown: no quotes, no spaces. The number in square brackets is the machine's index, counted from zero, so `[0]` is the first node and `[1]` the second. Check the plan, then run `apply`.
+Set the workflow's `env` to the environment (for example `uk`), `layer` to the layer in the table, `action` to `plan` first, and `replace` to one address from the table. Write the address exactly as shown: no quotes, no spaces. The number in square brackets is the machine's index, counted from zero, so `[0]` is the first node and `[1]` the second. Check the plan, then run `apply`.
 
 | Machine | Layer | Address to replace |
 | --- | --- | --- |

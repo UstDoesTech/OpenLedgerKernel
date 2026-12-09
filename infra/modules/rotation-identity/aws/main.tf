@@ -7,7 +7,11 @@ locals {
   aws = jsondecode(file("${path.module}/../../../rotation-identity.json")).aws
 
   state_objects = [for key in var.state_keys : "arn:aws:s3:::${var.state_bucket}/${key}"]
-  plan_objects  = var.plan_store_prefix == "" ? "arn:aws:s3:::${var.plan_store_bucket}/*" : "arn:aws:s3:::${var.plan_store_bucket}/${var.plan_store_prefix}/*"
+  # arn:aws:secretsmanager:<region>:<account>:secret:*/<suffix>-?????? (Secrets Manager adds six characters).
+  api_arn_parts            = split(":", var.api_secret_arn)
+  lakebase_sign_in_secrets = "arn:aws:secretsmanager:${local.api_arn_parts[3]}:${local.api_arn_parts[4]}:secret:*/${local.aws.lakebase_sign_in_suffix}-??????"
+
+  plan_objects = var.plan_store_prefix == "" ? "arn:aws:s3:::${var.plan_store_bucket}/*" : "arn:aws:s3:::${var.plan_store_bucket}/${var.plan_store_prefix}/*"
 
   statements = concat(
     [
@@ -42,12 +46,6 @@ locals {
         Resource = [local.plan_objects]
       },
     ],
-    [for _ in(var.administrator_secret_arn == "" ? [] : [1]) : {
-      Sid      = "ReadTheAdministratorCredential"
-      Effect   = "Allow"
-      Action   = local.aws.administrator_secret
-      Resource = [var.administrator_secret_arn]
-    }],
     [for _ in(length(var.node_secret_arns) == 0 ? [] : [1]) : {
       Sid      = "WriteTheNodeCertificates"
       Effect   = "Allow"
@@ -59,6 +57,15 @@ locals {
       Effect   = "Allow"
       Action   = local.aws.member_secrets
       Resource = var.member_secret_arns
+    }],
+    # The Lakebase project's sign-in files, which the lakebase workflow writes as one new version of a secret
+    # that the api layer made empty (K-24bt). Write only: no read, list, delete or describe. The name is matched
+    # by its suffix, in this account and region, so the secret need not exist when this is applied.
+    [{
+      Sid      = "WriteTheLakebaseSignIn"
+      Effect   = "Allow"
+      Action   = local.aws.lakebase_sign_in
+      Resource = [local.lakebase_sign_in_secrets]
     }],
     [for _ in(var.member_encryption_arn == "" ? [] : [1]) : {
       Sid      = "UseTheEtcdMembersKey"

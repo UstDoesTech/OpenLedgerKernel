@@ -23,7 +23,7 @@ fn random_secret() -> String {
 
 struct Authority {
     cert: rcgen::Certificate,
-    key: KeyPair,
+    issuer: rcgen::Issuer<'static, KeyPair>,
 }
 
 fn authority(name: &str) -> Authority {
@@ -35,7 +35,8 @@ fn authority(name: &str) -> Authority {
         .push(rcgen::DnType::CommonName, name);
     let key = KeyPair::generate().unwrap();
     let cert = params.self_signed(&key).unwrap();
-    Authority { cert, key }
+    let issuer = rcgen::Issuer::new(params, key);
+    Authority { cert, issuer }
 }
 
 fn bin(name: &str) -> PathBuf {
@@ -102,7 +103,7 @@ fn start(ca: &Authority, password: &str) -> Node {
     params
         .distinguished_name
         .push(rcgen::DnType::CommonName, "localhost");
-    let cert = params.signed_by(&key, &ca.cert, &ca.key).unwrap();
+    let cert = params.signed_by(&key, &ca.issuer).unwrap();
     std::fs::write(dir.join("server.crt"), cert.pem()).unwrap();
     std::fs::write(dir.join("server.key"), key.serialize_pem()).unwrap();
     std::fs::write(dir.join("pw"), password).unwrap();

@@ -8,14 +8,13 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ledger_pki::AdministratorCopy;
 use ledger_pki::application_role::{Plan, Tie, apply};
 use ledger_pki::manifest::{Authority, CellEntry};
 use ledger_pki::manifest::{Database, DatabaseKind};
 use ledger_pki::runner::ProcessRunner;
 use ledger_pki::{
     CliStore, Cloud, Kind, KmsSigner, Manifest, MemorySigner, MemoryStore, PkiError, Rotation,
-    SecretStore, Signer, Simulated,
+    SecretStore, Signer,
 };
 
 fn usage() -> ExitCode {
@@ -24,27 +23,48 @@ fn usage() -> ExitCode {
     );
     eprintln!("       ledger-pki rehearse");
     eprintln!(
-        "       ledger-pki managed-role --cloud aws --admin-file <file> [--database postgres] [--role ledger_app] [--schema ledger] [--ca-file <file>]"
+        "       ledger-pki managed-role --cloud aws|azure|gcp --admin-file <file> [--database postgres] [--role ledger_app] [--object-id <uuid>] [--schema ledger] [--ca-file <file>]"
     );
     ExitCode::from(2)
 }
 
-/// `ledger-pki managed-role --cloud aws --admin-file <file> [--database postgres] [--role ledger_app]
-/// [--schema ledger] [--ca-file <file>]`: makes a managed cell's application role (K-24ca). A person
-/// runs it, once for each cell. The file holds the administrator's connection string, and this
-/// command reads it, uses it for these statements and writes it nowhere.
+/// `ledger-pki managed-role --cloud aws|azure|gcp --admin-file <file> [--database postgres]
+/// [--role ledger_app] [--object-id <uuid>] [--schema ledger] [--ca-file <file>]`: makes a managed
+/// cell's application role (K-24ca, K-24cb). A person runs it, once for each cell. The file holds the
+/// administrator's connection string (on Azure and Google Cloud its password is a short-lived access
+/// token), and this command reads it, uses it for these statements and writes it nowhere. Azure needs
+/// `--object-id`, the machine identity's Entra object id. Google Cloud needs `--role`, the IAM user
+/// (`name@project.iam`) the infrastructure made, which this step finds and limits and does not make.
 fn managed_role(flag: &dyn Fn(&str) -> Option<String>) -> Result<String, PkiError> {
-    let tie = match flag("--cloud").as_deref() {
-        Some("aws") => Tie::AwsIam,
-        Some(_) => return Err(PkiError::Manifest("only --cloud aws is supported so far")),
+    let cloud = flag("--cloud");
+    let role = match (cloud.as_deref(), flag("--role")) {
+        (Some("gcp"), None) => {
+            return Err(PkiError::Manifest(
+                "--role is needed for gcp: the IAM user the infrastructure made",
+            ));
+        }
+        (_, role) => role.unwrap_or_else(|| "ledger_app".into()),
+    };
+    let database = flag("--database").unwrap_or_else(|| "postgres".into());
+    let schema = flag("--schema").unwrap_or_else(|| "ledger".into());
+    let plan = match cloud.as_deref() {
+        Some("aws") => Plan::new(Tie::AwsIam, &role, &database, &schema)?,
+        Some("gcp") => Plan::new(Tie::GcpIam, &role, &database, &schema)?,
+        Some("azure") => Plan::azure(
+            &role,
+            &flag("--object-id").ok_or(PkiError::Manifest(
+                "--object-id is needed for azure: the machine identity's Entra object id",
+            ))?,
+            &database,
+            &schema,
+        )?,
+        Some(_) => {
+            return Err(PkiError::Manifest(
+                "--cloud is aws, azure or gcp (Lakebase is made by ledger-api managed-role)",
+            ));
+        }
         None => return Err(PkiError::Manifest("--cloud is needed")),
     };
-    let plan = Plan::new(
-        tie,
-        &flag("--role").unwrap_or_else(|| "ledger_app".into()),
-        &flag("--database").unwrap_or_else(|| "postgres".into()),
-        &flag("--schema").unwrap_or_else(|| "ledger".into()),
-    )?;
     let conn = std::fs::read_to_string(
         flag("--admin-file").ok_or(PkiError::Manifest("--admin-file is needed"))?,
     )
@@ -116,8 +136,10 @@ fn run(args: &[String]) -> Result<String, PkiError> {
                         host: format!("db-{n}.rehearsal"),
                         port: 5432,
                         kind: DatabaseKind::SelfHosted,
-                        credential_secret: format!("credential-{n}"),
                         nodes: vec![],
+                        sign_in: None,
+                        role: None,
+                        name: None,
                     }),
                 })
                 .collect(),
@@ -139,7 +161,6 @@ fn run(args: &[String]) -> Result<String, PkiError> {
                 now,
                 settle: Duration::ZERO,
                 sleep: &|_| {},
-                database: if proving { Some(&Simulated) } else { None },
             }
             .run(kind)?;
             Ok(report.to_string())
@@ -164,7 +185,6 @@ fn run(args: &[String]) -> Result<String, PkiError> {
             )?);
             let store: Box<dyn SecretStore> =
                 Box::new(CliStore::new(ProcessRunner, work.join("secret")));
-            let copy = AdministratorCopy::new(store.as_ref());
             let report = Rotation {
                 manifest: &manifest,
                 signer,
@@ -172,8 +192,6 @@ fn run(args: &[String]) -> Result<String, PkiError> {
                 now,
                 settle,
                 sleep: &std::thread::sleep,
-                // Used only when the manifest says it is a proving environment.
-                database: Some(&copy),
             }
             .run(kind)?;
             Ok(report.to_string())

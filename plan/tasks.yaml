@@ -101,12 +101,13 @@ decisions:
     administrator's connection into db.conn, for proving environments only. (Ust Oldfield, 2026-11-20)
 - id: D-20
   title: How the kernel's basic UI is built and served
-  status: open
+  status: decided
   proposed: Plain HTML, CSS and JavaScript modules with no framework, no build step and no request to any
     other site. The API serves the files itself at /ui from copies compiled into the binary, so the page
     and the API share an origin and need no cross-origin setup. A person signs in with a username and
     password, and the page keeps the token it gets in memory only. Each cell serves its own page and talks
     to that cell.
+  outcome: 'Decided 2026-12-09 by the owner: confirmed as proposed and as built in UI-01 to UI-13. The basic page is plain HTML, CSS and JavaScript with no framework, no build step and no request to another site, served by each cell at /ui from files compiled into the binary, with the token kept in memory only.'
 - id: D-21
   title: How a person signs in to the kernel's basic UI
   status: open
@@ -130,7 +131,61 @@ decisions:
   status: decided
   proposed: For now the proving run copies the managed service's administrator connection into db.conn, as it does for self-hosted cells (D-19), and a managed cell's CA bundle comes from the cloud. The end state is a dedicated application role per managed cell, made by a one-off step that a person approves and that is run with the cell's own credential, with the connection string written to the cell's API secret, so the long-lived administrator credential is never read by a run. Signing in to the database with the machine's own cloud identity instead (no password) is a later option that needs the kernel to refresh a token.
   outcome: For a managed cell, including Lakebase, the application role is an identity that the cell's own cloud or Databricks assigns to a database role, with no password. That is a managed identity, a service account, an IAM role or a service principal. The API signs in as that identity and gets a short-lived token from its machine's own identity when it connects. The administrator's credential is never copied to the API or into any secret the API reads. Self-hosted cells keep D-19. (Ust Oldfield, 2026-11-25)
+- id: D-25
+  title: Where the first Lakebase cell runs
+  status: decided
+  proposed: Azure UK South for the UK geography, which is the one UK region where Lakebase is offered on a cloud the kernel already proves. AWS London (eu-west-2) is the other choice and is also offered. The Europe geography uses Azure North Europe. Lakebase is not offered in AWS Stockholm (eu-north-1), where the proving AWS cell runs, nor in Google Cloud London or Finland, so those cells stay on their managed database. A Lakebase cell is refused in any region where Lakebase is not offered (I-01vf).
+  outcome: The proving deployment moves to the UK geography, so its AWS cell runs in London (eu-west-2) and its Azure cell in UK South. Google Cloud stays as it is, in London, where Lakebase is not offered, so that cell is self-hosted or managed. The system must run each cell on its own as self-hosted, managed or Lakebase, and any mixture of the three, wherever the cloud and region offer it. (Ust Oldfield, 2026-12-03)
+- id: D-26
+  title: Who creates a cell's Databricks workspace, its networking and its principals
+  status: decided
+  proposed: This repository's OpenTofu creates them. For each cloud that has a Lakebase cell, a workspace layer makes one Databricks workspace in the cell's region, with Private Link and a customer-managed key bound to it, the network endpoints that the API machine reaches it by, and one service principal for each Lakebase cell with the grants and the federation policy that let the machine's own identity sign in as it. The layer is applied only by the infra-apply workflow, with an account-level Databricks credential held in its approved environment and never in a variable, a value or a log. The Databricks account id is a variable. A cell that is not Lakebase makes none of this.
+  outcome: Accepted as proposed, with this addition. There are no Databricks accounts yet, and one is needed for each cloud that has a Lakebase cell (AWS and Azure). The account owner is Ust Oldfield. The owner's email address is never in the repository. It reaches the OpenTofu as a TF_VAR secret, so anyone who runs this on their own clouds supplies their own. (Ust Oldfield, 2026-12-03)
+- id: D-27
+  title: How a whole environment is stood up and torn down
+  status: decided
+  proposed: One workflow, infra-environment, with two actions. Up runs the layers in the order that a committed file gives, one after another, and stops at the first failure, at any plan that would destroy anything, and at an image that is not yet published. A person approves the infra-apply environment once at the start, having read the list of layers, and not once for each layer. Down runs the same list in reverse and works only on an environment that the committed file marks as disposable, and only when the person types the environment's name. Both use the existing guards, which are dispatch from main by the owner, output to the private plan store, counts only in the log. Images are published by the existing publish workflows, called from Up with their own approval. Because a digest in images.json is merged by a person, Up stops and says which pull request to merge when a digest is new. A check after Down lists what is left in each cloud by the environment's tag, as counts.
+  outcome: Accepted as proposed. A person approves once, at the start of Up, after reading the list of layers, and not once for each layer. Down keeps its own approval and the typed environment name. (Ust Oldfield, 2026-12-03)
 
+- id: D-28
+  title: Whether a Lakebase cell may sign in with a client secret when federation of the machine's identity is not allowed
+  status: decided
+  proposed: Federation only. A Lakebase cell requires the Databricks account to allow federation of the API machine's own identity, and the fallback that makes a client secret is cut, because a client secret made by OpenTofu is a value in its state.
+  outcome: A state exception, for this case only. When federation is not allowed, the principals module makes a client secret and keeps it in a secret of its own that only the API machine may read. The secret is in OpenTofu's state, which is encrypted and readable only by the people and workflows that already hold the state. It is never an output, a variable or a log line, and federation stays the default and the preferred path. No other secret may be put in state. (Ust Oldfield, 2026-12-04)
+- id: D-29
+  title: Who signs in as a Lakebase project's administrator for the one-off role step, and where that sign-in lives
+  status: decided
+  proposed: A second service principal for each Lakebase project, the project's administrator, kept apart from the API's. The one-off unit on the API machine signs in as it by federation of the machine's own identity when the account allows it, and otherwise by a client secret held in a secret of its own that only the one-off unit may read, and only while the setting that switches the unit on is set. Either way the sign-in file is on memory-backed storage for the run and is never in the API's secret, as D-24 requires. A client secret for the administrator is a second exception to the rule that no secret is in state, so a person decides that too.
+  outcome: The project's administrator is a Databricks service principal, kept apart from the API's. Its credentials are held in GitHub secrets, in the same environment and in the same way as any other service principal's credentials (see docs/credentialed-workflows.md). They are never in OpenTofu state, an output, a variable or a log line, so D-28's state exception is not widened. Federation stays the preferred path where the account allows it. How the credentials reach the one-off unit at run time is not decided here and is recorded in K-24bo. (Ust Oldfield, 2026-12-08)
+- id: D-30
+  title: How a caller reaches the right cell
+  status: decided
+  proposed: One public name that answers with the healthy cells, and any cell that gets a command for an account it does not own forwards it to the home cell.
+  outcome: 'Decided 2026-12-08 by the owner. A caller uses one public name and never needs to know which cloud it reaches. The name is answered by health-checked DNS at Cloudflare, set to DNS only so each client address stays visible to the allow-list and the sign-in limits. Any cell may take a request. A cell that gets a command for an account it does not own forwards it to the home cell over the site-to-site links and relays the reply, and 421 wrong_home stays as the answer when the home cell cannot be reached directly. The name keeps working with any one whole cloud down: sign-in and reads are served by the remaining cells, and commands for accounts homed on the failed cloud follow the existing failover rules (accepted, then 503 home_unavailable). Forwarding keeps the tenant from the token, the idempotency key and the simulation hash unchanged. Each cell can check a token on its own.'
+- id: D-31
+  title: Where the Azure front gets its public certificate
+  status: decided
+  proposed: The Azure front is an Application Gateway with a web application firewall. It reads its certificate from a Key Vault secret that a person puts there, so the Azure cell works with any certificate authority. Renewing it is a task of its own once the first one is in place.
+  outcome: 'Decided 2026-12-08 by the owner: the certificate renews by itself. The Azure front is an Application Gateway that reads its certificate from a Key Vault secret. A credentialed workflow, run by a schedule and by dispatch, asks a public certificate authority for the certificate with an ACME client, proves the name with a DNS record at Cloudflare, and writes the new version to that secret, with no person in the loop. Its Cloudflare token can edit DNS records in the one zone and nothing else, and is a GitHub secret held only by that workflow. The certificate and its key are never in OpenTofu state, an output, a variable or a log line. A person reviews the workflow before it is merged and approves its environment.'
+- id: D-32
+  title: How the page shows an amount of money
+  status: decided
+  proposed: The main figure is the amount in the currency's usual units, such as 1,250.00 for 125000 in
+    pence, made from the integer and the currency's exponent in the ISO 4217 list (K-07) with integer
+    arithmetic only. The whole minor units and the currency code sit beneath it. No floating point is
+    used to read, add, compare or show an amount. A currency with no listed exponent is shown as whole
+    minor units only.
+  outcome: 'Decided 2026-12-09 by the owner: confirmed as proposed and as built in UI-04 (money.js). Amounts show in the currency''s usual units with the whole minor units and the code beneath, made with integer arithmetic only, and a currency with no listed exponent is shown in minor units only.'
+- id: D-33
+  title: How the kernel models a payment to another bank
+  status: decided
+  proposed: A payment is a transfer from the paying account to a settlement account in the same cell, plus
+    a payment record with an opaque reference and a state (held, sent, settled, returned). A rail trait
+    sends it. The kernel ships only an in-memory simulator of the rail, never a real one. A return is a
+    new journal that reverses the transfer, so entries are never changed. The payee's bank details pass
+    to the rail for that payment and are never written to the ledger, a log or the payment record. Real
+    rails belong to the private add-on, which implements the same trait.
+  outcome: 'Decided 2026-12-09 by the owner: confirmed as proposed and as built in K-30, K-31 and UI-10. A payment to another bank is a transfer to a per-currency settlement account plus a payment record (held, sent, settled, returned), sent through a rail trait with only a simulator in this repository. A return is a reversing journal, and the payee''s bank details are never stored. Real rails belong to the private add-on.'
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -500,7 +555,7 @@ tasks:
   phase: P1
   workstream: K
   size: S
-  status: todo
+  status: done
   depends_on:
   - T-03
   deliverables:
@@ -520,7 +575,7 @@ tasks:
   phase: P1
   workstream: K
   size: M
-  status: todo
+  status: done
   depends_on:
   - T-03
   deliverables:
@@ -711,8 +766,8 @@ tasks:
   - K-13
   - K-15
   deliverables:
-  - infra/envs/europe/api
-  - infra/envs/europe/cell-first
+  - infra/envs/uk/api
+  - infra/envs/uk/cell-first
   - infra/flows.json
   acceptance:
   - A layer of the Europe environment makes one API machine next to each cell on all three clouds from
@@ -742,7 +797,7 @@ tasks:
   deliverables:
   - crates/pki
   - crates/api/src/reload.rs
-  - infra/envs/europe/authority
+  - infra/envs/uk/authority
   - scripts/rotation_manifest.py
   - .github/workflows/rotate-credentials.yml
   - docs/runbooks/rotating-credentials.md
@@ -794,7 +849,7 @@ tasks:
   - K-17
   deliverables:
   - infra/modules/rotation-identity
-  - infra/envs/europe/identities
+  - infra/envs/uk/identities
   - tests
   acceptance:
   - In each cloud the rotation identity may read and add a version to each etcd member's certificate secret, and to no other secret it cannot already reach, shown by tests of the modules and the layer.
@@ -890,7 +945,7 @@ tasks:
   decisions:
   - D-18
   deliverables:
-  - infra/envs/europe/identities
+  - infra/envs/uk/identities
   - infra/modules/rotation-identity
   - infra/rotation-identity.json
   - infra/applier-rights.json
@@ -923,7 +978,7 @@ tasks:
   decisions: []
   deliverables:
   - infra/modules/rotation-identity/aws
-  - infra/envs/europe/identities
+  - infra/envs/uk/identities
   - docs/credentialed-workflows.md
   acceptance:
   - When the state bucket is encrypted with its own key, the role may decrypt with that key and no other,
@@ -1061,7 +1116,7 @@ tasks:
   - K-19c
   decisions: []
   deliverables:
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - infra/modules/postgres
   - docs/self-hosted-postgres.md
   acceptance:
@@ -1143,7 +1198,7 @@ tasks:
   decisions: []
   deliverables:
   - infra/modules/private-access-azure
-  - infra/envs/europe/private-access
+  - infra/envs/uk/private-access
   - docs/runbooks/troubleshooting.md
   acceptance:
   - Each of the cell, API and control plane tiers may send HTTPS, and only HTTPS, to the subnets the private endpoints are in, and those subnets accept HTTPS from those tiers only, shown by a test of the module and the layer.
@@ -1339,7 +1394,7 @@ tasks:
   deliverables:
   - infra/modules/postgres
   - infra/modules/api
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - tests/test_managed_cell_identity.py
   acceptance:
   - A managed AWS cell turns on IAM database authentication and lets the API machine's own role connect as one database role, and no other identity, shown by tests of the modules (an IAM policy with `rds-db:connect` on that one role, and the setting on the cluster).
@@ -1353,7 +1408,7 @@ tasks:
   phase: P1
   workstream: I
   size: S
-  status: todo
+  status: done
   depends_on:
   - I-01vb
   - K-24a
@@ -1361,13 +1416,13 @@ tasks:
   deliverables:
   - infra/modules/postgres
   - infra/modules/api
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - tests/test_managed_cell_identity.py
   acceptance:
-  - A managed Azure cell has an Entra administrator and lets the API machine's managed identity connect as one database role, and no other identity, shown by tests of the modules.
+  - A managed Azure cell has an Entra administrator and names the API machine's managed identity as the one database principal that may sign in, and the one role it signs in as, and no other identity, shown by tests of the modules. The principal itself is made by K-24cb.
   - A cell that is self-hosted is unchanged, and the identity grants are made only when the Azure cell is managed, shown by tests.
   - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
-  notes: Split from K-24b. Edits identities and grants, so it needs a person's review.
+  notes: Split from K-24b. Edits identities and grants, so it needs a person's review. On Azure the right to sign in is a database principal made by SQL, so this task names the identity and K-24cb makes the principal.
   refs:
   - docs/infrastructure.md
 - id: K-24bc
@@ -1375,7 +1430,7 @@ tasks:
   phase: P1
   workstream: I
   size: S
-  status: todo
+  status: done
   depends_on:
   - I-01vb
   - K-24a
@@ -1383,7 +1438,7 @@ tasks:
   deliverables:
   - infra/modules/postgres
   - infra/modules/api
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - tests/test_managed_cell_identity.py
   acceptance:
   - A managed Google Cloud cell has an IAM database user for the API machine's service account, and no other identity can connect as the role, shown by tests of the modules.
@@ -1397,15 +1452,16 @@ tasks:
   phase: P1
   workstream: I
   size: S
-  status: todo
+  status: done
   depends_on:
   - I-01vb
   - K-24a
+  - I-01we
   decisions: []
   deliverables:
   - infra/modules/postgres
   - infra/modules/api
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - tests/test_managed_cell_identity.py
   acceptance:
   - Lakebase takes a service principal for the API, and a test checks that it gets no long-lived secret on the machine when the workspace allows federation of the machine's own identity. If it does not, the secret is held in the cell's API secret and a test checks that it is never an output or a value.
@@ -1435,12 +1491,110 @@ tasks:
   notes: Split from K-24c, AWS first, with the statements that are the same on every cloud. Edits a role and uses a credential, so it needs a person's review and a person runs it.
   refs:
   - docs/credentialed-workflows.md
+- id: K-24cc
+  title: Let an API machine make its managed cell's application role, once
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-24ca
+  - K-24d
+  - K-24e
+  decisions: []
+  deliverables:
+  - crates/api
+  - infra/modules/api-boot
+  - infra/modules/api/aws
+  - infra/envs/uk/api
+  - tests/test_managed_role_step.py
+  - docs/runbooks/applying-the-ledger-schema.md
+  acceptance:
+  - A managed database has a private address only, so a hosted runner cannot reach it. A one-off unit on the API machine, switched on by a setting that is off by default, runs `ledger-api managed-role` before the schema step, as `migrate_database` does, and with the setting off there is no such unit and no grant, shown by tests of the modules.
+  - The administrator's secret is read by that unit alone, with the machine's role and only while the setting is on, into a file on memory-backed storage that the API container never mounts and that is removed when the unit ends, even after a failure, shown by tests. It is never written to the API's secret, an output or a value.
+  - The command is the one K-24ca made, moved into the API crate and still run as `ledger-pki managed-role`, so the same tests prove it. A test uses an administrator that is not a superuser, as RDS's is, and checks the role is made and the second run changes nothing.
+  - It prints counts and the name of a step that failed, never a host, role or token.
+  notes: Replaces the workflow planned here first, because a workflow runs on a hosted runner that cannot reach a private database. The API machine already reaches it, as K-25 uses. The cost is that, while the setting is on, the machine's role can read the administrator's secret. A person turns the setting on for one apply and off again, and the runbook says so. It widens an identity, so it needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/runbooks/applying-the-ledger-schema.md
+- id: K-24cd
+  title: Let a Google Cloud API machine make its managed cell's application role, once
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-24cb
+  - K-24cc
+  decisions: []
+  deliverables:
+  - crates/api
+  - infra/modules/api-boot
+  - infra/modules/api/gcp
+  - infra/envs/uk/api
+  - tests/test_managed_role_step.py
+  - docs/runbooks/applying-the-ledger-schema.md
+  acceptance:
+  - On Google Cloud the one-off unit runs `ledger-api managed-role` before the schema step, switched on by the same setting as on AWS, which is off by default, and with it off there is no such unit and no grant, shown by tests of the modules.
+  - The administrator has no password on Google Cloud, so the unit signs in as the administrator with a short-lived access token that the machine's own service account mints for the run, into a file on memory-backed storage that the API container never mounts and that is removed when the unit ends, even after a failure. No token is written to a secret, an output or a value.
+  - The service account may mint that token for the administrator's service account only while the setting is on, and the grant is on that one service account, shown by a test of the module.
+  - It prints counts and the name of a step that failed, never a host, role or token.
+  notes: K-24cb made the step for these clouds and a person runs it by hand until this lands. Minting a token for the administrator widens an identity, so it needs a person's review. Azure is K-24cda, because a managed identity cannot mint a token for another principal, so it needs a different shape.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24cda
+  title: Let an Azure API machine make its managed cell's application role, once
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-24cd
+  decisions: []
+  deliverables:
+  - crates/api
+  - infra/modules/api-boot
+  - infra/modules/api/azure
+  - infra/envs/uk/api
+  - tests/test_managed_role_step.py
+  - docs/runbooks/applying-the-ledger-schema.md
+  acceptance:
+  - On Azure the one-off unit runs `ledger-api managed-role` before the schema step, switched on by the same setting as on AWS, which is off by default, and with it off there is no such unit and no grant, shown by tests of the modules.
+  - The unit signs in as the machine's own managed identity with a token from the machine's metadata service, into a file on memory-backed storage that the API container never mounts and that is removed when the unit ends, even after a failure. No token is written to a secret, an output or a value.
+  - The identity is made an administrator of that one server only while the setting is on, and is removed again when it is off, shown by a test of the module.
+  - It prints counts and the name of a step that failed, never a host, role, object id or token.
+  notes: Split from K-24cd. A managed identity cannot mint a token for another principal, so the machine is made an administrator of the server for one apply, which is a wider grant than Google Cloud's and than AWS's. Needs a person's review of that, and of the shape, before it is built.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24ce
+  title: Carry the sign-in user of an Azure or Google Cloud cell through the rotation manifest
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24cb
+  decisions: []
+  deliverables:
+  - crates/pki/src/manifest.rs
+  - crates/pki/tests
+  - scripts/rotation_manifest.py
+  - infra/envs/uk/api/outputs.tf
+  - docs/runbooks/moving-to-managed-cells.md
+  acceptance:
+  - For a managed Google Cloud cell the manifest's role is the IAM user (`name@project.iam`) that the api layer's `database_user` output gives, and `db.conn` signs in as that user. A role that is not an IAM user is refused for that cell, shown by tests.
+  - For a managed Azure cell the role stays a plain name, and the manifest and the application role step agree on it, shown by a test that reads both.
+  - A cell that is not managed, and AWS and Lakebase cells, are unchanged, shown by the existing tests.
+  notes: Found while doing K-24cb. The manifest defaults the sign-in user to `ledger_app`, which a Cloud SQL IAM user cannot be. Until this lands a managed Google Cloud cell cannot sign in. It edits a pinned test, so it needs a person's review. No workflow changes, because the run already passes the api layer's outputs to the manifest builder.
+  refs:
+  - docs/credentialed-workflows.md
 - id: K-24cb
   title: Make the other managed cells' application roles and give them only the ledger's schema
   phase: P1
   workstream: K
   size: S
-  status: todo
+  status: done
   depends_on:
   - K-24ca
   - K-24bb
@@ -1453,7 +1607,7 @@ tasks:
   - docs/credentialed-workflows.md
   acceptance:
   - The same step ties the role to the Entra principal on Azure, the IAM user on Google Cloud and the Databricks role on Lakebase, with the same limits and tests as K-24ca for each.
-  notes: Split from K-24c, the last part of it. Edits a role and uses a credential, so it needs a person's review and a person runs it.
+  notes: Split from K-24c, the last part of it. Edits a role and uses a credential, so it needs a person's review and a person runs it. Lakebase was made by K-24bj. Azure and Google Cloud are made by the same step, Azure with `pgaadauth_create_principal_with_oid` for the machine identity's object id, and Google Cloud by finding and limiting the IAM user the infrastructure made. The administrator signs in with a short-lived access token on those two, which a person makes for the run.
   refs:
   - docs/credentialed-workflows.md
 - id: K-24d
@@ -1461,7 +1615,7 @@ tasks:
   phase: P1
   workstream: K
   size: S
-  status: todo
+  status: done
   depends_on:
   - K-24a
   - K-22
@@ -1480,28 +1634,948 @@ tasks:
   refs:
   - docs/credentialed-workflows.md
   - docs/api-design.md
+- id: K-24e
+  title: Let the service read how it signs in to its database from its secret
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24d
+  decisions: []
+  deliverables:
+  - crates/api
+  - infra/modules/api-boot
+  - tests/test_database_sign_in_file.py
+  acceptance:
+  - The service reads how it signs in from `LEDGER_DB_SIGN_IN` when that is set, and otherwise from the file `LEDGER_DB_SIGN_IN_FILE` names, and with neither it signs in by password, so a cell that is applied changes nothing. Any other word stops the service at start, shown by tests.
+  - The API boot module lists `db-sign-in` as an optional file of the secret, and sets `LEDGER_DB_SIGN_IN_FILE` to it, for every cloud, shown by tests of the module.
+  - A machine for a cell that is self-hosted starts as it did, shown by a test.
+  notes: Found in K-24d. rotate-credentials writes the word as the secret's `db-sign-in` entry, but the machine's environment is set at boot and no layer sets `LEDGER_DB_SIGN_IN`, so nothing reads the entry. Boot files reach a machine only when it is replaced.
+  refs:
+  - docs/api-design.md
+- id: K-24f
+  title: Give rotate-credentials the public database CA bundle of a managed AWS cell
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24d
+  decisions: []
+  deliverables:
+  - .github/workflows/rotate-credentials.yml
+  - tests/test_rotate_credentials_workflow.py
+  - docs/runbooks/rotating-credentials.md
+  acceptance:
+  - When an AWS cell's kind is managed, the workflow fetches Amazon's public CA bundle for RDS from Amazon's own published address, checks it holds certificates only, and passes it with `--db-ca`, shown by a test of the workflow. For a self-hosted cell it does nothing new.
+  - The bundle is not a secret and is never printed, shown by a test.
+  notes: Narrowed to AWS, with the rest in K-24g, because Azure's roots and intermediates are rotated on Microsoft's schedule and Cloud SQL signs with a certificate authority of each instance, so neither has one fixed address. Found in K-24d. The manifest refuses a managed cell with no db_ca, so a managed run stops until this is in. It edits a workflow that holds credentials, so it needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24g
+  title: Give rotate-credentials the public database CA bundle of a managed Azure cell
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24f
+  decisions: []
+  deliverables:
+  - scripts/fetch_database_ca.py
+  - tests/test_fetch_database_ca.py
+  - docs/runbooks/rotating-credentials.md
+  acceptance:
+  - For a managed Azure cell the bundle holds the roots Microsoft publishes for Azure Database for PostgreSQL flexible server, taken from Microsoft's own published address and checked as K-24f checks AWS's.
+  - A self-hosted cell's run is unchanged, and no bundle is a secret or is printed, shown by tests.
+  notes: Split off from K-24f, then split again so that the Azure part, which widens nothing, does not wait for the Google Cloud part, which widens an identity (K-24gb). Each root is checked against the SHA-1 thumbprint Microsoft publishes next to its address.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24gb
+  title: Give rotate-credentials the public database CA bundle of a managed Google Cloud cell
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24g
+  decisions: []
+  deliverables:
+  - scripts/fetch_database_ca.py
+  - tests/test_fetch_database_ca.py
+  - infra/rotation-identity.json
+  - tests/test_identities_layer.py
+  - docs/runbooks/rotating-credentials.md
+  acceptance:
+  - For a managed Google Cloud cell the bundle is the instance's own server certificate authority, read through the cloud's API by the run's identity, with the identity's right to do so added to the list in `infra/rotation-identity.json` and its test.
+  - The right is on that instance only, and no role is given on the project.
+  - A self-hosted cell's run is unchanged, and no bundle is a secret or is printed, shown by tests.
+  notes: Split from K-24g. Reading an instance's certificate authority widens an identity, so it needs a person's review. Cloud SQL has no right on a single instance, so the right is a project binding with a condition on the instance. The identities layer's applier is denied project IAM on purpose, so the `api` layer makes it, for the identity's email, which is set after the identities layer is applied (option a, chosen by a person). The project comes from the Google Cloud sign-in step.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24h
+  title: Clear a managed cell's sign-in leftovers when rotate-credentials runs for a self-hosted cell
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24d
+  decisions: []
+  deliverables:
+  - crates/pki/src/rotate.rs
+  - crates/pki/tests/managed_cell_credentials.rs
+  - docs/runbooks/rotating-credentials.md
+  acceptance:
+  - When a credentials run finds a self-hosted cell whose secret still holds `db-sign-in`, it removes `db-sign-in` and the passwordless `db.conn` that went with it, so a `proving` run or a person fills a new `db.conn`. A test over an in-memory store shows both gone.
+  - A self-hosted cell with neither entry is written exactly as before, and a managed cell is unchanged, shown by tests.
+  notes: Found writing I-01vd. A rotation writes `db-sign-in` for a managed cell and never removes it, so going back to self-hosted leaves the word `aws_iam` beside a database that wants a password, and the service cannot sign in. Until this is done the runbook tells a person to delete the two entries by hand.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24i
+  title: Let the cells layer set the kind of each cloud's cell on its own
+  phase: P1
+  workstream: I
+  size: S
+  status: done
+  depends_on:
+  - K-24cc
+  decisions: []
+  deliverables:
+  - infra/envs/uk/cells/variables.tf
+  - infra/envs/uk/cells/cells.tf
+  - tests/test_cells_layer.py
+  - docs/runbooks/moving-to-managed-cells.md
+  acceptance:
+  - A new variable, `cell_kinds`, maps a cloud (`aws`, `azure`, `gcp`) to `self_hosted` or `managed`. A cloud it does not name takes `cell_kind`, so an environment that sets nothing new is planned exactly as before. A test shows both, and that an unknown cloud or kind is refused.
+  - With `cell_kinds` set to `aws` = `managed` and `cell_kind` left at its default, the Azure and Google Cloud cells keep the self-hosted form and only the AWS cell changes, shown by a test of the layer's module calls.
+  - The runbook uses it to move one cloud at a time.
+  notes: Found writing I-01vd. `cell_kind` is one setting for all three cells, and `rotate-credentials` stops with "a managed database in <cloud> has no public CA bundle this run can fetch yet" for a managed Azure or Google Cloud cell, so today no managed run can finish for any cloud. Moving AWS alone gets the first managed cell working while K-24g, K-24bb and K-24bc are done.
+  refs:
+  - docs/runbooks/pausing-for-cost.md
 - id: I-01vd
   title: Runbook for moving the proving environment to managed cells, and back
   phase: P1
   workstream: I
   size: S
-  status: todo
+  status: done
   depends_on:
-  - K-24bd
-  - K-24cb
   - K-24d
+  - K-24e
+  - K-24f
+  - K-24cc
   decisions: []
   deliverables:
   - docs/runbooks/moving-to-managed-cells.md
   - docs/runbooks/README.md
   - tests/test_moving_to_managed_cells_runbook.py
   acceptance:
-  - It gives the order: set cell_kind, plan and read that each cell is replaced and nothing else (not the network, the API machines or the load balancer), apply, run rotate-credentials for db.conn, replace or restart the API machines, check, and how to go back.
+  - It gives the order, the same for every cloud: set cell_kind, plan and read that each cell is replaced and nothing else (not the network, the API machines or the load balancer), apply, run rotate-credentials for db.conn, replace or restart the API machines, check, and how to go back.
   - It says plainly that switching kind destroys the old cells with no data carried across, what that means for the control plane's record of each cell, what a managed cell costs while it exists, and that pausing for cost cannot stop an Azure high-availability server.
+  - It says which clouds a managed run can finish for today, and that cell_kind is one setting for all three cells.
   - A test holds its workflow names, inputs, variables, files and counts to the ones that exist, and that no secret or name is written in it.
+  notes: Split in two because the first part does not need the Azure and Google Cloud work. This part gives the steps that do not change from cloud to cloud, and says what is ready now. I-01ve brings in the rest once K-24bd, K-24cb and K-24g are done.
   refs:
   - docs/runbooks/pausing-for-cost.md
   - docs/runbooks/rolling-the-api-image.md
+- id: I-01vf
+  title: Refuse a Lakebase cell in a region where Lakebase is not offered
+  phase: P1
+  workstream: I
+  size: S
+  status: done
+  depends_on:
+  - I-01vb
+  decisions:
+  - D-25
+  deliverables:
+  - infra/lakebase_regions.json
+  - scripts/check_uk_regions.py
+  - tests/test_lakebase_regions.py
+  acceptance:
+  - A file lists, for each cloud, the regions where Lakebase is offered, with the page it was read from and the date. A test fails if a region in infra/geos.json is named as a Lakebase region and is not in that file.
+  - The region guard refuses a Lakebase cell in AWS eu-north-1, Google Cloud europe-west2 and europe-north1, and accepts Azure uksouth and northeurope and AWS eu-west-2, shown by tests.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: The first AWS cell runs in eu-north-1, so the API machine's own cloud and the database's cloud can differ. This task only stops a wrong choice early. It does not choose the region (D-25).
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
+- id: K-24bj
+  title: Make a Lakebase cell's application role and give it only the ledger's schema
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-24bd
+  - K-24ca
+  decisions:
+  - D-24
+  deliverables:
+  - crates/api/src/main.rs
+  - crates/api/src/dbauth.rs
+  - tests/test_managed_cell_identity.py
+  acceptance:
+  - The one-off role step, run for a Lakebase cell, makes the service principal's Postgres role with the Databricks role function and grants it only the ledger's schema, never superuser or the Databricks superuser group, shown by a test on the statements it sends.
+  - The step runs with the administrator's short-lived token and never writes that token or the administrator's connection into any secret the API reads, shown by a test.
+  - A second run changes nothing, and the step's failure lines name no host, user or token, shown by tests.
+  - Every test that talks to a database runs against real Postgres nodes. Nothing is applied to Databricks.
+  notes: Lakebase makes roles through a Databricks function in an extension, not plain CREATE ROLE. Whether the creating role can use it is checked against a real Lakebase project by a person, before the task is marked done. A person made that check on 2026-12-08 on a throwaway project, and docs/infrastructure.md records it. The administrator could call the function, the role came out limited and owning the ledger schema, and a second run changed nothing. The run also found gaps that are not this task's lines, and they are in docs/infrastructure.md for the plan to pick up.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/api-design.md
+- id: K-24bn
+  title: Write the runbook for proving a Lakebase cell on a real project by hand
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24bj
+  - K-24bl
+  - K-24bm
+  decisions: []
+  deliverables:
+  - docs/runbooks/proving-lakebase.md
+  - tests/test_proving_lakebase_runbook.py
+  acceptance:
+  - The page gives, in order, what a person does against one throwaway Lakebase project, with its own administrator service principal and the API's service principal: the two sign-in files, `ledger-api managed-role`, `ledger-api migrate`, a first entry, and the failover check. Every setting it names is one the code reads, shown by a test.
+  - It says what each step must print and what a failure looks like, and none of it shows a host, a role, a token or a secret.
+  - It says how to check that the role is made by the Databricks function, is not in the Databricks superuser group and owns only the ledger's schema, and that a second run changes nothing.
+  - It says what must be in place before the first step, as found on the first by-hand run. Both service principals are members of the workspace, and each one's secret is made with all APIs at the Read and Write level, because a read-only secret is refused with a message that the all-apis scope is not assigned. It also says how to tell a slow name lookup from a refusal when sign-in fails.
+  - It says what happens when the API principal's role already exists and the administrator did not make it. The step stops at limiting the role, and the page says what a person does about it, until K-24bp settles it.
+  - It names what is still not proven after the by-hand run, each with the task that closes it. No boot unit makes the role from inside the network for a Lakebase cell (K-24bo), a pre-made role is not handled (K-24bp), the sign-in cannot ask for a narrower scope (K-24bq), the token calls have a short limit and no retry (K-24br), and federation is checked on a real account.
+  notes: Found finishing K-24bj, whose code is merged and whose last line (the creating role may call the Databricks function) needs a person on a real project. A Lakebase project in a workspace with Private Link can be reached only from inside the network, so the by-hand run uses a throwaway project with its own public endpoint, and a person deletes it afterwards. A person made that run on 2026-12-08, and the K-24bj pull request records it. The administrator made the role by the Databricks function, the role was limited and owned the ledger schema, a second run changed nothing, and the API principal signed in with its own token and migrated the schema to version 8. The run found the four gaps named in the last acceptance line, and this page is written from it. The step that makes the role from inside the network, for a Lakebase cell, is K-24bo.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
+- id: K-24bo
+  title: Let a Lakebase cell's API machine make its application role, once
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-24bn
+  - K-24cda
+  decisions:
+  - D-29
+  deliverables:
+  - crates/api
+  - infra/modules/api-boot
+  - infra/envs/uk/api
+  - tests/test_managed_role_step.py
+  - docs/runbooks/applying-the-ledger-schema.md
+  acceptance:
+  - For a Lakebase cell the one-off unit runs `ledger-api managed-role` before the schema step, switched on by the same setting as on the other clouds, which is off by default, and with it off there is no such unit and no grant, shown by tests of the modules.
+  - The unit signs in as the project's administrator service principal, never the API's own, from a file that only the unit can read, on memory-backed storage that the API container never mounts and that is removed when the unit ends, even after a failure. Nothing of it is written to the API's secret, an output or a value, shown by tests.
+  - The unit takes the sign-in word from the API secret's own `db-sign-in`, as on every cloud, and the application role from the `client_id` in the API's own sign-in file, which the fetch script writes to a file in memory because the principal is made after the machine. It refuses to run if the administrator's file is the API's own, shown by tests of the rendered boot configuration and of the fetch script.
+  - It prints counts and the name of a step that failed, never a host, role or token.
+  notes: Found by the by-hand run in K-24bn. A project behind Private Link can be reached only from inside the network, and no boot unit makes the role for Lakebase today, so a real UK Lakebase cell cannot finish. D-29 is decided. The administrator is a Databricks service principal whose credentials are in GitHub secrets, like any other service principal's. What was left open was how those credentials get from GitHub to the cloud secret. A workflow does that (K-24bs) with its own cloud identities (K-24bt), and this task stops at the secret the machine reads. The unit and the tests were built with the credentials source behind the cloud secret, and a test runs the fetch script against a stub. The unit widens an identity, so it needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/runbooks/applying-the-ledger-schema.md
+  - docs/lakebase-fit.md
+- id: K-24bp
+  title: Let the Lakebase role step cope with a role that already exists
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24bn
+  decisions: []
+  deliverables:
+  - crates/api/src/application_role.rs
+  - tests/test_managed_cell_identity.py
+  - docs/lakebase-fit.md
+  acceptance:
+  - A person finds out, on a throwaway Lakebase project, what makes a service principal's Postgres role (giving the principal its project permission, or the role function), what each holds (group memberships, replication and inherit flags) and who may alter it, and the answers are written in docs/lakebase-fit.md without a host, a role name or an id.
+  - When the role already exists and the administrator may not alter it, the step stops with a fixed message that names the step and says what a person does. It leaves nothing half limited and changes nothing on a second run, shown by a test with a stand-in that refuses the statement.
+  - On a first apply of an environment the role step works whichever of the project permission and the role function makes the role first, shown by a test of the order that the layers and the one-off unit run in.
+  notes: Found by the by-hand run in K-24bn. The Roles page showed the API principal's role two minutes after a person gave it its project permission, before any step had made it, in the Databricks superuser group and with replication. The step skipped making it and was then refused while limiting it, because the administrator did not make it and so has no ADMIN option on it, which PostgreSQL 16 requires to alter another role. Deleting the role and running the step again made a role that the step could limit, and all three checks passed. That the permission made the role is the reading of the timing and is not yet shown. In the UK order the access layer gives the permission before the one-off unit runs, so this would stop a first apply.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
+- id: K-24bq
+  title: Let the Lakebase sign-in file name the scope it asks for
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24bn
+  decisions: []
+  deliverables:
+  - crates/api/src/dbauth.rs
+  - tests/test_managed_cell_identity.py
+  - docs/lakebase-fit.md
+  acceptance:
+  - The sign-in file may hold a `scope`. When it does, that text is sent as the scope of the token request. When it does not, the request asks for `all-apis` as it does now, shown by tests with a simulated token endpoint.
+  - A person finds, from Databricks' list of API scopes and on a throwaway project, the narrowest scope that lets the service ask for a database credential, and writes its name in docs/lakebase-fit.md.
+  - A secret limited to that scope signs in on a throwaway project, and a secret limited to read access is refused with a fixed message that does not carry a token or a secret, shown by a test and checked by a person.
+  notes: Found by the by-hand run in K-24bn. A secret made at the read level was refused, because the service always asks for all-apis, and Databricks does not issue a token wider than the secret. So a least-privilege secret cannot be used today. The access layer's principals module makes the client secret when federation is not allowed (D-28), and a later change there should make it with the narrow scope once this task has found it.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
+- id: K-24br
+  title: Give the sign-in token calls a longer limit and a retry
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24bk
+  decisions: []
+  deliverables:
+  - crates/api/src/dbauth.rs
+  - tests/test_managed_cell_identity.py
+  acceptance:
+  - Each call to an identity service, for Lakebase, AWS, Azure and Google Cloud, has a limit that a name lookup taking five seconds does not exceed, shown by a test with a simulated endpoint that answers after six seconds.
+  - An unavailable answer is tried again a small fixed number of times with a pause, and a refused or malformed answer never is, shown by tests that count the calls.
+  - A sign-in still ends within a fixed total time, and its error still names no host, user or token, shown by tests.
+  notes: Found by the by-hand run in K-24bn. A slow name lookup took every call 5.5 seconds, just over the 5 second limit, so the sign-in failed with "the identity service did not answer" although every answer was good. The API machines reach their workspaces through private endpoints, and one slow second should not stop a sign-in or a reconnect (K-24bk).
+  refs:
+  - docs/lakebase-fit.md
+- id: K-24bt
+  title: Let the rotation identity write the Lakebase administrator's secret, and nothing more
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24bo
+  decisions: []
+  deliverables:
+  - infra/rotation-identity.json
+  - infra/modules/rotation-identity/aws
+  - tests/test_identities_layer.py
+  - docs/credentialed-workflows.md
+  acceptance:
+  - The AWS rotation role may write one new version of a secret named `*/databricks-administrator` in the cell's account and region, and nothing else is added. It gets `secretsmanager:PutSecretValue` only. It gets no right to read, list, delete or describe that secret, and the secrets key's actions it already holds are the only key rights it uses, shown by tests of the list in `infra/rotation-identity.json` and of the rendered policy.
+  - Azure needs no change, because the rotation identity already holds a vault-wide role that writes secrets, and the page says so.
+  - Google Cloud has no Lakebase region in the UK (`infra/lakebase_regions.json`), so it gets nothing.
+  - The page that lists the rotation identity's rights lists the new write, says that no run reads the administrator's secret, and says that the Lakebase workflow signs in with this identity and its `rotate-credentials` environment.
+  notes: Found when planning how the administrator's credentials reach the cloud secret that K-24bo made (D-29, decided 2026-12-08, credentials in GitHub secrets). A person chose on 2026-12-08 to reuse the rotation identity and its environment, and not to make separate identities. That keeps the applying identity's rights as they are. The existing guard that no identity names a database administrator's credential is kept as it is, so the secret's name suffix is held in the permissions file and not in the HCL. It widens an identity, so it needs a person's review and a person applies the `identities` layer through `infra-apply`.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24bs
+  title: Carry the Lakebase administrator's credentials from GitHub into its cloud secret
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-24bo
+  - K-24bt
+  decisions: []
+  deliverables:
+  - .github/workflows/lakebase-administrator.yml
+  - tests/test_lakebase_administrator_workflow.py
+  - docs/credentialed-workflows.md
+  - docs/runbooks/applying-the-ledger-schema.md
+  acceptance:
+  - The workflow is started only by dispatch, only from `main`, only by the repository's owner, and waits for a person to approve the `rotate-credentials` environment, which it shares with the rotation workflow by a person's decision on 2026-12-08. It never runs from a push, a pull request or a schedule, every third-party action is pinned to a commit, and it signs in to the cloud with GitHub's identity token and stores no cloud secret, shown by a test as for the other credentialed workflows.
+  - It reads the administrator's credentials from that environment's secrets, masks each one, builds the two files `admin-oauth.json` and `admin.conn` in memory on the runner, and refuses a workspace address that is not https, a client id that is not a lower-case UUID, a connection line that holds a password, or a missing entry, shown by tests that run the builder script on made-up values.
+  - It writes both files as one new version of the cell's administrator secret, with the cloud's own tool and the rotation identity, as widened by K-24bt, and never reads a secret. Nothing is left on the runner afterwards, even after a failure.
+  - It prints counts only. The files, the secret's name, the workspace and every account or tenant identifier stay out of the log and the job summary, and the output of every cloud command is dropped, shown by a test of the workflow text.
+  - The credentialed workflows page and the runbook say how to set up the environment and its secrets and how to run it, and that an agent never dispatches it.
+  notes: D-29 is decided. The administrator is a Databricks service principal and its credentials are in GitHub secrets, like any other service principal's. K-24bo made the empty cloud secret and the unit that reads it, and this task fills it. A person runs it before the machine is replaced, and again when the administrator's secret is rotated. A workflow is a credentialed one, so a person reviews it and an agent never dispatches it. AGENTS.md should name it among the workflows an agent never dispatches, and that edit needs a person.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-24bk
+  title: Prove the API recovers when a Lakebase connection ends
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24a
+  deliverables:
+  - crates/api/src/dbauth.rs
+  - crates/api/src/dbconn.rs
+  - tests/test_managed_cell_identity.py
+  acceptance:
+  - When a connection ends, because the token's life is over, the compute failed over or the connection reached its maximum age, the API opens a new one with a fresh token and the request that failed is not repeated unless it is idempotent, shown by a test with a simulated token source.
+  - The API never keeps a token past its expiry in a pool, shown by a test.
+  - A failover test against the self-hosted three-node harness shows the same recovery on a real connection loss.
+  notes: Lakebase connections end after a fixed life and on failover, and its high availability is extra compute, not extra copies of the data. The kernel must treat both as ordinary. No Databricks access is needed.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/design.md
+- id: K-24bl
+  title: Let the API sign in to Lakebase by federation of its own identity, with no client secret
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-24bd
+  decisions:
+  - D-28
+  deliverables:
+  - crates/api/src/dbauth.rs
+  - crates/api/src/main.rs
+  - tests/test_managed_cell_identity.py
+  acceptance:
+  - When the sign-in file holds no client secret, the service signs in to Databricks by exchanging the machine's own cloud identity for a token, then asks for the Lakebase database credential as it does now, shown by a test with a simulated token endpoint.
+  - A file with a client secret works as before, and the service never writes a token, a secret or the file's contents to a log or an error, shown by tests.
+  - Nothing is applied to Databricks.
+  notes: Found finishing K-24bd. The service's Lakebase sign-in needs a client secret today, so the account's federation policy (made by I-01we when federation_allowed is true) is not yet used. How a machine gets an identity token differs between AWS and Azure, and a person checks it against a real account before this is relied on.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
+- id: K-24bm
+  title: Write a Lakebase cell's db.conn and db-sign-in when rotate-credentials runs
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-24bd
+  decisions: []
+  deliverables:
+  - crates/pki/src/rotate.rs
+  - crates/pki/tests/managed_cell_credentials.rs
+  - docs/runbooks/rotating-credentials.md
+  acceptance:
+  - For a Lakebase cell a credentials run writes `db.conn` (the project's host and port, the service principal's application id as the user, and no password) and `db-sign-in` set to `lakebase_oauth` into the cell's API secret, shown by a test over an in-memory store.
+  - It never writes the client secret or `db-oauth.json` into that secret, and it leaves the Databricks secret alone, shown by tests.
+  - A self-hosted or managed cell is written exactly as before.
+  notes: Found finishing K-24bd. The service reads the sign-in word and the passwordless connection from the API secret, and only the credentials run writes that secret. The host and port come from the cells layer and the application id from the lakebase-access layer.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
+- id: S-08
+  title: Let the credentialed workflow apply Databricks account-level layers
+  phase: P1
+  workstream: S
+  size: S
+  status: done
+  depends_on:
+  - S-07
+  decisions:
+  - D-26
+  deliverables:
+  - .github/workflows/infra-apply.yml
+  - docs/credentialed-workflows.md
+  - tests/test_infra_apply_workflow.py
+  acceptance:
+  - The infra-apply workflow gives the Databricks provider an account-level service principal credential from its approved environment only, by workload identity federation where the cloud allows it and otherwise a secret in that environment, and no other workflow or step can read it.
+  - A test fails if a step prints the credential or a plan, if the credential is a variable or a value in any layer, or if a pull request or a branch other than main can reach it.
+  - docs/credentialed-workflows.md says what the credential may do and how a person rotates it.
+  notes: Edits a workflow that holds credentials, so a person must review it and no agent merges it. Nothing is applied.
+  refs:
+  - docs/credentialed-workflows.md
+- id: S-09
+  title: Let infra-environment give the Databricks provider its credential
+  phase: P1
+  workstream: S
+  size: S
+  status: done
+  depends_on:
+  - S-08
+  decisions:
+  - D-26
+  deliverables:
+  - .github/workflows/infra-environment.yml
+  - docs/credentialed-workflows.md
+  - tests/test_databricks_credential.py
+  acceptance:
+  - The up and down jobs of infra-environment run the same credential step as infra-apply, before Initialise, with the same six secrets named one by one, and a test shows that no other step or workflow reads them.
+  - The environment's lifecycle file lists the workspace layers, and a test shows that the order of the layers still matches.
+  notes: Edits a workflow that holds credentials, so a person must review it and no agent merges it. S-08 keeps the credential to infra-apply, so the workspace layers cannot be chained by Up until this is done. Needs the workspace layers (I-01wc, I-01wd) to exist first.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-01wa
+  title: Move the proving deployment's environment to the UK geography
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01vb
+  decisions:
+  - D-25
+  deliverables:
+  - infra/envs/uk
+  - infra/envs/README.md
+  - infra/address_plan.json
+  - tests/test_envs.py
+  acceptance:
+  - An environment uk, with deployment.json naming the geo uk, holds every layer that europe holds now, and europe holds none. The AWS cell is in eu-west-2, the Azure cell in uksouth and the Google Cloud cell in europe-west2, as infra/geos.json lists for uk.
+  - The region guard, the address plan test and a test that every module input is set pass for uk. A test fails if a file under infra/envs names a region of a geo other than its own.
+  - Nothing that names eu-north-1 or northeurope is left outside the europe entry of infra/geos.json and the history, shown by a test. Scripts and tests that name them are updated.
+  - Nothing is applied. The state of the old environment is not touched here (I-01wg).
+  notes: The old AWS cell, its database and its state are in europe, in eu-north-1. Moving is a new set of cells, with no data carried across. Needs a person's review because it touches the layout every workflow reads.
+  refs:
+  - infra/envs/README.md
+  - docs/infrastructure.md
+- id: I-01wb
+  title: Network a Lakebase cell's Databricks workspace on AWS
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01wa
+  decisions:
+  - D-26
+  deliverables:
+  - infra/modules/databricks-endpoints-aws
+  - infra/envs/uk/private-access
+  - infra/flows.json
+  - infra/databricks_privatelink.json
+  - tests/test_network_flows.py
+  acceptance:
+  - The AWS network can make the interface endpoints that Databricks documents for Private Link to its workspace, including the one for performance-intensive services such as Lakebase, with private DNS, in tiers that default to deny. Nothing is made unless a Lakebase cell asks for it.
+  - infra/flows.json names the one allowed flow from the API tier to the workspace endpoint, on the database port, and a test fails if any other flow reaches it or if the endpoint has a route to the internet.
+  - A cell that is not Lakebase gets the same network as today, shown by a test on the plan inputs.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: The network side only. The workspace, key and principals are I-01wc and I-01we. The exact endpoint list comes from the Databricks documentation and is checked by a person against a real account.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/infrastructure.md
+- id: I-01wc
+  title: Create the serverless Databricks workspace on AWS with Private Link and a customer-managed key
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01wb
+  - S-08
+  decisions:
+  - D-26
+  deliverables:
+  - infra/modules/databricks-workspace-aws
+  - tests/test_databricks_workspace.py
+  acceptance:
+  - A module makes a serverless workspace, a key configuration bound to a key the module makes, the registrations of the two endpoints from I-01wb, and a private access setting with public access off, in the cell's region, from an account id given as a variable. It has no Databricks credential as a variable or a value. It makes the account owner an administrator of the workspace, and the owner's email address is a variable with no default that is set from a TF_VAR secret, shown by a test that no address is in the module.
+  - The workspace is refused unless Private Link and the key are both set, and its outputs say that they are, so that the Lakebase cell can read them instead of being told (I-01vc). A test checks both.
+  - The key's policy lets this account and the Databricks AWS account use it, for encryption and decryption only, and no other principal, shown by a test on the policy text.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Changed on 2026-12-03 by Ust Oldfield's choice. The first version asked for a classic workspace with a cross-account role and a root bucket, but Databricks requires a customer-managed VPC for inbound Private Link on a classic workspace, and a serverless workspace needs no role, bucket or VPC of its own. The layer that applies this module, named workspace-aws so that infra-apply gives it the credential (S-08), is a new task. Account-level, so it is applied only through the credentialed workflow. Needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
+- id: I-01wd
+  title: Create the Databricks workspace on Azure with Private Link and a customer-managed key
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01wa
+  - S-08
+  decisions:
+  - D-26
+  deliverables:
+  - infra/modules/databricks-workspace-azure
+  - infra/databricks_privatelink.json
+  - infra/envs/uk/private-access
+  - tests/test_databricks_workspace.py
+  acceptance:
+  - A module makes the workspace in the cell's region with its own network, private endpoints for the workspace and for performance-intensive services such as Lakebase, private DNS, public access off and a customer-managed key, with no Databricks credential as a variable or a value.
+  - The workspace is refused unless Private Link and the key are both set, and its outputs say that they are. The API tier's one allowed flow into each endpoint is in infra/flows.json, and the module's security group rules come from it and refuse everything else, shown by a test.
+  - The account owner's email address is a variable that is set from a TF_VAR secret, with no default and no value in the repository, a log or a test fixture. A test fails if an address appears in the module or the layer.
+  - The platform Key Vault is purge-protected in every environment, because a customer-managed key needs that, and a disposable environment now soft-deletes it on Down and recovers it on the next Up instead of purging it. Tests show the vault setting and that no layer purges it.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: The Azure twin of I-01wb and I-01wc. Changed on 2026-12-03 by Ust Oldfield's choice about the key vault (purge-protected, recovered on Up). The classic kind of workspace is needed here, because Private Link needs a virtual network of its own and a customer-managed key is not allowed on a serverless workspace. The new module is not the existing network or private access modules, whose tests count their contents. Registering the performance-intensive endpoint in the Databricks account console has no resource in the provider yet, so a person does it (I-01wh, I-01wg). The browser authentication endpoint, for people signing in privately, is not made here. Needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
+- id: I-01we
+  title: Create the Lakebase cell's service principal and its federation inside the workspace
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01wc
+  - I-01wd
+  - I-01wi
+  - I-01wj
+  decisions:
+  - D-24
+  - D-26
+  - D-28
+  deliverables:
+  - infra/modules/databricks-principals
+  - infra/modules/api
+  - tests/test_managed_cell_identity.py
+  acceptance:
+  - For each Lakebase cell a module makes one service principal in the cell's workspace, a federation policy that trusts the API machine's own cloud identity (the AWS role or the Azure managed identity) and nothing else, and permission to connect to that cell's project only. It makes no client secret.
+  - Where federation of the machine's identity is not allowed, the module makes the secret into the cell's API secret and never an output or a value, shown by a test. This is K-24bd's fallback, moved here.
+  - The principal is not an administrator of the workspace or the account, and has no grant on any other cell's project, shown by tests.
+  - A cell that is not Lakebase makes none of this, shown by a test. tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Runs inside the workspace, so it is a layer of its own that reads the workspace layer's outputs. The Postgres role that this principal signs in as is K-24bj.
+  refs:
+  - docs/lakebase-fit.md
+  - docs/api-design.md
+- id: I-01wfa
+  title: Accept lakebase as a cell kind, refuse it where it is not offered, and gate the workspace layers
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01we
+  - I-01vf
+  decisions:
+  - D-25
+  deliverables:
+  - infra/modules/cell-kinds
+  - infra/envs/uk/cells
+  - infra/envs/uk/workspace-aws
+  - infra/envs/uk/workspace-azure
+  - tests/test_cell_kinds.py
+  acceptance:
+  - A module cell-kinds takes cell_kind and cell_kinds, where each may now also be lakebase, and gives each cloud's kind. A cloud that cell_kinds does not name takes cell_kind. The cells layer and both workspace layers take their kinds from it, so there is one rule.
+  - A module test (a tftest.hcl file that CI runs) goes through every mixture of self_hosted, managed and lakebase across aws, azure and gcp and checks each cloud's kind. Another shows that lakebase is refused for any cloud whose region in the environment's geo is not in infra/lakebase_regions.json, such as Google Cloud London and AWS Stockholm.
+  - The workspace layers make nothing for a cloud whose kind is not lakebase, and a workspace for one whose kind is, shown by tests. Until I-01wfc the cells layer refuses lakebase and says so.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Part 1 of I-01wf, split on 2026-12-04. The layer design is decided (Ust Oldfield, 2026-12-04). Two layers per Lakebase cloud, because the Databricks credential is given by layer name and the project must exist before the API machine while the principals need the machine. lakebase-aws and lakebase-azure make the project before cells (I-01wfb, I-01wfc). lakebase-access-aws and lakebase-access-azure make the principals and the permission after api (I-01wfd).
+  refs:
+  - infra/envs/README.md
+  - docs/lakebase-fit.md
+- id: I-01wfb
+  title: Make the lakebase-aws and lakebase-azure layers that make each Lakebase cell's project
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01wfa
+  decisions:
+  - D-26
+  deliverables:
+  - infra/envs/uk/lakebase-aws
+  - infra/envs/uk/lakebase-azure
+  - infra/envs/uk/lifecycle.json
+  - scripts/databricks_credential.py
+  - tests/test_lakebase_layer.py
+  acceptance:
+  - Each layer is a root configuration with its own state that reads the workspace layer of its cloud from state, points the Databricks provider at that workspace, and makes the cell's project, branch and endpoint through modules/postgres as a lakebase cell. It makes nothing for a cloud whose kind is not lakebase.
+  - It refuses a workspace whose outputs do not say Private Link and a customer-managed key, shown by a test. It outputs the host, the port and the project id, and never a credential.
+  - scripts/databricks_credential.py gives the credential to the layers workspace, lakebase and lakebase-access, each with -aws or -azure, of the matching cloud and to no other, and tests show every other layer name gets nothing. The layers are listed after the workspace layers and before cells in lifecycle.json.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Part 2 of I-01wf, split on 2026-12-04. Widens what the credential script serves, so a person must review it. It must also settle that an environment with no Lakebase cell has no Databricks secrets, so the script should add nothing when both the host and client id are absent, and the workspace layers should not need the account id or owner email then.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
+- id: I-01wfc
+  title: Let the cells layer run a cell as Lakebase by reading the project from state
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01wfb
+  decisions:
+  - D-25
+  deliverables:
+  - infra/envs/uk/cells
+  - tests/test_cell_kinds.py
+  acceptance:
+  - cell_kinds takes lakebase for a cloud and the cells layer then reads that cloud's lakebase layer from state, not variables, and outputs the cell with its host, port and kind like any other, so the layers after it need no change.
+  - Lakebase is refused unless the lakebase layer's outputs say Private Link and the customer-managed key are both set, and no Databricks credential is a variable or a value in the layer, shown by tests.
+  - Changing one cloud's kind replaces that cell only, shown by a test, and the variable's description and the plan text say so.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Part 3 of I-01wf, split on 2026-12-04. Replaces I-01vc, which assumed a person made the workspace.
+  refs:
+  - docs/lakebase-fit.md
+  - infra/envs/README.md
+- id: I-01wfd
+  title: Make the lakebase-access-aws and lakebase-access-azure layers that make each cell's principal and permission
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01wfc
+  decisions:
+  - D-24
+  - D-28
+  deliverables:
+  - infra/envs/uk/lakebase-access-aws
+  - infra/envs/uk/lakebase-access-azure
+  - infra/envs/uk/api
+  - infra/envs/uk/lifecycle.json
+  - tests/test_lakebase_access_layer.py
+  acceptance:
+  - Each layer reads the workspace, lakebase and api layers of its cloud from state, calls modules/databricks-principals with the account provider and modules/databricks-project-access with the workspace provider, and makes nothing for a cloud whose kind is not lakebase.
+  - The api layer outputs the machine identity of each cell, and the layers are listed after api, shown by tests. The project managers and whether federation is allowed are variables with no default, not secrets, except any value that names a person, which comes from a TF_VAR secret.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Part 4 of I-01wf, split on 2026-12-04. The principal's Postgres role is K-24bj.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/lakebase-fit.md
+- id: I-01wfe
+  title: Prove every mixture of cell kinds and document how to choose them
+  phase: P1
+  workstream: I
+  size: S
+  status: done
+  depends_on:
+  - I-01wfd
+  decisions:
+  - D-25
+  deliverables:
+  - infra/envs/README.md
+  - docs/infrastructure.md
+  - tests/test_cell_kinds.py
+  acceptance:
+  - A test checks every mixture of the three kinds across aws, azure and gcp against every layer that reads a kind (cells, the workspace layers, the lakebase layers and the access layers), so each makes what its kind needs and nothing else.
+  - The README says how to choose the kinds, which layers each needs, and how to move one cloud from one kind to another.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass for every mixture. Nothing is applied.
+  notes: Part 5 of I-01wf, split on 2026-12-04. The point of the whole change.
+  refs:
+  - infra/envs/README.md
+  - docs/lakebase-fit.md
+- id: I-01wh
+  title: Create a Databricks account on each cloud and hold its credentials
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  owner: human
+  depends_on:
+  - I-01wa
+  decisions:
+  - D-26
+  deliverables:
+  - docs/runbooks/databricks-accounts.md
+  acceptance:
+  - A person has made a Databricks account on AWS and one on Azure, owned by the project owner, and has put each account's id, its account-level credential and the owner's email address in the infra-apply environment as secrets, never in a variable file.
+  - The runbook says how to do this on one's own clouds, which secrets to set, and how to rotate the credential.
+  notes: Human only. No agent makes an account or reads its credential. Without it I-01wg cannot apply a Lakebase cell.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-01wi
+  title: Make the workspace-aws layer
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01wc
+  - I-01wa
+  - S-08
+  decisions:
+  - D-26
+  deliverables:
+  - infra/envs/uk/workspace-aws
+  - infra/envs/uk/lifecycle.json
+  - tests/test_workspace_layer.py
+  acceptance:
+  - A layer named workspace-aws in infra/envs/uk is a root configuration with its own state, a Databricks provider for the account console and an account id variable, and one call to the AWS workspace module. It reads the other layers it needs from their state, not from variables. It has the layer files every layer has, including disposable.tf and environment.tf.
+  - The name is exactly workspace-aws, because scripts/databricks_credential.py gives the Databricks credential to that name and to no other layer. A test fails if the two disagree.
+  - The Databricks credential is not a variable or a value in the layer. The owner's email address is a variable with no default, set from a TF_VAR secret, and no address is in the layer.
+  - The layer is listed in infra/envs/uk/lifecycle.json after the layers it reads and before cells, and the lifecycle tests still pass. Nothing is applied.
+  notes: Split out of I-01wc on 2026-12-03. It reads the endpoint ids that uk/private-access outputs, which it makes only when its databricks_private_link variable is true, so the lifecycle must set that. infra-environment cannot apply it until S-09 is done, so a person applies it through infra-apply first.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
+- id: I-01wj
+  title: Make the workspace-azure layer
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01wd
+  - I-01wa
+  - S-08
+  decisions:
+  - D-26
+  deliverables:
+  - infra/envs/uk/workspace-azure
+  - infra/envs/uk/lifecycle.json
+  - tests/test_workspace_layer.py
+  acceptance:
+  - A layer named workspace-azure in infra/envs/uk is a root configuration with its own state, a Databricks provider for the account console and an account id variable, and one call to the Azure workspace module. It reads the other layers it needs from their state, not from variables. It has the layer files every layer has, including disposable.tf and environment.tf.
+  - The name is exactly workspace-azure, because scripts/databricks_credential.py gives the Databricks credential to that name and to no other layer. A test fails if the two disagree.
+  - The Databricks credential is not a variable or a value in the layer. The owner's email address is a variable with no default, set from a TF_VAR secret, and no address is in the layer.
+  - The layer is listed in infra/envs/uk/lifecycle.json after the layers it reads and before cells, and the lifecycle tests still pass. Nothing is applied.
+  notes: Split out of I-01wc and I-01wd on 2026-12-03. It reads the workspace network that the Azure workspace module makes. infra-environment cannot apply it until S-09 is done.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/infrastructure.md
+- id: I-01wg
+  title: Apply the UK environment and retire the Europe proving cells
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  owner: human
+  depends_on:
+  - I-01wa
+  - I-01wfe
+  - I-01wh
+  - I-01wi
+  - I-01wj
+  deliverables:
+  - docs/runbooks/troubleshooting.md
+  acceptance:
+  - A person has applied the uk layers through the credentialed workflows, the AWS cell serves in London, and a person has destroyed the europe layers and their state.
+  - The runbook says how to set up the new account-level credential and how to retire an old environment.
+  notes: Human only. No agent applies or destroys anything.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-04a
+  title: Describe an environment's whole lifecycle in one committed file
+  phase: P1
+  workstream: I
+  size: S
+  status: done
+  depends_on:
+  - I-01vb
+  decisions:
+  - D-27
+  deliverables:
+  - infra/envs/uk/lifecycle.json
+  - infra/envs/README.md
+  - tests/test_environment_lifecycle.py
+  acceptance:
+  - A file for each environment lists its layers in apply order, the steps that are not OpenTofu (publish the etcd image, publish the postgres image, publish the API image, the one-off role step, the migration), where each one goes in the order, and whether the environment is disposable. Destroy order is the reverse, and the file does not repeat it.
+  - A test fails if a layer directory is missing from the file, if a layer is listed that does not exist, or if a layer reads another layer's state that the file puts after it.
+  - A test fails if the order differs from the one in infra/envs/README.md or docs/infrastructure.md, so that the three cannot drift.
+  - Nothing is applied and no workflow changes.
+  notes: The one list that the Up and Down workflows read. Also the place to see every manual step a new environment still needs.
+  refs:
+  - infra/envs/README.md
+  - docs/infrastructure.md
+- id: I-04b
+  title: Make every layer of a disposable environment destroyable and re-creatable at once
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-04a
+  deliverables:
+  - infra/modules
+  - infra/envs
+  - tests/test_environment_teardown.py
+  acceptance:
+  - For an environment marked disposable, no module keeps a name for later after destroy. AWS secrets have no recovery window (they use 7 days today, in postgres aws-self-hosted, api aws and control-plane aws-members), Azure vaults are purged or have no purge protection, and key deletion waits are the shortest the cloud allows. A test fails if a disposable environment sets any of these to a longer wait.
+  - For an environment that is not disposable, the same settings keep their protection, shown by a test. Deletion protection on managed databases and Lakebase projects follows the same flag, so one setting turns it off and no manual apply is needed first.
+  - Registries, buckets and anything that holds data are made to empty on destroy only when disposable, shown by a test.
+  - A test plans a destroy of every layer from the modules' inputs and checks that no resource is left with a name that a second create would collide with.
+  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is applied.
+  notes: Today infra/envs/README.md says to set deletion_protection to false, apply, and then destroy, and AWS secrets hold their names for 7 days. Both stop a quick redeploy. Weakening a protection is allowed only for a disposable environment, so a person reviews it.
+  refs:
+  - infra/envs/README.md
+  - docs/infrastructure.md
+- id: I-04c
+  title: Stand up a whole environment with one dispatch
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-04a
+  - S-07
+  decisions:
+  - D-27
+  deliverables:
+  - .github/workflows/infra-environment.yml
+  - docs/credentialed-workflows.md
+  - tests/test_infra_environment_workflow.py
+  acceptance:
+  - The Up action runs each layer in the lifecycle file's order with the same guards as infra-apply: dispatch from main by the owner only, never a pull request, output to the private plan store, counts and a fingerprint only in the log, one run at a time for an environment.
+  - A person approves once, after reading the layer list. Up stops at the first failed layer, at any plan that destroys or replaces a resource, and at an image whose digest is not yet in images.json on main, saying which one, shown by tests on the workflow text.
+  - Up can resume: run again, it plans each layer, skips the ones with no changes and carries on from the first that has.
+  - A test fails if a step prints a plan, an identifier or an output, and if the workflow can be reached by an event other than dispatch.
+  notes: Edits a workflow that holds credentials, so a person must review it and no agent merges it or dispatches it. Nothing is applied.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-04d
+  title: Tear down a whole disposable environment with one dispatch
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-04b
+  - I-04c
+  decisions:
+  - D-27
+  deliverables:
+  - .github/workflows/infra-environment.yml
+  - docs/credentialed-workflows.md
+  - tests/test_infra_environment_workflow.py
+  acceptance:
+  - The Down action runs the layers in reverse order, and refuses an environment that the lifecycle file does not mark disposable, shown by a test.
+  - It needs the person to type the environment's name, and the approval of the infra-apply environment, before it destroys anything, shown by tests on the workflow text.
+  - It stops at the first failure and can be run again to carry on, and its log holds counts only.
+  - A test fails if Down can run against an environment whose lifecycle file lists no layers, or against more than one environment in a run.
+  notes: Edits a workflow that holds credentials. Only a person dispatches it. No agent runs it or any destroy.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-04e
+  title: Check that nothing is left after an environment is torn down
+  phase: P1
+  workstream: I
+  size: S
+  status: done
+  depends_on:
+  - I-04d
+  deliverables:
+  - .github/workflows/infra-environment.yml
+  - scripts/count_leftovers.py
+  - tests/test_count_leftovers.py
+  acceptance:
+  - After Down, a read-only step counts the resources in each cloud that carry the environment's tag, and fails if any remain, printing counts and cloud names only, never identifiers.
+  - The counting script is tested with recorded, made-up listings, and a test fails if it prints an identifier or a name.
+  - The step uses the plan job's read-only roles, never the apply role.
+  notes: VPN gateways and private endpoints cost money while they exist, so a leftover is worth seeing. Needs a person's review because it edits the workflow.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-04f
+  title: Write the runbook for a fresh environment, and for trashing one
+  phase: P1
+  workstream: I
+  size: S
+  status: done
+  depends_on:
+  - I-04c
+  - I-04d
+  deliverables:
+  - docs/runbooks/environment-lifecycle.md
+  - tests/test_runbooks.py
+  acceptance:
+  - The runbook lists what is done once for an account (the roles, the Entra group, the secrets of the GitHub environment) and what is done for each environment, which is the Up dispatch, the approvals, the pull request for any new image digest, and the short checks.
+  - A test fails if the runbook names a workflow input, a layer or a script that does not exist, or if it says to run a command that changes a cloud account.
+  - It ends with how to trash the environment and how to check nothing is left.
+  refs:
+  - docs/infrastructure.md
+  - docs/runbooks/troubleshooting.md
+- id: I-01ve
+  title: Bring the managed cells runbook up to date for Azure and Google Cloud
+  phase: P1
+  workstream: I
+  size: S
+  status: done
+  depends_on:
+  - I-01vd
+  - K-24bd
+  - K-24cb
+  - K-24gb
+  - K-24i
+  decisions: []
+  deliverables:
+  - docs/runbooks/moving-to-managed-cells.md
+  - tests/test_moving_to_managed_cells_runbook.py
+  acceptance:
+  - The runbook no longer says an Azure or Google Cloud managed run stops, and gives the steps that differ for each of those clouds, with the settings and files they use.
+  - Its test holds each added step to a setting, file or count that exists.
+  notes: Split off from I-01vd. The page says what differs for each cloud. It also says that only AWS has the unit that runs the role step from inside the network, so only AWS can be moved from start to finish. K-24cd adds that unit for the other two and will change the page again.
+  refs:
+  - docs/runbooks/rotating-credentials.md
+  - docs/runbooks/applying-the-ledger-schema.md
 - id: K-25
   title: Apply the ledger schema to a deployed cell from its API machine
   phase: P1
@@ -1514,7 +2588,7 @@ tasks:
   deliverables:
   - crates/api
   - infra/modules/api-boot
-  - infra/envs/europe/api
+  - infra/envs/uk/api
   - tests/test_api_migration_step.py
   - docs/runbooks/applying-the-ledger-schema.md
   acceptance:
@@ -1564,7 +2638,7 @@ tasks:
   - D-22
   deliverables:
   - infra/modules/api-front-aws
-  - infra/envs/europe/api
+  - infra/envs/uk/api
   - tests/test_api_front_aws.py
   acceptance:
   - An internet-facing application load balancer in the edge subnets takes HTTPS on port 443 only, with a certificate from AWS Certificate Manager for a name the person gives, no port 80 listener, and
@@ -1722,31 +2796,445 @@ tasks:
   - A browser test against a running API with real Postgres covers a transfer and its repeat, in the integration job.
   refs:
   - docs/api-design.md
-- id: K-19d
-  title: Make each cell's application role in the node agent
+- id: K-27
+  title: List the accounts a person can see
   phase: P1
   workstream: K
   size: M
+  status: done
+  depends_on:
+  - K-12
+  deliverables:
+  - crates/api
+  - docs/conformance.md
+  - docs/api-design.md
+  - api
+  acceptance:
+  - GET /v1/accounts returns the accounts of the caller's tenant, taken from the token, with product, home cell, status, currency and the freshness headers, and never personal data.
+  - The list pages by an opaque cursor and never by offset, so a page does not skip or repeat an account while new accounts arrive, shown by a test that opens accounts between two pages.
+  - A caller never sees an account of another tenant, shown by a test with two tenants against real Postgres.
+  - The Python reference models no tenants, currencies or products, so it has no list to compare with. The Rust answers are shown by tests against real Postgres instead, and docs/conformance.md says why this read has no Python pair.
+  - The OpenAPI document and docs/api-design.md describe the route, and the OpenAPI test passes.
+  notes: Supports the Overview and Accounts screens, which have no way to list accounts today. Read-only, so it adds no write path.
+  refs:
+  - docs/api-design.md#reads
+- id: K-28
+  title: Read an account's entries and a journal
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-12
+  deliverables:
+  - crates/api
+  - docs/conformance.md
+  - docs/api-design.md
+  - api
+  acceptance:
+  - GET /v1/accounts/{id}/entries returns entries in (epoch, sequence) order with a cursor, filtered by posting time, and GET /v1/journals/{id} returns a journal's entries and command, both with the freshness headers.
+  - A page never skips or repeats an entry across a failover, shown by a test against three real Postgres nodes.
+  - Neither route returns personal data, and a caller of another tenant gets the same answer as for an account that does not exist.
+  - The Python reference keeps entries by transfer with no tenants, journals, commands or posting dates, so these reads have no Python pair. The Rust answers are shown by tests against real Postgres instead, and docs/conformance.md says why.
+  - The OpenAPI document and docs/api-design.md describe both routes.
+  notes: Supports the Activity screen and the receipt. Transfers made from another cell appear here once replicated, with the home cell named.
+  refs:
+  - docs/api-design.md#reads
+- id: K-29
+  title: Say whether a transfer was new or a repeat, and what a cell's status holds
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-12
+  deliverables:
+  - crates/api
+  - docs/api-design.md
+  - api
+  acceptance:
+  - A transfer response says whether it wrote a new journal or was a repeat of an earlier one with the same key, and carries the journal id and the cell's watermark, shown by a test that sends the same transfer twice.
+  - The cell status says whether the cell is ready, how many leases it holds of how many, and the cell's name, with no address or secret.
+  - If either is already true as written, the task adds only the test that proves it and changes nothing else.
+  - The OpenAPI document describes the fields.
+  notes: Supports the Overview, Move money and Activity screens. The mockups assume these fields; this task checks the assumption before any screen relies on it.
+  refs:
+  - docs/api-design.md
+- id: K-30
+  title: Pay another bank through a settlement account and a simulated rail
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-27
+  - K-29
+  decisions:
+  - D-33
+  deliverables:
+  - crates/ledger-core
+  - crates/api
+  - docs/conformance.md
+  - docs/api-design.md
+  - api
+  acceptance:
+  - A settlement account kind exists, and a payment moves value from the paying account to the cell's settlement account in one journal, held as the design says, with an opaque payment reference such as pay_ and the idempotency rule of a transfer.
+  - A rail trait sends the payment and reports a state. The kernel ships an in-memory simulator that settles or returns a payment on request, and no real rail.
+  - The payee's sort code and account number reach the rail and are never in the ledger, the payment record, a log or an error, shown by a test that searches all four for a known value.
+  - A returned payment adds a new reversing journal and changes no existing entry, shown by a test on the entries.
+  - Paying with too little available balance is refused in plain words and writes nothing, shown against real Postgres.
+  - The Python reference has no payments, settlement accounts or tenants, so this has no Python pair. The Rust behaviour is shown by tests against three real Postgres nodes, and docs/conformance.md says so.
+  notes: Built behind the trait with the proposed default until D-33 is decided. A real rail is the private add-on's work and implements the same trait.
+  refs:
+  - docs/api-design.md#command-catalogue
+- id: K-31
+  title: Read a payment's state and drive the simulator
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-30
+  decisions:
+  - D-33
+  deliverables:
+  - crates/api
+  - docs/conformance.md
+  - docs/api-design.md
+  - api
+  acceptance:
+  - GET /v1/payments/{id} and a list of the caller's payments return the reference, amount, currency, state, journal ids and the freshness headers, and never the payee's bank details.
+  - In a cell started in simulator mode, a person can ask the simulator to settle or return a payment, and a cell not in that mode refuses and says so, shown by a test of each.
+  - The states move only held, sent, then settled or returned, and any other move is refused, shown by a test of every pair.
+  - The Python reference has no payments, so this has no Python pair. The Rust behaviour is shown by tests against real Postgres, and docs/conformance.md says so.
+  notes: Supports the status line on Pay another bank. The simulator controls never exist in a cell started without the mode.
+  refs:
+  - docs/api-design.md
+- id: K-32
+  title: Decode percent signs in query values
+  phase: P1
+  workstream: K
+  size: S
   status: todo
+  depends_on:
+  - K-28
+  deliverables:
+  - crates/api
+  - docs/api-design.md
+  acceptance:
+  - A query value on the list and entries routes is percent-decoded before it is checked, so posted_from=2026-12-09T14%3A30%3A00Z is read the same as posted_from=2026-12-09T14:30:00Z, shown by a test against each route.
+  - A malformed escape, a decoded value that is not valid UTF-8 and a decoded control character are each refused with 400, and a test shows each.
+  - The cursor is still opaque and still refused if it was altered.
+  - docs/api-design.md says query values are percent-decoded.
+  notes: Found while building the Overview screen, which sends the time unencoded to work around it. Once this lands the page can encode it like any client.
+  refs:
+  - docs/api-design.md#reads
+- id: UI-04
+  title: Give the page a shell, themes and shared money formatting
+  phase: P1
+  workstream: U
+  size: M
+  status: done
+  depends_on:
+  - UI-03
+  - K-07
+  decisions:
+  - D-20
+  - D-32
+  deliverables:
+  - ui
+  - crates/api
+  - scripts/ui_a11y
+  - ui/README.md
+  acceptance:
+  - The page has a side menu with Overview, Accounts, Move money, Activity, Pay a bank, Products, Payees and Get started, a header that names the cell and says whether it is ready, and a sign-out control.
+  - Light and dark themes follow the person's system setting and can be switched in the page, with one accent colour, rounded cards and tabular numerals for money.
+  - One function makes every amount from an integer and the currency's exponent with integer arithmetic only, as D-32 proposes, and unit tests cover several exponents, zero, the largest amount and a negative balance. No floating point is used for an amount anywhere in ui/.
+  - Every new file is compiled into the binary and listed in the content security policy test, which still allows only the page's own files, no framing and no caching.
+  - The accessibility check covers every screen shell in both themes, and the keyboard walk reaches the menu, the header controls and sign-out.
+  notes: Pages that follow depend on this one. Screens stay plain HTML, CSS and JavaScript with no framework and no build step, as D-20 proposes.
+  refs:
+  - docs/api-design.md
+- id: UI-05
+  title: Accounts screen
+  phase: P1
+  workstream: U
+  size: S
+  status: done
+  depends_on:
+  - UI-04
+  - K-27
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  acceptance:
+  - The screen lists the person's accounts as cards with the account id, currency, status, and posted, held, overdraft and available amounts, and a person can look one up by id and copy an id.
+  - An empty list invites the person to open an account, and every failure is said in plain words with no server identifier repeated.
+  - The accessibility check covers the list, the empty state, a lookup that finds nothing and a failed read, in both themes.
+  - A browser test against a running API with real Postgres opens two accounts and sees both in the list.
+  refs:
+  - docs/api-design.md
+- id: UI-06
+  title: Overview screen
+  phase: P1
+  workstream: U
+  size: S
+  status: done
+  depends_on:
+  - UI-05
+  - K-28
+  - K-29
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  acceptance:
+  - The screen shows the cell's state and leases, the number of accounts, the person's accounts with available amounts, and the latest transfers with a link to all of them.
+  - Anything the API does not supply is left out, not estimated, and a test shows the page against a cell that supplies none of the optional fields.
+  - The accessibility check covers a loaded, empty and failed overview in both themes.
+  - A browser test with real Postgres shows the numbers change after a transfer.
+  refs:
+  - docs/api-design.md
+- id: UI-07
+  title: Move money inside the ledger, with a review step and a receipt
+  phase: P1
+  workstream: U
+  size: M
+  status: done
+  depends_on:
+  - UI-04
+  - K-29
+  decisions:
+  - D-20
+  - D-32
+  deliverables:
+  - ui
+  acceptance:
+  - A transfer has three steps: details, a review that shows from, to, amount and the request key the page made, and a receipt with the journal, whether it was new or a repeat, and the cell's watermark.
+  - Going back from the review keeps what was typed, and sending the same details again with the same key is shown as a repeat that wrote nothing.
+  - An amount is typed in the currency's usual units, turned into an integer without floating point, and one that does not fit the currency is refused before it is sent, with a test of the edge cases.
+  - The accessibility check covers all three steps and each failure, in both themes, and the focus moves to the step heading on each change.
+  - The browser test from UI-03 still passes and covers the review step and the repeat.
+  notes: Replaces the single form from UI-03.
+  refs:
+  - docs/api-design.md
+- id: UI-08
+  title: Activity screen
+  phase: P1
+  workstream: U
+  size: S
+  status: done
+  depends_on:
+  - UI-07
+  - K-28
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  acceptance:
+  - The screen lists transfers and payments newest first as a timeline, marks a repeat as a repeat, names a transfer that came from another cell, and loads more with the cursor.
+  - Opening a row shows the journal's entries and the freshness of the read.
+  - The accessibility check covers an empty timeline, a full page, a repeat and a failed read, in both themes.
+  - A browser test with real Postgres makes a transfer and its repeat and finds both on the screen.
+  refs:
+  - docs/api-design.md
+- id: UI-09
+  title: First-run walkthrough
+  phase: P1
+  workstream: U
+  size: S
+  status: done
+  depends_on:
+  - UI-07
+  - UI-05
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  acceptance:
+  - A person who has no accounts is offered a walkthrough that opens two test accounts, the first with an overdraft so it can pay with nothing in it, sends one transfer, and offers to send it again to show a repeat writes nothing.
+  - Each step shows what it did and can be skipped, and running the walkthrough twice makes new accounts and does not touch any other.
+  - It makes no request other than the ones the screens already make.
+  - The accessibility check covers every step in both themes, and a browser test with real Postgres runs it through to the repeat.
+  refs:
+  - docs/api-design.md
+- id: UI-10
+  title: Pay another bank screen
+  phase: P1
+  workstream: U
+  size: M
+  status: done
+  depends_on:
+  - UI-07
+  - K-30
+  - K-31
+  decisions:
+  - D-33
+  deliverables:
+  - ui
+  acceptance:
+  - A person chooses inside this ledger or another bank, enters sort code, account number, amount and currency, reviews, and sends, and sees the reference and a state line of held, sent, settled or returned.
+  - The screen says in its header and on the form that the rail is simulated and no real money moves, and it shows the controls to settle or return only when the cell is in simulator mode.
+  - The bank details are held in page variables for that payment only, and a test searches storage, the address, the log and the response for a known sort code and finds none.
+  - The accessibility check covers every step and state, including returned, in both themes.
+  - A browser test with real Postgres sends a payment, settles it, sends another and returns it, and checks the balances.
+  notes: Built against the in-memory simulator. If D-33 is decided differently the screen changes only where it names the states.
+  refs:
+  - docs/api-design.md
+- id: UI-11
+  title: Products screen
+  phase: P1
+  workstream: U
+  size: S
+  status: done
+  depends_on:
+  - UI-05
+  - K-30
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  - docs
+  acceptance:
+  - The screen lists the account types the kernel supports, which are a plain account, an account with an overdraft, a settlement account and an account in another currency, each with a short description and an Open button that opens the opening form with that type chosen.
+  - It names no interest, fee, card or loan, and a test on the screen's text fails if one appears, so the add-on's products stay out of this repository.
+  - The list matches what the API accepts, shown by a test that opens one account of each type.
+  - The accessibility check covers the list and the opening form in both themes.
+  notes: The list is written in the page from the design, not fetched, because the kernel has no route that lists account types.
+  refs:
+  - docs/api-design.md
+- id: UI-12
+  title: Payees and limits screen, kept in the page
+  phase: P1
+  workstream: U
+  size: S
+  status: done
+  depends_on:
+  - UI-10
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  acceptance:
+  - A person can add, pay and remove saved payees, and set a limit for one payment and for the day, all held in page variables and gone when the person signs out or reloads, with the page saying so.
+  - The page refuses a payment over a limit before sending, and says in words that the limit is a guard rail and the kernel does not enforce it.
+  - Payee details are shown masked, and a test shows no payee is in storage, the address or any request except the payment itself.
+  - The accessibility check covers the list, the form, a limit refusal and an empty list in both themes.
+  refs:
+  - docs/api-design.md
+- id: UI-13
+  title: Check every screen end to end, and update the README
+  phase: P1
+  workstream: U
+  size: S
+  status: done
+  depends_on:
+  - UI-06
+  - UI-08
+  - UI-09
+  - UI-10
+  - UI-11
+  - UI-12
+  decisions:
+  - D-20
+  deliverables:
+  - scripts/ui_a11y
+  - .github/workflows/ui.yml
+  - ui/README.md
+  - docs
+  acceptance:
+  - One browser journey against a running API with real Postgres signs in, runs the walkthrough, makes a transfer and a payment, settles it, and visits every screen, in the integration job.
+  - The accessibility check covers every screen in every state in both themes and fails on any violation, and a keyboard-only walk reaches every control.
+  - ui/README.md describes each screen, what it needs from the API and what it deliberately leaves out, and docs name the page's limits.
+  - Editing the workflow, if it needs an edit, is in a pull request of its own labelled needs-human.
+  notes: The closing check for workstream U.
+  refs:
+  - docs/api-design.md
+- id: K-19da
+  title: Let the node agent set one entry of a cell's API secret
+  phase: P1
+  workstream: K
+  size: M
+  status: done
   depends_on:
   - K-19b
   decisions:
   - D-19
   deliverables:
   - crates/node-agent
-  - images/postgres
-  - docs/runbooks/rotating-credentials.md
   acceptance:
-  - On first start the primary makes a role that can use only the ledger's own schema, with a generated
-    password, and writes its connection string into the API secret's db.conn, with a test against a real
-    node.
-  - The administrator's credential is no longer read by a run or a person, and a test fails if the run
-    still asks for it.
-  - A node that cannot write the API secret stops before it makes the role.
-  notes: Needs the machine's identity to write one API secret entry, and a new node image, which a person
-    publishes. Edits the image and a role, so it needs a person's review.
+  - The agent can read a cell's API secret, change one entry (db.conn) and write it back as a new version with every other entry as it was, in each cloud and in the file store, shown by tests with a fake HTTP service and with files.
+  - The agent has a check that it can write that secret, by writing back what it read, and a store that refuses gives an error that names no secret value, shown by a test. K-19db runs the check before it makes the role.
+  - It never prints or logs an entry's value.
+  notes: Split from K-19d, which was too wide to review as one change. It reads and writes the whole secret as one JSON object, as the rotation run does (crates/pki/src/store.rs). A write by the agent and a write by a run at the same moment could lose one entry, so the agent reads again after it writes and fails if its entry is not there.
   refs:
   - images/postgres/README.md
+- id: K-19db
+  title: Make each cell's application role on the primary's first start
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-19da
+  decisions:
+  - D-19
+  deliverables:
+  - crates/node-agent
+  - images/postgres
+  acceptance:
+  - On first start the primary makes a role that can use only the ledger's own schema, with a generated password, and writes its connection string into the API secret's db.conn, with a test against a real node.
+  - A node that cannot write the API secret stops before it makes the role.
+  - The password is made by the agent, kept only in the API secret, and never printed, logged or written to the administrator's secret.
+  notes: Split from K-19d. Needs the address the API uses to reach the cell's database, as a new configuration field, because the primary's own address is not always that one. Edits the image and a role, so it needs a person's review. A person publishes the new node image.
+  refs:
+  - images/postgres/README.md
+- id: K-19dc
+  title: Let each self-hosted node's identity write one API secret in its own cloud
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-19da
+  decisions:
+  - D-19
+  deliverables:
+  - infra/modules/postgres
+  - infra/modules/api
+  - infra/envs/uk/api
+  - tests/test_node_api_secret.py
+  acceptance:
+  - A self-hosted cell's database machines may read and write that cell's API secret and no other, shown by a test of each cloud's module.
+  - A managed cell's modules give no such right.
+  - The node configuration names the API secret, and a test shows that it is the cell's own.
+  notes: Split from K-19d. It widens a machine identity in three clouds, so it needs a person's review.
+  refs:
+  - docs/credentialed-workflows.md
+- id: K-19dd
+  title: Stop the credentials run reading the administrator's credential
+  phase: P1
+  workstream: K
+  size: S
+  status: done
+  depends_on:
+  - K-19db
+  - K-19dc
+  decisions:
+  - D-19
+  deliverables:
+  - crates/pki
+  - scripts/rotation_manifest.py
+  - docs/runbooks/rotating-credentials.md
+  - docs/credentialed-workflows.md
+  acceptance:
+  - The administrator's credential is no longer read by a run or a person, and a test fails if the run still asks for it.
+  - The run's right to read each cell's administrator secret is removed, shown by a test of the identities module.
+  - A proving run still fills tokens.json, and the runbook says db.conn now comes from the node agent.
+  notes: Split from K-19d, and the last part, so it holds the original's place in the graph. It removes a right from the run's identity, so it needs a person's review. It removes the proving copy of the administrator credential (AdministratorCopy).
+  refs:
+  - docs/runbooks/rotating-credentials.md
 - id: T-03
   title: Randomised fault testing
   phase: P1
@@ -2138,10 +3626,10 @@ tasks:
   - I-01m
   - I-01b
   deliverables:
-  - infra/envs/europe
+  - infra/envs/uk
   - infra/envs/README.md
   acceptance:
-  - infra/envs/europe holds deployment.json naming the europe geo and a networks layer at infra/envs/europe/network,
+  - infra/envs/uk holds deployment.json naming the europe geo and a networks layer at infra/envs/uk/network,
     a root configuration with an empty S3 backend block (the infra-apply workflow supplies the settings
     and the state path europe/network), that builds the regions, address plan and the three networks.
   - The root takes its regions only from the regions module, and sets every input the modules take. Nothing
@@ -2165,9 +3653,9 @@ tasks:
   - I-01oa
   - I-01c
   deliverables:
-  - infra/envs/europe
+  - infra/envs/uk
   acceptance:
-  - infra/envs/europe/private-access and infra/envs/europe/interconnect are root configurations with their
+  - infra/envs/uk/private-access and infra/envs/uk/interconnect are root configurations with their
     own state, reading the networks layer's outputs from its state.
   - The tunnels' pre-shared keys come from a variable with no default, so they reach the run as a TF_VAR_
     secret. No secret is in the repository or in any .tfvars file.
@@ -2188,7 +3676,7 @@ tasks:
   - I-01ob
   deliverables:
   - .github/workflows/infra-apply.yml
-  - infra/envs/europe/private-access
+  - infra/envs/uk/private-access
   - docs/credentialed-workflows.md
   acceptance:
   - The Azure Key Vault from I-01ob keeps its private endpoint and no public access for machines, but
@@ -2217,10 +3705,10 @@ tasks:
   - I-01e
   - I-01kc
   deliverables:
-  - infra/envs/europe/control-plane
+  - infra/envs/uk/control-plane
   - infra/envs/README.md
   acceptance:
-  - infra/envs/europe/control-plane is a root configuration with its own state and an empty S3 backend
+  - infra/envs/uk/control-plane is a root configuration with its own state and an empty S3 backend
     block, reading the networks and private access layers from state.
   - It makes what the control plane module takes but does not make: the AWS KMS key and ECR repository,
       the Azure disk encryption set (with its Key Vault key and the role it needs), and the Google Cloud
@@ -2243,10 +3731,10 @@ tasks:
   depends_on:
   - I-01ocb
   deliverables:
-  - infra/envs/europe/cell-first
+  - infra/envs/uk/cell-first
   - infra/envs/README.md
   acceptance:
-  - infra/envs/europe/cell-<name> is a root configuration with its own state, reading the earlier layers
+  - infra/envs/uk/cell-<name> is a root configuration with its own state, reading the earlier layers
     from state, for the first tenant (a ten_ id a person gives).
   - The tenant's own encryption keys on each cloud, its registries or repositories, and the cell administrator
     identities are made. The Postgres image digests are variables with no default. A cell never uses another
@@ -2267,7 +3755,7 @@ tasks:
   - I-01ocb
   deliverables:
   - infra/images.json
-  - infra/envs/europe/control-plane
+  - infra/envs/uk/control-plane
   - tests/test_images_manifest.py
   - docs/credentialed-workflows.md
   acceptance:
@@ -2298,11 +3786,11 @@ tasks:
   depends_on:
   - I-01p
   deliverables:
-  - infra/envs/europe/registries
-  - infra/envs/europe/control-plane
+  - infra/envs/uk/registries
+  - infra/envs/uk/control-plane
   - infra/envs/README.md
   acceptance:
-  - infra/envs/europe/registries is a root configuration with its own state that makes the etcd repository
+  - infra/envs/uk/registries is a root configuration with its own state that makes the etcd repository
     in each cloud (ECR, the Azure registry's repository path and Artifact Registry) with immutable tags,
     so the image can be published before the control plane layer is applied.
   - The control plane layer reads the repositories from that layer's state and no longer makes them. The
@@ -2340,33 +3828,128 @@ tasks:
     lists the push roles each identity needs.
   refs:
   - docs/credentialed-workflows.md
-- id: I-01s
-  title: Import Flatcar into each cloud from a pinned release
+- id: I-01sa
+  title: Keep the pinned Flatcar release as GitHub Release assets
   phase: P1
   workstream: I
-  size: L
-  status: todo
+  size: M
+  status: done
   depends_on:
   - I-01r
   deliverables:
   - .github/workflows/publish-images.yml
-  - infra/envs/europe/registries
   - infra/images.json
+  - tests/test_publish_images_workflow.py
   - docs/credentialed-workflows.md
+  - docs/runbooks/pinning-flatcar.md
+  - tests/test_images_manifest.py
   acceptance:
-  - infra/images.json gains the download link and sha256 checksum of each Flatcar file for the pinned
-    release (a test checks their form). The release is downloaded, checked against those checksums and
-    kept as GitHub Release assets, one release for each Flatcar version.
-  - The workflow imports it into each cloud as that cloud's own image (a snapshot and AMI on AWS, a managed
-    image on Azure, a Compute Engine image on Google Cloud) and the layers use those images instead of
-    the public ones. The buckets and storage account it needs are made by OpenTofu, and any extra roles
-    are listed in the docs.
-  - A needs-human pull request, and tests of the workflow's safety properties. Nothing is applied by an
-    agent.
-  notes: Size L means split first. When it starts, split it into one part for each cloud, with the release
-    assets first.
+  - infra/images.json gains the download link of each Flatcar file for the pinned release (AWS, Azure and Google Cloud), with a place for its sha256 checksum, and a test checks their form and that a checksum, once there, is a real one. A person pins the checksums in I-01sae, because an agent cannot reach the release server.
+  - A job in the publish workflow (the image `flatcar`) downloads each file, checks it against its pinned checksum, stops if one is missing, and keeps it as an asset of a GitHub Release, one release for each Flatcar version. It stops if a checksum differs, and it never replaces an asset that is already there.
+  - A needs-human pull request, and tests of the job's safety properties (no cloud credential in the job, pinned actions, checksum checked before upload). Nothing is applied by an agent.
+  notes: Split from I-01s, which was too wide to review as one change. The release assets come first because each cloud's import reads from them. This job needs no cloud account, only the workflow's own token to write the release.
   refs:
   - docs/credentialed-workflows.md
+- id: I-01sae
+  title: Pin the checksums of the Flatcar files
+  phase: P1
+  workstream: I
+  size: S
+  status: done
+  owner: human
+  depends_on:
+  - I-01sa
+  deliverables:
+  - infra/images.json
+  acceptance:
+  - A person has downloaded each of the three Flatcar files for the pinned release, checked its signature, and pinned its sha256 in infra/images.json, as docs/runbooks/pinning-flatcar.md says. The pull request says how each was checked.
+  - A person has run publish-images with the image flatcar, and the release flatcar-<version> holds the three files. A second run says each is already kept and matches.
+  notes: Split from I-01s. An agent cannot do this, because the release server refuses its requests, and it must never invent a checksum. The cloud imports (I-01sb to I-01sd) wait for it.
+  refs:
+  - docs/runbooks/pinning-flatcar.md
+
+- id: I-01sb
+  title: Import Flatcar into AWS as an AMI
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01sae
+  deliverables:
+  - .github/workflows/publish-images.yml
+  - infra/envs/uk/registries
+  - docs/credentialed-workflows.md
+  - tests/test_publish_images_workflow.py
+  acceptance:
+  - OpenTofu makes the bucket the import needs, in a UK region, with public access blocked and encryption on. The roles the import needs (the VM Import service role and the publishing identity's rights) are listed in the docs.
+  - The workflow imports the release asset as a snapshot and registers an AMI, and the AWS layers use that AMI instead of the public one.
+  - A needs-human pull request, and tests of the workflow's safety properties. Nothing is applied by an agent.
+  notes: Split from I-01s. Needs the release assets from I-01sa.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-01sc
+  title: Import Flatcar into Azure as a managed image
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01sae
+  deliverables:
+  - .github/workflows/publish-images.yml
+  - infra/envs/uk/registries
+  - docs/credentialed-workflows.md
+  - tests/test_publish_images_workflow.py
+  acceptance:
+  - OpenTofu makes the storage account the import needs, in a UK region, with public access off and encryption on. Any extra roles are listed in the docs.
+  - The workflow imports the release asset as a managed image, and the Azure layers use that image instead of the public one.
+  - A needs-human pull request, and tests of the workflow's safety properties. Nothing is applied by an agent.
+  notes: Split from I-01s. Needs the release assets from I-01sa.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-01sd
+  title: Import Flatcar into Google Cloud as a Compute Engine image
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01sae
+  deliverables:
+  - .github/workflows/publish-images.yml
+  - infra/envs/uk/registries
+  - docs/credentialed-workflows.md
+  - tests/test_publish_images_workflow.py
+  acceptance:
+  - OpenTofu makes the bucket the import needs, in a UK region, with uniform access and encryption on. Any extra roles are listed in the docs.
+  - The workflow imports the release asset as a Compute Engine image, and the Google Cloud layers use that image instead of the public one.
+  - A needs-human pull request, and tests of the workflow's safety properties. Nothing is applied by an agent.
+  notes: Split from I-01s. Needs the release assets from I-01sa.
+  refs:
+  - docs/credentialed-workflows.md
+- id: I-01se
+  title: Make the environment sequence import Flatcar before the layers that need it
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-01sd
+  deliverables:
+  - infra/envs/uk/lifecycle.json
+  - .github/workflows/infra-environment.yml
+  - docs/infrastructure.md
+  - tests/test_infra_environment_workflow.py
+  - tests/test_environment_lifecycle.py
+  acceptance:
+  - The environment's sequence has steps that run publish-images with flatcar, flatcar-aws, flatcar-azure and flatcar-gcp, after the registries layer and before control-plane.
+  - A run that reaches control-plane, api or cells without the AWS AMI, the Azure image or the Google Cloud image stops with a plain message that names the missing image and the step that makes it, and not with the cloud's own "not found" error.
+  - A needs-human pull request, because it edits a workflow. Nothing is applied by an agent.
+  notes: Follow-up from I-01sb, I-01sc and I-01sd. Each import is run by hand today, and the layers' plans stop with the cloud's own error if one was missed.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/runbooks/pinning-flatcar.md
 - id: I-01t
   title: Build and publish the Postgres node image to GitHub Container Registry
   phase: P1
@@ -2414,7 +3997,7 @@ tasks:
   - infra/images.json gains a postgres entry with the GitHub Container Registry address and the digest
     that I-01t printed (a test checks their form, and that no tag is used to select it).
   - publish-images also copies the Postgres image from that package, by digest, to the repository of each
-    cloud named in the outputs of the cell layer (infra/envs/europe/cell-first, postgres_repositories),
+    cloud named in the outputs of the cell layer (infra/envs/uk/cell-first, postgres_repositories),
     and fails unless every copy has the manifest's digest. Re-running it is safe.
   - The same safety rules as for etcd hold and are tested: environment approval, no stored key, the Azure
       registry opened for the run only.
@@ -2435,11 +4018,11 @@ tasks:
   - I-01u
   - I-01kb
   deliverables:
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - infra/modules/postgres
   - infra/envs/README.md
   acceptance:
-  - infra/envs/europe/cells is a root configuration with its own state, an empty S3 backend block and
+  - infra/envs/uk/cells is a root configuration with its own state, an empty S3 backend block and
     the first tenant's id written once, reading the networks, private access, registries and cell-first
     layers from state. It calls modules/postgres once for each cloud with provider_kind self_hosted, using
     the tenant's own key, repository and administrator from the cell-first layer's outputs and the node
@@ -2469,7 +4052,7 @@ tasks:
   depends_on:
   - I-01va
   deliverables:
-  - infra/envs/europe/cells
+  - infra/envs/uk/cells
   - infra/envs/README.md
   acceptance:
   - The cells layer can run each cloud's cell as the cloud's own managed PostgreSQL (RDS Multi-AZ cluster,
@@ -2484,36 +4067,12 @@ tasks:
   refs:
   - docs/credentialed-workflows.md
   - docs/infrastructure.md
-- id: I-01vc
-  title: Europe cells layer, Lakebase cell
-  phase: P1
-  workstream: I
-  size: M
-  status: todo
-  depends_on:
-  - I-01vb
-  deliverables:
-  - infra/envs/europe/cells
-  - infra/envs/README.md
-  acceptance:
-  - The cells layer can run a cell as Databricks Lakebase, taking the tenant's Databricks workspace administrator
-    application id, and the two statements the module cannot check (the workspace uses Private Link, and
-    a customer-managed key configuration is bound to it), as variables with no default.
-  - A test checks that Lakebase is refused unless both statements are true, and that no Databricks credential
-    is a variable or a value.
-  - tofu validate, tflint, the region guard and a test that every module input is set pass. Nothing is
-    applied.
-  notes: Part 3 of I-01v (split). Needs the tenant's Databricks workspace details from a person before
-    it can be applied; the layer can be built and validated without them.
-  refs:
-  - docs/credentialed-workflows.md
-  - docs/infrastructure.md
 - id: I-01l
   title: Root environment for the UK geo
   phase: P1
   workstream: I
   size: M
-  status: todo
+  status: done
   depends_on:
   - I-01e
   - I-01kc
@@ -2596,6 +4155,147 @@ tasks:
   - Promotion time is recorded and stays inside 15 seconds; the strong tier loses nothing.
   refs:
   - docs/conformance.md
+- id: K-26
+  title: Forward a command for an account the cell does not own to its home cell
+  phase: P1
+  workstream: K
+  size: M
+  status: done
+  depends_on:
+  - K-25
+  - C-02
+  decisions:
+  - D-30
+  deliverables:
+  - crates/api
+  - tests/test_forwarding.py
+  - docs/api-design.md
+  acceptance:
+  - A command, and a read that asks for consistency=home, that reaches a cell which is not the account's home is sent to the home cell and its reply is returned unchanged. The caller sees no 421. Shown by a test against two real Postgres nodes. The same behaviour across three clouds with etcd is shown by the drills in I-03 and I-05.
+  - The forwarded request keeps the tenant from the token, the idempotency key and the simulation hash. The same key sent to two cells commits once, and a changed body under the same key is refused as before. Shown by tests.
+  - Forwarding uses the internal listener with mutual TLS and a tenant never crosses to a cell it does not own, shown by tests.
+  - When the home cell does not answer, the reply is 503 home_unavailable, which the caller may retry with the same key. A cell that has no way to call the home answers as before, and never names the home of an account it has not confirmed is the caller's. A request is forwarded once and never again, so two cells cannot loop. Shown by tests. Queueing a command as accepted during a failover is not part of this task.
+  - A cell checks a token by itself, so sign-in and reads work with the other clouds down. Shown by a test.
+  notes: The design gives callers 421 and leaves them to resend. D-30 makes forwarding the default so a caller needs only one address. It adds a hop to a command, so I-02 measures it against the latency budget (D-14). It changes how requests cross tenants and cells, so it needs a person's review.
+  refs:
+  - docs/api-design.md
+  - docs/design.md
+- id: I-04
+  title: One health-checked public name for the API, answered at Cloudflare
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - K-26
+  decisions:
+  - D-30
+  deliverables:
+  - infra/modules/public-name
+  - infra/envs/uk/public-name
+  - docs/runbooks/public-name.md
+  - tests/test_public_name.py
+  acceptance:
+  - A module makes one name at Cloudflare that answers with the API addresses of the healthy cells, with a health check for each cell, set to DNS only. It makes nothing when the name is not set. Shown by tests of the module and the layer.
+  - A cell that fails its health check is left out of the answers, and the answers carry a short time to live so a failover shows within about that time. The time and the check are settings with safe defaults. Shown by tests.
+  - The Cloudflare token is held as a GitHub secret in the apply environment like any other credential, never in a variable file, state output or log. The layer is applied only through the credentialed workflows, shown by the existing guards on the workflows.
+  - The runbook says how to make the token, set the secrets, apply, check one cell down, and take the name away.
+  notes: A person sets the Cloudflare token and applies. The layer needs a person's review because it holds a credential and changes how the public reaches the kernel.
+  refs:
+  - docs/runbooks/exposing-the-api-in-aws.md
+  - docs/infrastructure.md
+- id: I-06a
+  title: A public address for the Google Cloud cell's API, read by the public name
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-04
+  decisions:
+  - D-30
+  deliverables:
+  - infra/modules
+  - infra/envs/uk/api
+  - infra/envs/uk/public-name
+  - docs/runbooks/public-name.md
+  acceptance:
+  - The Google Cloud cell has a public address for its API, behind an allow-list and a rate limit for each address, with the API told which ranges are the front's so each address keeps its own sign-in limit. It is off until a person sets a name. Shown by tests of the module and the layer.
+  - The public-name layer reads that address from the api layer's outputs, so none is typed by hand, and the name answers with every cell that has one. Shown by tests.
+  - The runbook says how to turn the front on and how to take it away.
+  notes: I-04 makes the public name but only the AWS cell has a public address today. This gives the second cloud one. The name cannot survive the loss of a cloud until I-06b gives the third one.
+  refs:
+  - docs/runbooks/exposing-the-api-in-aws.md
+  - docs/infrastructure.md
+- id: I-06b
+  title: A public address for the Azure cell's API, read by the public name
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-06a
+  decisions:
+  - D-30
+  - D-31
+  deliverables:
+  - infra/modules
+  - infra/envs/uk/api
+  - infra/envs/uk/public-name
+  - docs/runbooks/public-name.md
+  acceptance:
+  - The Azure cell has a public address for its API, behind an allow-list and a rate limit for each address, with the API told which ranges are the front's so each address keeps its own sign-in limit. It is off until a person sets a name. Shown by tests of the module and the layer.
+  - The public-name layer reads that address from the api layer's outputs, so none is typed by hand, and the name answers with all three cells. Shown by tests.
+  - The runbook says how to turn the front on and how to take it away.
+  notes: D-31 is decided. The front reads its certificate from a Key Vault secret, and I-06c fills and renews that secret. The front can be built and tested without a certificate in the vault.
+  refs:
+  - docs/runbooks/exposing-the-api-in-aws.md
+  - docs/infrastructure.md
+- id: I-06c
+  title: The Azure front's certificate is issued and renewed by a workflow
+  phase: P1
+  workstream: I
+  size: M
+  status: done
+  depends_on:
+  - I-06b
+  decisions:
+  - D-31
+  deliverables:
+  - .github/workflows/renew-certificate.yml
+  - docs/credentialed-workflows.md
+  - docs/runbooks/public-name.md
+  acceptance:
+  - A workflow run by a schedule and by dispatch asks a public certificate authority for the certificate for the public name, proves the name with a DNS record at Cloudflare, and writes the new version to the Key Vault secret the front reads, with no person in the loop. Shown by tests of the workflow and its script, and by a run with the authority's staging service recorded by a person.
+  - It renews well before the certificate ends, and a failed renewal is a failed run that a person sees. Shown by tests.
+  - Its Cloudflare token can edit DNS records in the one zone and nothing else, is a GitHub secret held only by this workflow, and neither it nor the certificate or its key is ever in a log, an output, a variable or state. Shown by tests.
+  - The runbook says how to set it up, how to run it by hand, and how to take it away.
+  notes: This is a credentialed workflow, so a person reviews it and approves its environment before it runs. It never uses the production authority until a person has seen a staging run work.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/runbooks/public-name.md
+- id: I-05
+  title: Prove the public name through the loss of a whole cloud
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  depends_on:
+  - I-04
+  - I-06b
+  - I-06c
+  - I-03
+  decisions:
+  - D-30
+  deliverables:
+  - .github/workflows/drill.yml
+  - docs/evidence/drills.md
+  acceptance:
+  - With each cloud stopped in turn, the public name still answers sign-in and reads from the remaining cells, and a command for an account homed elsewhere is forwarded or follows the failover rules. Shown by a drill run by a person and recorded in the evidence page, with times and no addresses or secrets.
+  - The time from the cloud stopping to the name leaving it out of its answers is recorded.
+  notes: Run with the failover drills in I-03.
+  refs:
+  - docs/conformance.md
 - id: GATE-1
   title: 'Gate 1: stable open kernel'
   phase: P1
@@ -2604,6 +4304,7 @@ tasks:
   size: S
   status: todo
   depends_on:
+  - I-05
   - T-03
   - I-02
   - I-03

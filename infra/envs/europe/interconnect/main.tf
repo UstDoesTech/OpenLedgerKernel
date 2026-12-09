@@ -7,17 +7,21 @@ locals {
 }
 
 module "regions" {
-  source = "../../../modules/regions"
+  source = "../../../frozen-europe/modules/regions"
   geo    = local.geo
 }
 
 module "address_plan" {
-  source = "../../../modules/address-plan"
+  source = "../../../frozen-europe/modules/address-plan"
   geo    = local.geo
 }
 
 provider "aws" {
   region = module.regions.aws[0]
+
+  default_tags {
+    tags = { ledger_environment = local.env_name }
+  }
 }
 
 provider "azurerm" {
@@ -31,6 +35,8 @@ provider "azurerm" {
 
 provider "google" {
   region = module.regions.gcp[0]
+
+  default_labels = { ledger_environment = local.env_name }
 }
 
 # The state bucket is in the geo's AWS region.
@@ -68,7 +74,7 @@ locals {
 }
 
 module "interconnect" {
-  source = "../../../modules/interconnect"
+  source = "../../../frozen-europe/modules/interconnect"
 
   name = local.name
 

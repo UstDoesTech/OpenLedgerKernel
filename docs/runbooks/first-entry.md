@@ -14,15 +14,15 @@ Use the proving environment and a test tenant only. It holds no real money and n
 
 1. Run the **publish-api-image** workflow from `main`, and approve its environment. It builds `images/api`, scans every layer, pushes by digest and prints the digest.
 2. Put the digest in `infra/images.json` under `api` and open a pull request.
-3. Apply `europe/cell-first` again. It makes the tenant's API repositories from the digest in the manifest.
+3. Apply `uk/cell-first` again. It makes the tenant's API repositories from the digest in the manifest.
 4. Run **publish-images** with `image` set to `api`. It copies the image to each cloud's private registry and checks every copy's digest.
 
 *What it proves:* the image the machines run is the one built from this repository, and nothing else.
 
 ## 2. Apply the API machines
 
-1. Apply `europe/interconnect`, so the API machines may call each other on the internal port.
-2. Apply `europe/api` through **infra-apply**. Read the plan, and approve it only if it makes machines, secrets, roles and nothing it should not. For each cell it makes one small machine with no public address, one empty secret, and one identity that may read that secret, decrypt with the tenant's key and pull the API image. Set `client_cidrs` to the private range you will test from, or leave it empty and test from a machine in the `api` tier.
+1. Apply `uk/interconnect`, so the API machines may call each other on the internal port.
+2. Apply `uk/api` through **infra-apply**. Read the plan, and approve it only if it makes machines, secrets, roles and nothing it should not. For each cell it makes one small machine with no public address, one empty secret, and one identity that may read that secret, decrypt with the tenant's key and pull the API image. Set `client_cidrs` to the private range you will test from, or leave it empty and test from a machine in the `api` tier.
 
 *What it proves:* the machines exist, and each can read its own cell's secret and no other.
 
@@ -30,7 +30,7 @@ Use the proving environment and a test tenant only. It holds no real money and n
 
 The secrets are made empty, on purpose: their contents never pass through OpenTofu or its state. Two workflows fill them, and you fill two entries.
 
-1. Apply `europe/authority` through **infra-apply**. It makes the authority's signing key in KMS.
+1. Apply `uk/authority` through **infra-apply**. It makes the authority's signing key in KMS.
 2. Fill `db.conn` and `tokens.json` in each cell's secret, with your own cloud sign-in. **In a proving environment you can skip this:** tick `proving` in step 3 and the run fills a missing one from the cell's administrator credential and makes a fresh token for the tenant (it needs the extra rights in [`credentialed-workflows.md`](../credentialed-workflows.md)). Otherwise: `db.conn` is the connection string for that cell's own Postgres, and no other cell's. `tokens.json` holds the bearer tokens for the test tenant: token, tenant, principal. Never put either in the repository, an issue, a pull request or a log. The service checks the database's certificate against the system's trusted roots. If the cells' nodes use their own authority, add that authority's public certificate as a third entry, `db-ca.crt`, in the same secret. Without it, a start that cannot trust the database logs "the database's certificate is not from an authority this service trusts (check db-ca.crt)".
 3. Run **rotate-credentials** with `kind` set to `all`, and approve its environment. It makes each cell's certificates and cell credentials and writes them into that cell's secret, and gives each self-hosted cell's database machines their certificates. See [Rotating certificates and credentials](rotating-credentials.md). The line it prints should end `cells still missing a file: 0`.
    **The first time, run it twice:** with `proving` off, wait about five minutes for the primaries to start and write their administrator credentials, then run it again with `proving` on. A single `proving` run fails with "has no administrator credential yet". See "The first run, in order" in that runbook.

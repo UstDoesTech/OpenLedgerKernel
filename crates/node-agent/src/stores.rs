@@ -41,10 +41,11 @@ impl<S> Retrying<S> {
             match op() {
                 Ok(v) => return Ok(v),
                 Err(e) => {
-                    eprintln!(
-                        "ledger-node: secret store, attempt {attempt} of {}: {e}",
-                        self.attempts
-                    );
+                    // Only what failed, never the store's own words: the secret now holds the API's
+                    // entries too, and nothing from it may reach a log. The last error is returned.
+                    // A fixed line: no value, error text or count reaches a log from here. The
+                    // last error is returned to the caller, which says what failed.
+                    eprintln!("ledger-node: the secret store did not answer, trying again");
                     last = Some(e);
                     if attempt < self.attempts {
                         std::thread::sleep(pause);

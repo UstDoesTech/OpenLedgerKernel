@@ -6,7 +6,7 @@
 //! in the database so that no writer, however stale or buggy, can get around them.
 //! See `docs/design.md#write-path-performance`.
 
-use ledger_core::{AccountId, EntryId, JournalId, Money, TenantId};
+use ledger_core::{AccountId, EntryId, JournalId, Money, Quantity, TenantId};
 use tokio_postgres::error::SqlState;
 use tokio_postgres::types::Type;
 use tokio_postgres::{Client, Statement};
@@ -32,15 +32,19 @@ impl Side {
 }
 
 /// One leg to post. The amount is positive: the side says which way it moves the balance.
+///
+/// The amount is [`Money`] unless the leg says otherwise. A leg of any other unit (points, kWh,
+/// shares) is a `Leg<Quantity>`, posted with [`LegWriter::post_quantity`]. The database keeps the
+/// unit's code in the account's unit column and refuses a leg in any other unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Leg {
+pub struct Leg<A = Money> {
     pub tenant: TenantId,
     pub journal: JournalId,
     pub account: AccountId,
     /// Which leg of the journal this is, from 1. A journal may have several on one account.
     pub leg: i16,
     pub side: Side,
-    pub amount: Money,
+    pub amount: A,
     pub counterparty: Option<AccountId>,
     /// The cell writing the entry, such as `aws-lon-03`.
     pub origin: String,
@@ -84,6 +88,8 @@ pub enum LegError {
     HoldState(String),
     #[error("unknown hold: {0}")]
     UnknownHold(String),
+    #[error("payment in the wrong state: {0}")]
+    PaymentState(String),
     #[error("the database returned an id this build cannot read: {0}")]
     BadId(String),
     #[error(transparent)]
@@ -100,6 +106,7 @@ const CURRENCY_MISMATCH: &str = "LE005";
 const NOT_POSITIVE: &str = "LE006";
 const HOLD_STATE: &str = "LE008";
 const UNKNOWN_HOLD: &str = "LE009";
+const PAYMENT_STATE: &str = "LE010";
 
 pub(crate) fn classify(e: tokio_postgres::Error) -> LegError {
     let Some(db) = e.as_db_error() else {
@@ -117,6 +124,7 @@ pub(crate) fn classify(e: tokio_postgres::Error) -> LegError {
         c if *c == SqlState::from_code(NOT_POSITIVE) => LegError::NotPositive,
         c if *c == SqlState::from_code(HOLD_STATE) => LegError::HoldState(message),
         c if *c == SqlState::from_code(UNKNOWN_HOLD) => LegError::UnknownHold(message),
+        c if *c == SqlState::from_code(PAYMENT_STATE) => LegError::PaymentState(message),
         _ => LegError::Database(e),
     }
 }
@@ -156,10 +164,28 @@ impl<'a> LegWriter<'a> {
         Ok(LegWriter { client, statement })
     }
 
-    /// Posts one leg. The database does it all in one statement, so if it fails nothing is
-    /// written.
+    /// Posts one leg of money. The database does it all in one statement, so if it fails nothing
+    /// is written.
     pub async fn post(&self, leg: &Leg) -> Result<Posted, LegError> {
-        if leg.amount.minor() <= 0 {
+        self.post_parts(leg, leg.amount.minor(), leg.amount.currency().to_string())
+            .await
+    }
+
+    /// Posts one leg of a quantity of any unit, in the same single statement as [`post`].
+    ///
+    /// [`post`]: LegWriter::post
+    pub async fn post_quantity(&self, leg: &Leg<Quantity>) -> Result<Posted, LegError> {
+        self.post_parts(leg, leg.amount.minor(), leg.amount.unit().code())
+            .await
+    }
+
+    async fn post_parts<A>(
+        &self,
+        leg: &Leg<A>,
+        minor: i64,
+        unit: String,
+    ) -> Result<Posted, LegError> {
+        if minor <= 0 {
             return Err(LegError::NotPositive);
         }
         let row = self
@@ -172,8 +198,8 @@ impl<'a> LegWriter<'a> {
                     &leg.account.as_str(),
                     &leg.leg,
                     &leg.side.as_sql(),
-                    &leg.amount.minor(),
-                    &leg.amount.currency().to_string(),
+                    &minor,
+                    &unit,
                     &leg.counterparty.as_ref().map(AccountId::as_str),
                     &leg.origin,
                     &leg.epoch,

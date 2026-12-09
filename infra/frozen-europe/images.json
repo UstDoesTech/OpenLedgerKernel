@@ -1,0 +1,19 @@
+{
+  "etcd": {
+    "source": "quay.io/coreos/etcd",
+    "tag": "v3.5.17",
+    "digest": "sha256:a055da833a7c013b836ed0822e8ec1f99b059658be255ad8d0fcd31b635ae3d6"
+  },
+  "flatcar": {
+    "channel": "stable",
+    "version": "4757.2.3"
+  },
+  "postgres": {
+    "source": "ghcr.io/ustdoestech/openledgerkernel/postgres",
+    "digest": "sha256:50a8e642fadec0d6277061fc689d427cf8c04df6a1b571116341bea812a82187"
+  },
+  "api": {
+    "source": "ghcr.io/ustdoestech/openledgerkernel/api",
+    "digest": "sha256:63f8f59a84941a64ab12f17b45d3cb5941ca6e40910f5e905edfbc74ce731dc4"
+  }
+}

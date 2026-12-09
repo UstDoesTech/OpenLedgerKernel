@@ -12,16 +12,16 @@
       "secretsmanager:ListSecretVersionIds",
       "secretsmanager:PutSecretValue"
     ],
-    "administrator_secret": [
-      "secretsmanager:GetSecretValue",
-      "secretsmanager:ListSecretVersionIds"
-    ],
     "node_secrets": [
       "secretsmanager:PutSecretValue"
     ],
     "member_secrets": [
       "secretsmanager:PutSecretValue"
     ],
+    "lakebase_sign_in": [
+      "secretsmanager:PutSecretValue"
+    ],
+    "lakebase_sign_in_suffix": "databricks-administrator",
     "encryption": [
       "kms:Decrypt",
       "kms:GenerateDataKey"
@@ -51,10 +51,6 @@
     "vault_roles": [
       "Key Vault Contributor",
       "Key Vault Secrets Officer"
-    ],
-    "administrator_vault_roles": [
-      "Key Vault Contributor",
-      "Key Vault Secrets User"
     ]
   },
   "gcp": {
@@ -63,15 +59,14 @@
       "roles/secretmanager.secretVersionAdder",
       "roles/secretmanager.viewer"
     ],
-    "administrator_secret_roles": [
-      "roles/secretmanager.secretAccessor",
-      "roles/secretmanager.viewer"
-    ],
     "node_secret_roles": [
       "roles/secretmanager.secretVersionAdder"
     ],
     "member_secret_roles": [
       "roles/secretmanager.secretVersionAdder"
+    ],
+    "database_roles": [
+      "roles/cloudsql.viewer"
     ]
   }
 }

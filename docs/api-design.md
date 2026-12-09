@@ -47,11 +47,23 @@ Until real sign-in (A-06) replaces it, a person can sign in to a cell with a use
 - An unknown user and a wrong password get the same `401` (`invalid_credentials`), and an unknown user is checked against a throwaway hash, so the time does not tell them apart. Five failures in a row from one address for one username lock that address out of that username for a minute with `429` (`too_many_attempts`), and a correct password does not lift the lock early. The same username from another address is not locked, so nobody can lock a person out from elsewhere. Twenty failures from one address across any usernames, within a minute, lock that address out of sign-in for a minute with the same `429`, whether or not the username exists. The address is the connection's, or, when the connection comes from a range in `LEDGER_TRUSTED_PROXIES` (the load balancer's subnets), the right-most `X-Forwarded-For` entry that is not itself in such a range. With none set, the header is never read. An address is counted in memory only. It is not logged or returned. A cell with no `LEDGER_USERS_FILE` answers `404` (`sign_in_not_available`).
 - At most four hashes run at once, so a flood of sign-ins cannot starve the ledger.
 
+### What the basic page does not do
+
+The page at `/ui` (see `ui/README.md`) is a way to try a cell. Its limits are part of the design:
+
+- It is not the commercial console. It holds no product, customer or tenant detail, and it names no interest, fee, card or loan.
+- Its sign-in is the username and password above. The token lives in a page variable, so reloading signs the person out.
+- Saved payees and limits live in the page and are gone on sign-out or reload. A limit is a guard rail in the page: the kernel does not enforce it, and another page or a direct call to the cell is not stopped.
+- Payments to another bank go to a simulated rail. No real money moves, and no bank detail is kept by the cell beyond what the payment design says.
+- It lists the first ten accounts' entries from the last 90 days, and it does not close, freeze or rename an account or reverse a journal.
+- It has no framework, no build step and no request to another site. The decision on the page's stack (D-20) and on money display (D-32) is still open.
+
 ### How the service signs in to its own database
 
 A self-hosted cell gives the service a role with a password in `db.conn`. A managed cell (RDS, an Azure flexible server, Cloud SQL, Lakebase) does not (D-24). Its role belongs to an identity that the cell's cloud or Databricks assigns to the database role, and the service signs in as that identity.
 
 - `LEDGER_DB_SIGN_IN` is `password` (the default, so nothing changes for a cell that is already applied), `aws_iam`, `azure_entra`, `gcp_iam` or `lakebase_oauth`. Any other word stops the service at start. With an identity setting, `db.conn` holds a host, a user and a database and no password, and a `db.conn` that holds a password stops the service at start.
+- The word comes from `LEDGER_DB_SIGN_IN` when that is set. Otherwise it comes from the file `LEDGER_DB_SIGN_IN_FILE` names, which is the secret's `db-sign-in` entry, written by rotate-credentials for a managed cell only. With neither, or a file that is missing or empty, it is `password`, so a cell that is applied does not change. A word in the file goes through the same check as the variable, so an unknown word stops the service and is never read as a password.
 - Each time the service connects, it asks its token source for a short-lived token and uses it as the password for that one connection. AWS signs an RDS token with the machine's role. Azure and Google Cloud ask the machine's metadata service for an access token. Lakebase trades a Databricks service principal's secret for a workspace token and then for a database credential, because a service principal has no machine identity to read. The source for Lakebase reads that secret from `LEDGER_DB_OAUTH_FILE` each time it connects.
 - The database checks a token only when a connection is made. A connection that is open keeps working after its token has expired, so the service asks for no token while a connection is open.
 - A connection that is lost is made again at once with a new token, and the requests that arrive meanwhile fail as they do for any lost connection. If a new connection cannot be made within the length of the lease, the service says so in one line and stops, because it could no longer serve honestly.
@@ -170,17 +182,33 @@ The catalogue is the contract: each command type publishes its schema, effect on
 
 Each entry also states its durability rule, for example `payments.send` is strong above the tenant's threshold and always for CHAPS.
 
+### Paying another bank (kernel skeleton)
+
+`POST /v1/payments` is the kernel's stand-in for `payments.send` until the command engine exists. It follows the proposed default of D-33, which is still open:
+
+- The payer's value moves in one journal (`payment.send`) to the cell's **settlement account**, an account of kind `settlement` made on first use for each tenant and currency. A payment record with an opaque `pay_` reference holds its state.
+- The states are `held` (value in settlement, rail not yet given the payment), `sent`, `settled` and `returned`. A payment can return from `held` or `sent`, never from `settled`.
+- A **rail** sends the payment and reports where it is. The kernel ships one, an in-memory simulator that settles or returns a payment on request. A real rail belongs to the private add-on and implements the same trait.
+- **Returning** a payment, whether the rail refuses it, or it comes back later, writes a second journal (`payment.return`) that mirrors the first. No entry is changed or removed.
+- The payee's sort code and account number go to the rail for that one send. They are not stored in the ledger or the payment record, not logged and not in any error. A body that does not parse is refused with fixed words, because a parser's own message repeats what it was given. The idempotency record holds a hash of the payer and amount only, and the rail refuses a reference reused with other details.
+- **Reading** a payment: `GET /v1/payments/{paymentId}` and `GET /v1/payments` (oldest first, in pages) return the reference, amount, state and journal ids, with `Ledger-As-Of`, and `Ledger-Watermark` on the single read. They never hold the payee's details. A read shows the state the cell holds, and a read changes nothing.
+- **Simulator mode.** A cell started with `LEDGER_PAYMENT_SIMULATOR=on` runs the simulator as its rail, and `POST /v1/payments/{paymentId}/simulate` with `{"outcome": "settle"}` or `{"outcome": "return"}` settles or returns a payment, then brings the record up to date. Any other cell answers `403 simulator_off`: the controls do nothing there. A settled payment cannot return, and a returned one cannot settle (`409 payment_state`). A real rail would report its state some other way, and updating the record from it belongs to the add-on.
+- Payments move held, then sent, then settled or returned. A payment the rail refuses returns while still held, because nothing was sent. Every other move is refused.
+- The idempotency rule is a transfer's. A payment is never forwarded to another cell: a payer homed elsewhere gets `421`, so the details reach only the cell that sends.
+
+
 ## Reads
 
 Reads are served by any region by default and always say how fresh they are; a caller that needs the authoritative answer asks for the home, or waits for its own write's watermark.
 
 | Resource | Notes |
 | --- | --- |
+| `GET /v1/accounts` | The caller's accounts that the serving cell holds, oldest first, by cursor. Each says its home cell and epoch; no balance and no personal data. Carries `Ledger-As-Of`. Each account has its own `position` (epoch and sequence the cell holds), in place of the single-account `Ledger-Watermark`, since a list holds many positions and a cell has none of its own |
 | `GET /v1/accounts/{id}` | Product, home cell, epoch, standby, status; personal data never included |
 | `GET /v1/accounts/{id}/balances` | Posted, held, available, arranged overdraft, accrued interest |
-| `GET /v1/accounts/{id}/entries` | In (epoch, sequence) order; filter by posting time or value date |
+| `GET /v1/accounts/{id}/entries` | In (epoch, sequence) order, by cursor; filter by posting time (`posted_from`, `posted_to`). No actor or command: an entry names its journal |
 | `GET /v1/accounts/{id}/holds` | Active and recent holds |
-| `GET /v1/journals/{id}` | Entries, command, actor, reason, evidence, policy decision, replication acknowledgements |
+| `GET /v1/journals/{id}` | Type, state, value date, command and the legs the serving cell holds. Actor, reason, evidence, decision and replication are not built yet. `Ledger-As-Of` only: the legs sit on different accounts |
 | `GET /v1/parties/{id}` | Masked by default; `?reveal=true` needs a scope and a `reason`, and is logged |
 | `GET /v1/cells`, `GET /v1/cells/{id}` | Role, epoch, lease, standby position, lag, drills |
 | `GET /v1/agents`, `GET /v1/agents/{id}` | Version, owner, authority, limits, status, rolling exposure |
@@ -242,6 +270,12 @@ Approval tools are never generated for agents, so an agent cannot approve anythi
 - **The breaker is server-side.** When an agent's error or reversal rate trips its breaker, its token stops being accepted for writes, whatever the agent does.
 - **Same envelope, stricter reason.** Agents must send `reason` and at least one `evidence` reference on every write.
 
+## Reaching the right cell
+
+A caller uses one public name and never needs to know which cloud answers it (decision D-30). Any cell may take a request. A cell that gets a transfer, or a read of an account or its balances, for an account homed at another cell sends it to that cell over the internal listener and gives back the reply as it came, with its status, its `Idempotent-Replayed` mark and its `Retry-After`. The home cell makes every decision: the tenant check, the idempotency key and whether to post. The key is claimed once, at the home, so the same key sent to two cells commits once. A request is sent on once and never again. Another tenant's account, and one that does not exist, are the same `404`.
+
+If the home cell does not answer, the reply is `503 home_unavailable`, which the caller may retry with the same key. A cell that has no way to call the home, or has forwarding turned off (`LEDGER_FORWARD_TO_HOME=off`), answers as before: `wrong_home` naming the home for the caller's own account, and `404` for a read. Opening an account is not sent on: a new account is homed at the cell that took the request.
+
 ## Errors, idempotency and retries
 
 Errors use problem details (`application/problem+json`, RFC 9457) with a stable `code`, and each code says whether a retry with the same idempotency key is safe.
@@ -256,7 +290,7 @@ Errors use problem details (`application/problem+json`, RFC 9457) with a stable 
 | 409 | `effect_changed` | The world moved since simulation | No; simulate again |
 | 409 | `idempotency_conflict` | Key reused with a different body | No |
 | 422 | `insufficient_funds` | Available balance too low | No |
-| 421 | `wrong_home` | This cell is not home for the account; `home` names the cell that is | No; send it to the home cell |
+| 421 | `wrong_home` | This cell is not home for the account and could not send the request on; `home` names the cell that is | No; send it to the home cell |
 | 429 | `rate_limited` | Too many requests | Yes, after `Retry-After` |
 | 503 | `home_unavailable` | Home cell failing over and the command cannot be queued | Yes, after `Retry-After` |
 | 504 | `durability_not_met` | Committed at home, strong acknowledgement missing | Yes; the retry completes the acknowledgement and never double-posts |

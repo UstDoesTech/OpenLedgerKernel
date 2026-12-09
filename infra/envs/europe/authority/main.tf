@@ -8,12 +8,16 @@ locals {
 }
 
 module "regions" {
-  source = "../../../modules/regions"
+  source = "../../../frozen-europe/modules/regions"
   geo    = local.geo
 }
 
 provider "aws" {
   region = module.regions.aws[0]
+
+  default_tags {
+    tags = { ledger_environment = local.env_name }
+  }
 }
 
 resource "aws_kms_key" "authority" {
@@ -22,8 +26,8 @@ resource "aws_kms_key" "authority" {
   customer_master_key_spec = "ECC_NIST_P256"
 
   # A key that is deleted takes every certificate it signed with it. The longest wait, so a mistake
-  # can be undone.
-  deletion_window_in_days = 30
+  # can be undone, except in a disposable environment, which waits the least.
+  deletion_window_in_days = local.disposable ? 7 : 30
 
   # No policy is written here, so the account's own policy applies: access comes from the roles that
   # are allowed kms:Sign and kms:GetPublicKey on this key, and from nothing else. Asymmetric keys
@@ -43,5 +47,5 @@ resource "aws_secretsmanager_secret" "authority_certificate" {
   description = "The public certificate of the ledger's authority. Filled by the rotate-credentials workflow."
 
   # Terraform never owns a value, so a later apply cannot overwrite what the workflow wrote.
-  recovery_window_in_days = 30
+  recovery_window_in_days = local.disposable ? 0 : 30
 }

@@ -11,21 +11,31 @@ locals {
 }
 
 module "regions" {
-  source = "../../../modules/regions"
+  source = "../../../frozen-europe/modules/regions"
   geo    = local.geo
 }
 
 module "address_plan" {
-  source = "../../../modules/address-plan"
+  source = "../../../frozen-europe/modules/address-plan"
   geo    = local.geo
 }
 
 provider "aws" {
   region = module.regions.aws[0]
+
+  default_tags {
+    tags = { ledger_environment = local.env_name }
+  }
 }
 
 provider "azurerm" {
-  features {}
+  features {
+    key_vault {
+      purge_soft_delete_on_destroy          = local.disposable
+      purge_soft_deleted_keys_on_destroy    = local.disposable
+      purge_soft_deleted_secrets_on_destroy = local.disposable
+    }
+  }
   subscription_id = var.azure_subscription_id
 
   # The plan identity only reads, so it cannot register resource providers. A person registers
@@ -35,6 +45,8 @@ provider "azurerm" {
 
 provider "google" {
   region = module.regions.gcp[0]
+
+  default_labels = { ledger_environment = local.env_name }
 }
 
 data "terraform_remote_state" "network" {
@@ -87,7 +99,7 @@ data "terraform_remote_state" "cells" {
 data "azurerm_client_config" "current" {}
 
 locals {
-  images  = jsondecode(file("${path.module}/../../../images.json"))
+  images  = jsondecode(file("${path.module}/../../../frozen-europe/images.json"))
   flatcar = local.images.flatcar
   api     = local.images.api
 
@@ -165,7 +177,7 @@ locals {
 # table for the edge subnets only. Off until the load balancer's module (K-23b) turns it on, so
 # nothing about the network changes by adding this.
 module "edge_aws" {
-  source = "../../../modules/edge-aws"
+  source = "../../../frozen-europe/modules/edge-aws"
   count  = var.edge_enabled ? 1 : 0
 
   name       = "${local.names.aws}-api"
@@ -178,7 +190,7 @@ module "edge_aws" {
 # made in two steps: first the certificate, whose DNS record is printed, then, with
 # certificate_validated true, the load balancer. See docs/runbooks/exposing-the-api-in-aws.md.
 module "front_aws" {
-  source = "../../../modules/api-front-aws"
+  source = "../../../frozen-europe/modules/api-front-aws"
   count  = var.front_domain_name != "" ? 1 : 0
 
   name                   = "${local.names.aws}-api"
@@ -197,8 +209,9 @@ module "front_aws" {
 }
 
 module "api_aws" {
-  source = "../../../modules/api/aws"
+  source = "../../../frozen-europe/modules/api/aws"
 
+  disposable                = local.disposable
   name                      = "${local.names.aws}-api"
   cell                      = local.names.aws
   image                     = terraform_data.image.output.aws
@@ -210,13 +223,15 @@ module "api_aws" {
   kms_key_arn               = local.cell_first.aws.kms_key_arn
   etcd_endpoints            = local.etcd_endpoints
   trusted_proxy_cidrs       = local.plan.aws.subnets["edge"]
+  create_database_role      = var.create_database_role
+  administrator_secret_arn  = try(local.cells["aws"].kind == "managed" ? local.cells["aws"].secret_ref : null, null)
   database_resource_id      = try(local.cells["aws"].kind == "managed" ? local.cells["aws"].database_resource_id : null, null)
   tags                      = { managed_by = "opentofu", component = "api", tenant = local.tenant }
   migrate_database          = var.migrate_database
 }
 
 module "api_azure" {
-  source = "../../../modules/api/azure"
+  source = "../../../frozen-europe/modules/api/azure"
 
   name                         = "${local.names.azure}-api"
   cell                         = local.names.azure
@@ -236,7 +251,7 @@ module "api_azure" {
 }
 
 module "api_gcp" {
-  source = "../../../modules/api/gcp"
+  source = "../../../frozen-europe/modules/api/gcp"
 
   name                   = "${local.names.gcp}-api"
   cell                   = local.names.gcp

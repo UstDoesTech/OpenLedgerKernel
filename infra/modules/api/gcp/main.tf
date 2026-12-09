@@ -20,6 +20,13 @@ module "boot" {
   secret           = google_secret_manager_secret.api.id
   etcd_endpoints   = var.etcd_endpoints
   migrate_database = var.migrate_database
+
+  trusted_proxy_cidrs = var.trusted_proxy_cidrs
+
+  # The one-off role step (K-24cd). Off by default, and then there is no such unit.
+  create_database_role = var.create_database_role
+  administrator_secret = var.administrator_email == null ? "" : var.administrator_email
+  application_role     = coalesce(one(google_sql_user.database[*].name), "")
 }
 
 resource "google_service_account" "api" {
@@ -108,4 +115,84 @@ resource "google_compute_instance" "api" {
   lifecycle {
     ignore_changes = [boot_disk[0].initialize_params[0].image, metadata["user-data"]]
   }
+}
+
+# A managed cell's database: the machine's own service account signs in with a short-lived IAM
+# token (the service asks for one each time it connects, K-24a) as an IAM database user of one
+# instance. The user and the grant are made only when the cell is managed, so a self-hosted cell's
+# machine is unchanged. The user is the service account's name without the domain, which is how
+# Cloud SQL names it. K-24cb makes its application role and gives it the ledger's schema.
+data "google_project" "this" {
+  count = var.database_resource_id == null ? 0 : 1
+}
+
+resource "google_sql_user" "database" {
+  count = var.database_resource_id == null ? 0 : 1
+
+  name     = trimsuffix(google_service_account.api.email, ".gserviceaccount.com")
+  instance = var.database_resource_id
+  type     = "CLOUD_IAM_SERVICE_ACCOUNT"
+}
+
+# Signing in with IAM needs this role, and it is limited to the one instance by a condition.
+resource "google_project_iam_member" "database" {
+  count = var.database_resource_id == null ? 0 : 1
+
+  project = data.google_project.this[0].project_id
+  role    = "roles/cloudsql.instanceUser"
+  member  = "serviceAccount:${google_service_account.api.email}"
+
+  condition {
+    title      = "${var.name}-database"
+    expression = "resource.type == \"sqladmin.googleapis.com/Instance\" && resource.name == \"projects/${data.google_project.this[0].project_id}/instances/${var.database_resource_id}\""
+  }
+}
+
+# The rotation identity reads this one instance's server CA (K-24gb). Cloud SQL has no right on a single
+# instance, so the right is a project binding with a condition on the instance, and it is made here, because
+# the identities layer's applier may not set project IAM. The identity is made after this layer, so the
+# binding waits for its email (a second apply, docs/credentialed-workflows.md). The roles are the ones
+# infra/rotation-identity.json lists.
+resource "google_project_iam_member" "rotation_database" {
+  for_each = var.database_resource_id == null || var.rotation_identity_email == "" ? toset([]) : toset(jsondecode(file("${path.module}/../../../rotation-identity.json")).gcp.database_roles)
+
+  project = data.google_project.this[0].project_id
+  role    = each.value
+  member  = "serviceAccount:${var.rotation_identity_email}"
+
+  condition {
+    title      = "${var.name}-rotation-reads-the-instance"
+    expression = "resource.type == \"sqladmin.googleapis.com/Instance\" && resource.name == \"projects/${data.google_project.this[0].project_id}/instances/${var.database_resource_id}\""
+  }
+}
+
+# The administrator's token, which the one-off role step makes with the machine's own service account
+# (K-24cd). Cloud SQL has no password for the administrator, so the machine asks for a short-lived token
+# for the administrator's service account, and the right to do that is on that one service account. It
+# exists only while a person has switched the step on, and a machine takes the setting only when it is
+# replaced. With the step off there is no such grant.
+resource "google_service_account_iam_member" "administrator_token" {
+  count = var.create_database_role ? 1 : 0
+
+  service_account_id = "projects/${data.google_project.this[0].project_id}/serviceAccounts/${var.administrator_email}"
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_service_account.api.email}"
+}
+
+# A self-hosted cell's database machines may read this one secret and add a version to it, and
+# nothing else here (K-19dc). A managed cell has no such machines, so nothing is granted.
+resource "google_secret_manager_secret_iam_member" "database_node_reader" {
+  for_each = toset(var.node_identities)
+
+  secret_id = google_secret_manager_secret.api.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${each.value}"
+}
+
+resource "google_secret_manager_secret_iam_member" "database_node_writer" {
+  for_each = toset(var.node_identities)
+
+  secret_id = google_secret_manager_secret.api.id
+  role      = "roles/secretmanager.secretVersionAdder"
+  member    = "serviceAccount:${each.value}"
 }

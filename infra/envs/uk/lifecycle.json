@@ -1,0 +1,85 @@
+{
+  "disposable": true,
+  "layers": [
+    "network",
+    "private-access",
+    "interconnect",
+    "registries",
+    "control-plane",
+    "cell-first",
+    "workspace-aws",
+    "workspace-azure",
+    "lakebase-aws",
+    "lakebase-azure",
+    "cells",
+    "api",
+    "public-name",
+    "lakebase-access-aws",
+    "lakebase-access-azure",
+    "authority",
+    "identities"
+  ],
+  "steps": [
+    {
+      "id": "entra-group",
+      "after": "private-access",
+      "by": "person",
+      "what": "Make the Entra group that administers the tenant's PostgreSQL servers, once for the account"
+    },
+    {
+      "id": "publish-etcd",
+      "after": "registries",
+      "by": "workflow",
+      "workflow": "publish-images",
+      "inputs": {"image": "etcd"}
+    },
+    {
+      "id": "publish-flatcar",
+      "after": "registries",
+      "by": "workflow",
+      "workflow": "publish-images",
+      "inputs": {"image": "flatcar"}
+    },
+    {
+      "id": "import-flatcar-aws",
+      "after": "registries",
+      "by": "workflow",
+      "workflow": "publish-images",
+      "inputs": {"image": "flatcar-aws"}
+    },
+    {
+      "id": "import-flatcar-azure",
+      "after": "registries",
+      "by": "workflow",
+      "workflow": "publish-images",
+      "inputs": {"image": "flatcar-azure"}
+    },
+    {
+      "id": "import-flatcar-gcp",
+      "after": "registries",
+      "by": "workflow",
+      "workflow": "publish-images",
+      "inputs": {"image": "flatcar-gcp"}
+    },
+    {
+      "id": "publish-postgres",
+      "after": "cell-first",
+      "by": "workflow",
+      "workflow": "publish-images",
+      "inputs": {"image": "postgres"}
+    },
+    {
+      "id": "publish-api",
+      "after": "cell-first",
+      "by": "workflow",
+      "workflow": "publish-images",
+      "inputs": {"image": "api"}
+    },
+    {
+      "id": "database-role-and-schema",
+      "after": "api",
+      "by": "boot",
+      "what": "The API machine's first boot makes the application role and the schema, when create_database_role and migrate_database are set"
+    }
+  ]
+}

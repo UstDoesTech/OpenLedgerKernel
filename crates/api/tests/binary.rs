@@ -292,6 +292,229 @@ fn it_refuses_an_identity_sign_in_that_lacks_what_its_source_needs() {
     );
 }
 
+/// K-24e: the word can come from the secret's `db-sign-in` file, which rotate-credentials writes.
+#[test]
+fn it_reads_how_to_sign_in_from_the_file_when_the_variable_is_not_set() {
+    let dir = std::env::temp_dir().join(format!("ledger-api-signin-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let word = dir.join("db-sign-in");
+    let conn = dir.join("db");
+    std::fs::write(
+        &conn,
+        format!("host=h user=x dbname=x {}=not-echoed", "password"),
+    )
+    .unwrap();
+
+    // A known word in the file is used: with an identity word, a password in db.conn is refused.
+    std::fs::write(&word, "aws_iam\n").unwrap();
+    let (code, said) = refused(&[
+        ("LEDGER_DB_SIGN_IN_FILE", word.to_str().unwrap()),
+        ("LEDGER_DB_FILE", conn.to_str().unwrap()),
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(
+        said.contains("holds a password, but LEDGER_DB_SIGN_IN says"),
+        "{said}"
+    );
+    assert!(!said.contains("not-echoed"));
+
+    // A word the service does not know is refused, never read as a password, and not quoted.
+    std::fs::write(&word, "maybe-a-password").unwrap();
+    let (code, said) = refused(&[("LEDGER_DB_SIGN_IN_FILE", word.to_str().unwrap())]);
+    assert_eq!(code, Some(2));
+    assert_eq!(
+        said.trim_end(),
+        "ledger-api: LEDGER_DB_SIGN_IN: must be password, aws_iam, azure_entra, gcp_iam or lakebase_oauth"
+    );
+    assert!(!said.contains("maybe-a-password"));
+
+    // The variable wins over the file.
+    std::fs::write(&word, "maybe-a-password").unwrap();
+    let (_, said) = refused(&[
+        ("LEDGER_DB_SIGN_IN", "password"),
+        ("LEDGER_DB_SIGN_IN_FILE", word.to_str().unwrap()),
+    ]);
+    assert!(!said.contains("must be password"), "{said}");
+
+    // A file that is missing or empty means the password, as with neither setting: the start gets
+    // as far as the database, which is not there.
+    let missing = dir.join("nothing-here");
+    std::fs::write(&word, " \n").unwrap();
+    for file in [&missing, &word] {
+        let (code, said) = refused(&[
+            ("LEDGER_DB_SIGN_IN_FILE", file.to_str().unwrap()),
+            ("LEDGER_DB_TLS", "on"),
+        ]);
+        assert_eq!(code, Some(2));
+        assert!(
+            said.contains("cannot connect to the cell's database"),
+            "{said}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// K-24cc: the role step refuses to run unless the cell signs in as aws_iam and the administrator's
+/// file is there, and it never prints the host, the user or the password it was given.
+#[test]
+fn managed_role_refuses_without_an_aws_cell_or_the_administrators_file_and_prints_no_secret() {
+    let dir = std::env::temp_dir().join(format!("ledger-api-role-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let admin = dir.join("admin.conn");
+    // Written at run time, so no password is in the source.
+    std::fs::write(
+        &admin,
+        format!(
+            "host=db-marker.internal port=1 user=marker_admin {}=marker-secret dbname=postgres",
+            "password"
+        ),
+    )
+    .unwrap();
+
+    // Not an aws_iam cell: refused before it reads or connects to anything.
+    let (code, said) = ran(
+        &["managed-role"],
+        &[("LEDGER_ADMIN_DB_FILE", admin.to_str().unwrap())],
+    );
+    assert_eq!(code, Some(2));
+    assert!(
+        said.contains("only a cell that signs in as aws_iam"),
+        "{said}"
+    );
+
+    // An aws_iam cell with no administrator's file.
+    let (code, said) = ran(&["managed-role"], &[("LEDGER_DB_SIGN_IN", "aws_iam")]);
+    assert_eq!(code, Some(2));
+    assert!(said.contains("LEDGER_ADMIN_DB_FILE is not set"), "{said}");
+
+    // A role name that is refused is refused with no connection made.
+    let (code, said) = ran(
+        &["managed-role"],
+        &[
+            ("LEDGER_DB_SIGN_IN", "aws_iam"),
+            ("LEDGER_ADMIN_DB_FILE", admin.to_str().unwrap()),
+            ("LEDGER_APPLICATION_ROLE", "ledger_admin"),
+        ],
+    );
+    assert_eq!(code, Some(2));
+    assert!(said.contains("cannot be the administrator"), "{said}");
+
+    // A sign-in that fails says so and why, in a fixed phrase, and names nothing.
+    let (code, said) = ran(
+        &["managed-role"],
+        &[
+            ("LEDGER_DB_SIGN_IN", "aws_iam"),
+            ("LEDGER_ADMIN_DB_FILE", admin.to_str().unwrap()),
+            ("LEDGER_DB_TLS", "off"),
+        ],
+    );
+    assert_eq!(code, Some(2));
+    assert!(
+        said.trim_end().starts_with(
+            "ledger-api: managed-role: the administrator could not sign in to the database: "
+        ),
+        "{said}"
+    );
+    for private in ["marker-secret", "db-marker", "marker_admin"] {
+        assert!(!said.contains(private), "{said}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// K-24bj: the role step for a Lakebase cell needs the service principal's application id as the
+/// role, the administrator's own sign-in file (never the API's), and it names nothing it was given.
+#[test]
+fn managed_role_for_lakebase_refuses_what_is_not_safe_and_prints_no_secret() {
+    let dir = std::env::temp_dir().join(format!("ledger-api-lakebase-role-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let admin = dir.join("admin.conn");
+    std::fs::write(
+        &admin,
+        "host=db-marker.internal port=1 user=marker_admin dbname=databricks_postgres",
+    )
+    .unwrap();
+    // Written at run time, so no secret is in the source.
+    let oauth = dir.join("admin-oauth.json");
+    std::fs::write(
+        &oauth,
+        format!(
+            r#"{{"workspace":"http://127.0.0.1:1","client_id":"marker-id","client_{}":"marker-secret","endpoint":"marker-endpoint"}}"#,
+            "secret"
+        ),
+    )
+    .unwrap();
+    let app = "8c01cfb1-62c9-4a09-88a8-e195f4b01b08";
+    let base = |extra: &[(&'static str, String)]| {
+        let mut env: Vec<(&str, String)> = vec![
+            ("LEDGER_DB_SIGN_IN", "lakebase_oauth".to_owned()),
+            ("LEDGER_ADMIN_DB_FILE", admin.to_str().unwrap().to_owned()),
+            ("LEDGER_DB_TLS", "off".to_owned()),
+        ];
+        env.extend(extra.iter().cloned());
+        let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        ran(&["managed-role"], &pairs)
+    };
+
+    // No role named: a Lakebase role has no default, because it is an application id.
+    let (code, said) = base(&[]);
+    assert_eq!(code, Some(2));
+    assert!(said.contains("set LEDGER_APPLICATION_ROLE"), "{said}");
+
+    // A name that is not an application id, with no connection made.
+    let (code, said) = base(&[("LEDGER_APPLICATION_ROLE", "ledger_app".to_owned())]);
+    assert_eq!(code, Some(2));
+    assert!(said.contains("application id"), "{said}");
+
+    // No administrator's sign-in file of its own.
+    let (code, said) = base(&[("LEDGER_APPLICATION_ROLE", app.to_owned())]);
+    assert_eq!(code, Some(2));
+    assert!(
+        said.contains("LEDGER_ADMIN_OAUTH_FILE is not set"),
+        "{said}"
+    );
+
+    // The administrator's file is the API's own: refused, so the administrator's credential can never
+    // be the one the API reads.
+    let (code, said) = base(&[
+        ("LEDGER_APPLICATION_ROLE", app.to_owned()),
+        (
+            "LEDGER_ADMIN_OAUTH_FILE",
+            oauth.to_str().unwrap().to_owned(),
+        ),
+        ("LEDGER_DB_OAUTH_FILE", oauth.to_str().unwrap().to_owned()),
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(said.contains("must not be the API's own"), "{said}");
+
+    // A sign-in that fails says so, in a fixed phrase, and names nothing.
+    let (code, said) = base(&[
+        ("LEDGER_APPLICATION_ROLE", app.to_owned()),
+        (
+            "LEDGER_ADMIN_OAUTH_FILE",
+            oauth.to_str().unwrap().to_owned(),
+        ),
+    ]);
+    assert_eq!(code, Some(2));
+    assert!(
+        said.trim_end().starts_with(
+            "ledger-api: managed-role: the administrator could not sign in to the database: "
+        ),
+        "{said}"
+    );
+    for private in [
+        "marker-secret",
+        "marker-id",
+        "marker-endpoint",
+        "db-marker",
+        "marker_admin",
+        app,
+        "127.0.0.1",
+    ] {
+        assert!(!said.contains(private), "{said}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn it_refuses_a_public_listener_off_loopback_without_tls() {
     let (code, said) = refused(&[("LEDGER_LISTEN", "0.0.0.0:8080")]);
@@ -439,7 +662,8 @@ async fn two_cells_move_value_through_the_real_binaries_over_mutual_tls() {
         ExtendedKeyUsagePurpose::ServerAuth,
         ExtendedKeyUsagePurpose::ClientAuth,
     ];
-    let cert = params.signed_by(&key, &ca, &ca_key).unwrap();
+    let ca_issuer = rcgen::Issuer::new(ca_params, ca_key);
+    let cert = params.signed_by(&key, &ca_issuer).unwrap();
     let write = |name: &str, text: String| {
         let p = dir.join(name);
         std::fs::write(&p, text).unwrap();
@@ -652,7 +876,7 @@ fn a_word_other_than_migrate_is_refused() {
     assert_eq!(code, Some(2));
     assert_eq!(
         said.trim_end(),
-        "ledger-api: the only command is `migrate`; with none, it serves"
+        "ledger-api: the commands are `migrate` and `managed-role`; with none, it serves"
     );
 }
 
@@ -800,4 +1024,81 @@ async fn the_normal_start_never_changes_the_schema_and_still_says_to_migrate_fir
         .unwrap()
         .get(0);
     assert!(!made, "the start must not make the schema");
+}
+
+#[test]
+fn managed_role_on_azure_and_google_cloud_asks_for_what_ties_the_role_and_prints_none_of_it() {
+    let dir = std::env::temp_dir().join(format!("ledger-api-role-clouds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let admin = dir.join("admin.conn");
+    std::fs::write(
+        &admin,
+        format!(
+            "host=db-marker.internal port=1 user=marker_admin {}=marker-secret dbname=postgres",
+            "password"
+        ),
+    )
+    .unwrap();
+    let admin = admin.to_str().unwrap();
+    // The object id file holds something that is not an id: it is refused and never quoted.
+    let bad_id = dir.join("object-id");
+    std::fs::write(&bad_id, "marker-not-an-object-id\n").unwrap();
+    for (pairs, says) in [
+        // Azure with no object id and no file.
+        (
+            vec![("LEDGER_DB_SIGN_IN", "azure_entra")],
+            "LEDGER_APPLICATION_OBJECT_ID",
+        ),
+        // Azure with a file that cannot be read.
+        (
+            vec![
+                ("LEDGER_DB_SIGN_IN", "azure_entra"),
+                (
+                    "LEDGER_APPLICATION_OBJECT_ID_FILE",
+                    "/nonexistent/object-id",
+                ),
+            ],
+            "LEDGER_APPLICATION_OBJECT_ID",
+        ),
+        // Azure with a file that does not hold an object id.
+        (
+            vec![
+                ("LEDGER_DB_SIGN_IN", "azure_entra"),
+                (
+                    "LEDGER_APPLICATION_OBJECT_ID_FILE",
+                    bad_id.to_str().unwrap(),
+                ),
+            ],
+            "an Entra object id is a lower case UUID",
+        ),
+        // Google Cloud has no default role, because only the IAM user works.
+        (
+            vec![("LEDGER_DB_SIGN_IN", "gcp_iam")],
+            "LEDGER_APPLICATION_ROLE to the IAM user",
+        ),
+        // And a role that is not an IAM user is refused with no connection made.
+        (
+            vec![
+                ("LEDGER_DB_SIGN_IN", "gcp_iam"),
+                ("LEDGER_APPLICATION_ROLE", "ledger_app"),
+            ],
+            "a role, database or schema name is not allowed",
+        ),
+    ] {
+        let mut all = vec![("LEDGER_ADMIN_DB_FILE", admin)];
+        all.extend(pairs);
+        let (code, said) = ran(&["managed-role"], &all);
+        assert_eq!(code, Some(2), "{said}");
+        assert!(said.contains(says), "{says}: {said}");
+        for private in [
+            "marker-secret",
+            "db-marker",
+            "marker_admin",
+            "marker-not-an-object-id",
+            "/nonexistent",
+        ] {
+            assert!(!said.contains(private), "{said}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }

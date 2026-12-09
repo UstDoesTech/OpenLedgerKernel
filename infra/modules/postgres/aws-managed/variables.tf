@@ -54,3 +54,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "skip_final_snapshot" {
+  description = "Delete the cluster without a last snapshot. True only for a disposable environment, because the snapshot's name is used again by the next one."
+  type        = bool
+  default     = false
+}

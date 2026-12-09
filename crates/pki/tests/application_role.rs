@@ -110,8 +110,8 @@ impl Lab {
 #[ignore = "needs Postgres on port 5431"]
 async fn the_role_has_no_password_no_powers_and_owns_only_the_ledger_schema() {
     let lab = lab().await;
-    // The doc and the printed line say eight; this holds them to it.
-    assert_eq!(lab.plan().statements().len(), 8);
+    // The doc and the printed line say ten; this holds them to it.
+    assert_eq!(lab.plan().statements().len(), 10);
     let report = apply(&lab.admin, &lab.plan()).await.unwrap();
     assert_eq!(
         report.to_string(),
@@ -131,6 +131,63 @@ async fn the_role_has_no_password_no_powers_and_owns_only_the_ledger_schema() {
     assert!(parts.contains(&"rds_iam"), "tied to the identity: {s}");
     assert!(parts.contains(&lab.role.as_str()), "owns the ledger schema");
     lab.finish().await;
+}
+
+/// RDS's administrator is not a superuser: it can make roles and databases and owns the database,
+/// and it can grant `rds_iam`. PostgreSQL 16 does not let a role act as one it made unless it is
+/// given that, so a run as a superuser proves too little (K-24cc).
+#[tokio::test]
+#[ignore = "needs Postgres on port 5431"]
+async fn it_works_for_an_administrator_that_is_not_a_superuser_and_again_changes_nothing() {
+    let lab = lab().await;
+    let admin_name = format!("adm_{}", lab.role);
+    lab.root
+        .batch_execute(&format!(
+            "create role {admin_name} login createrole createdb; \
+             grant rds_iam to {admin_name} with admin option; \
+             alter database {} owner to {admin_name}",
+            lab.database
+        ))
+        .await
+        .unwrap();
+    let admin = open(&format!(
+        "host=127.0.0.1 port=5431 user={admin_name} dbname={}",
+        lab.database
+    ))
+    .await;
+    // Not a superuser, so the test is the point.
+    let sup: bool = admin
+        .query_one(
+            "select rolsuper from pg_roles where rolname = current_user",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(!sup);
+
+    apply(&admin, &lab.plan()).await.unwrap();
+    let first = lab.snapshot().await;
+    assert!(
+        first.contains(&lab.role),
+        "the role owns the schema: {first}"
+    );
+    apply(&admin, &lab.plan()).await.unwrap();
+    assert_eq!(lab.snapshot().await, first);
+
+    drop(admin);
+    lab.root
+        .batch_execute(&format!("alter database {} owner to ledger", lab.database))
+        .await
+        .unwrap();
+    // The administrator still holds the role's membership until the role is dropped with it.
+    let role = lab.role.clone();
+    lab.finish().await;
+    let root = open(ADMIN).await;
+    root.batch_execute(&format!("drop role {admin_name}"))
+        .await
+        .unwrap();
+    let _ = role;
 }
 
 #[tokio::test]
@@ -295,16 +352,114 @@ fn a_failed_run_prints_no_host_role_password_or_token() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Runs the command and gives its exit status and everything it printed.
+fn managed_role(args: &[&str]) -> (bool, String) {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_ledger-pki"))
+        .args(args)
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), text)
+}
+
 #[test]
-fn only_aws_is_supported_so_far_and_a_cloud_is_needed() {
-    for args in [
-        vec!["managed-role"],
-        vec!["managed-role", "--cloud", "azure", "--admin-file", "x"],
+fn a_cloud_is_needed_and_each_cloud_is_refused_without_what_ties_its_role() {
+    for (args, says) in [
+        (vec!["managed-role"], "--cloud is needed"),
+        (
+            vec!["managed-role", "--cloud", "lakebase", "--admin-file", "x"],
+            "--cloud is aws, azure or gcp",
+        ),
+        (
+            vec!["managed-role", "--cloud", "azure", "--admin-file", "x"],
+            "--object-id is needed for azure",
+        ),
+        (
+            vec!["managed-role", "--cloud", "gcp", "--admin-file", "x"],
+            "--role is needed for gcp",
+        ),
+        (
+            vec![
+                "managed-role",
+                "--cloud",
+                "gcp",
+                "--role",
+                "ledger_app",
+                "--admin-file",
+                "x",
+            ],
+            "a role, database or schema name is not allowed",
+        ),
+        (
+            vec![
+                "managed-role",
+                "--cloud",
+                "azure",
+                "--object-id",
+                "not-a-uuid",
+                "--admin-file",
+                "x",
+            ],
+            "an Entra object id is a lower case UUID",
+        ),
     ] {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_ledger-pki"))
-            .args(&args)
-            .output()
-            .unwrap();
-        assert!(!out.status.success());
+        let (ok, text) = managed_role(&args);
+        assert!(!ok, "{args:?}");
+        assert!(text.contains(says), "{args:?}: {text}");
     }
+}
+
+#[test]
+fn a_failed_azure_or_google_cloud_run_prints_no_host_role_object_id_or_token() {
+    let dir = std::env::temp_dir().join(format!("pki-role-clouds-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("admin");
+    let marker = "marker-token-7a2e";
+    std::fs::write(
+        &file,
+        format!(
+            "host=db-marker.internal port=1 user=marker_admin password={marker} dbname=postgres"
+        ),
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    for args in [
+        vec![
+            "managed-role",
+            "--cloud",
+            "azure",
+            "--object-id",
+            "1a1a1a1a-2b2b-4c3c-8d4d-5e5e5e5e5e5e",
+            "--admin-file",
+            file,
+        ],
+        vec![
+            "managed-role",
+            "--cloud",
+            "gcp",
+            "--role",
+            "ledger-api@my-project-1.iam",
+            "--admin-file",
+            file,
+        ],
+    ] {
+        let (ok, text) = managed_role(&args);
+        assert!(!ok);
+        for private in [
+            marker,
+            "db-marker",
+            "marker_admin",
+            "ledger_app",
+            "1a1a1a1a",
+            "ledger-api@my-project-1",
+        ] {
+            assert!(!text.contains(private), "the output has {private}");
+        }
+        assert!(text.contains("signing in as the administrator"), "{text}");
+    }
+    let _ = std::fs::remove_dir_all(dir);
 }

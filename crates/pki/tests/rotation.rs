@@ -80,7 +80,6 @@ fn run(
         now: OffsetDateTime::now_utc(),
         settle: Duration::from_secs(420),
         sleep: &|_| {},
-        database: None,
     }
     .run(kind)
 }
@@ -346,7 +345,6 @@ fn the_steps_go_lists_then_calls_then_old_credentials_out_with_a_wait_between() 
         now: OffsetDateTime::now_utc(),
         settle: Duration::from_secs(420),
         sleep: &sleep,
-        database: None,
     }
     .run(Kind::All)
     .unwrap();
@@ -802,7 +800,6 @@ fn a_database_authority_that_is_not_a_certificate_is_refused_without_its_text() 
 mod proving {
     use super::*;
     use ledger_pki::manifest::{Database, DatabaseKind};
-    use ledger_pki::{AdministratorCopy, DatabaseSource, Simulated};
 
     fn proving_manifest(names: &[&str]) -> Manifest {
         let mut m = manifest(names);
@@ -812,11 +809,19 @@ mod proving {
                 host: format!("db-{}.cells.example", names[i]),
                 port: 5432 + i as u16,
                 kind: DatabaseKind::SelfHosted,
-                credential_secret: format!("administrator-of-{}", names[i]),
                 nodes: vec![],
+                sign_in: None,
+                role: None,
+                name: None,
             });
         }
         m
+    }
+
+    const ADMIN_MARKER: &str = "administrator-marker-never-read";
+
+    fn administrator_of(cell: &str) -> String {
+        format!("administrator-of-{cell}")
     }
 
     /// Cells' API secrets start empty, as OpenTofu makes them, and each cell has its own
@@ -825,21 +830,13 @@ mod proving {
         let s = MemoryStore::new();
         for c in &m.cells {
             s.put(c.cloud, &c.secret, "");
-            let d = c.database.as_ref().unwrap();
-            s.put(
-                c.cloud,
-                &d.credential_secret,
-                &format!("admin-password-of-{}", c.name),
-            );
+            // Held where the node agent writes it. Nothing in a run may read it (K-19dd).
+            s.put(c.cloud, &administrator_of(&c.name), ADMIN_MARKER);
         }
         s
     }
 
-    fn run_with(
-        m: &Manifest,
-        s: &dyn SecretStore,
-        source: Option<&dyn DatabaseSource>,
-    ) -> Result<ledger_pki::Report, PkiError> {
+    fn run_with(m: &Manifest, s: &dyn SecretStore) -> Result<ledger_pki::Report, PkiError> {
         Rotation {
             manifest: m,
             signer: signer(),
@@ -847,102 +844,23 @@ mod proving {
             now: OffsetDateTime::now_utc(),
             settle: Duration::from_secs(420),
             sleep: &|_| {},
-            database: source,
         }
         .run(Kind::All)
     }
 
-    /// A store that refuses every read, as a cloud does when the run's role has no right to it.
-    struct Refusing;
-
-    impl SecretStore for Refusing {
-        fn read(&self, _: Cloud, _: &str) -> Result<Option<String>, PkiError> {
-            Err(PkiError::Command {
-                code: 1,
-                doing: "reading a secret",
-                tool: "gcloud",
-                cause: "permission refused",
-            })
-        }
-        fn write(&self, _: Cloud, _: &str, _: &str) -> Result<(), PkiError> {
-            Ok(())
-        }
-    }
-
     #[test]
-    fn a_cell_with_no_administrator_credential_yet_is_named_by_its_cloud_and_nothing_else() {
-        let m = proving_manifest(&["cell-one", "cell-two", "cell-three"]);
-        let s = MemoryStore::new();
-        for c in &m.cells {
-            s.put(c.cloud, &c.database.as_ref().unwrap().credential_secret, "");
-            let said = AdministratorCopy::new(&s)
-                .connection(c)
-                .expect_err("no credential yet")
-                .to_string();
-            let word = match c.cloud {
-                Cloud::Aws => "aws",
-                Cloud::Azure => "azure",
-                Cloud::Gcp => "gcp",
-            };
-            assert!(said.contains(&format!("in {word} has no administrator credential yet")));
-            assert!(!said.contains(&c.name) && !said.contains("administrator-of"));
-        }
-    }
-
-    #[test]
-    fn the_placeholder_in_an_unwritten_azure_secret_is_not_taken_for_a_credential() {
-        let m = proving_manifest(&["cell-one", "cell-two", "cell-three"]);
-        let s = MemoryStore::new();
-        let azure = m.cells.iter().find(|c| c.cloud == Cloud::Azure).unwrap();
-        s.put(
-            azure.cloud,
-            &azure.database.as_ref().unwrap().credential_secret,
-            "set-by-the-primary-on-first-start\n",
-        );
-        let said = AdministratorCopy::new(&s)
-            .connection(azure)
-            .expect_err("a placeholder is no credential")
-            .to_string();
-        assert!(said.contains("has no administrator credential yet"));
-    }
-
-    #[test]
-    fn a_refused_read_of_the_administrator_credential_says_which_tool_and_why() {
-        let m = proving_manifest(&["cell-one"]);
-        let copy = AdministratorCopy::new(&Refusing);
-        let said = copy
-            .connection(&m.cells[0])
-            .expect_err("a refused read is an error")
-            .to_string();
-        assert_eq!(
-            said,
-            "a command failed (exit code 1) while reading a secret: gcloud, permission refused"
-        );
-        assert!(!said.contains("administrator-of-cell-one"));
-    }
-
-    #[test]
-    fn a_proving_run_fills_what_is_missing_and_each_cell_gets_only_its_own_database() {
+    fn a_proving_run_fills_tokens_and_leaves_the_database_connection_to_the_node_agent() {
         let m = proving_manifest(&["cell-one", "cell-two", "cell-three"]);
         let s = empty_store(&m);
-        let copy = AdministratorCopy::new(&s);
-        let report = run_with(&m, &s, Some(&copy)).unwrap();
+        let report = run_with(&m, &s).unwrap();
+        // No connection is made: that is the node agent's (K-19db). So each cell is still short of one.
         assert_eq!(
             (report.databases, report.tokens, report.incomplete),
-            (3, 3, 0)
+            (0, 3, 3)
         );
-        for (i, c) in m.cells.iter().enumerate() {
+        for c in &m.cells {
             let e = entries(&s, c);
-            let conn = &e["db.conn"];
-            assert!(conn.contains(&format!("host=db-{}.cells.example", c.name)));
-            assert!(conn.contains(&format!("port={}", 5432 + i)));
-            assert!(conn.contains(&format!("admin-password-of-{}", c.name)));
-            for other in m.cells.iter().filter(|o| o.name != c.name) {
-                assert!(
-                    !conn.contains(&other.name),
-                    "a cell's secret must hold only its own database"
-                );
-            }
+            assert!(!e.contains_key("db.conn"));
             // One fresh token for the tenant, not shared with another cell.
             let tokens: serde_json::Value = serde_json::from_str(&e["tokens.json"]).unwrap();
             assert_eq!(tokens.as_array().unwrap().len(), 1);
@@ -958,7 +876,6 @@ mod proving {
     fn entries_that_are_there_are_left_alone_and_a_second_run_makes_nothing() {
         let m = proving_manifest(&["cell-one", "cell-two"]);
         let s = empty_store(&m);
-        let copy = AdministratorCopy::new(&s);
         let sg = signer();
         let sign = |sg: Arc<dyn Signer>| {
             Rotation {
@@ -968,7 +885,6 @@ mod proving {
                 now: OffsetDateTime::now_utc(),
                 settle: Duration::ZERO,
                 sleep: &|_| {},
-                database: Some(&copy),
             }
             .run(Kind::All)
             .unwrap()
@@ -979,7 +895,6 @@ mod proving {
         assert_eq!((again.databases, again.tokens), (0, 0));
         for (c, b) in m.cells.iter().zip(&before) {
             let e = entries(&s, c);
-            assert_eq!(e["db.conn"], b["db.conn"]);
             assert_eq!(
                 e["tokens.json"], b["tokens.json"],
                 "a token in use is never replaced"
@@ -994,8 +909,7 @@ mod proving {
             &m.cells[0].secret,
             r#"{"db.conn":"their own","tokens.json":"[{\"token\":\"theirs\"}]"}"#,
         );
-        let copy = AdministratorCopy::new(&s);
-        let report = run_with(&m, &s, Some(&copy)).unwrap();
+        let report = run_with(&m, &s).unwrap();
         assert_eq!((report.databases, report.tokens), (0, 0));
         assert_eq!(entries(&s, &m.cells[0])["db.conn"], "their own");
     }
@@ -1015,8 +929,7 @@ mod proving {
     fn a_proving_run_makes_the_test_user_with_a_hash_and_keeps_the_password_in_the_secret() {
         let m = proving_manifest(&["cell-one", "cell-two", "cell-three"]);
         let s = empty_store(&m);
-        let copy = AdministratorCopy::new(&s);
-        let report = run_with(&m, &s, Some(&copy)).unwrap();
+        let report = run_with(&m, &s).unwrap();
         assert_eq!(report.users, 3);
 
         let mut passwords = Vec::new();
@@ -1060,8 +973,7 @@ mod proving {
     fn the_counts_line_says_how_many_users_were_made_and_never_the_password_or_the_hash() {
         let m = proving_manifest(&["cell-one", "cell-two"]);
         let s = empty_store(&m);
-        let copy = AdministratorCopy::new(&s);
-        let report = run_with(&m, &s, Some(&copy)).unwrap();
+        let report = run_with(&m, &s).unwrap();
         let line = report.to_string();
         assert!(line.contains("test users made: 2"), "{line}");
         for c in &m.cells {
@@ -1076,9 +988,8 @@ mod proving {
     fn a_second_run_keeps_the_user_and_the_password_and_a_persons_own_list_is_never_touched() {
         let m = proving_manifest(&["cell-one", "cell-two"]);
         let s = empty_store(&m);
-        let copy = AdministratorCopy::new(&s);
         let sg = signer();
-        let run = |m: &Manifest, s: &MemoryStore, copy: &AdministratorCopy<'_>| {
+        let run = |m: &Manifest, s: &MemoryStore| {
             Rotation {
                 manifest: m,
                 signer: sg.clone(),
@@ -1086,14 +997,13 @@ mod proving {
                 now: OffsetDateTime::now_utc(),
                 settle: Duration::ZERO,
                 sleep: &|_| {},
-                database: Some(copy),
             }
             .run(Kind::All)
             .unwrap()
         };
-        run(&m, &s, &copy);
+        run(&m, &s);
         let before = entries(&s, &m.cells[0]);
-        let again = run(&m, &s, &copy);
+        let again = run(&m, &s);
         assert_eq!(again.users, 0);
         let after = entries(&s, &m.cells[0]);
         assert_eq!(after["users.json"], before["users.json"]);
@@ -1106,8 +1016,7 @@ mod proving {
             &m.cells[0].secret,
             r#"{"users.json":"[]-theirs"}"#,
         );
-        let copy = AdministratorCopy::new(&s);
-        let report = run_with(&m, &s, Some(&copy)).unwrap();
+        let report = run_with(&m, &s).unwrap();
         assert_eq!(report.users, 0);
         let e = entries(&s, &m.cells[0]);
         assert_eq!(e["users.json"], "[]-theirs");
@@ -1122,7 +1031,7 @@ mod proving {
         let mut m = proving_manifest(&["cell-one"]);
         m.proving = false;
         let s = empty_store(&m);
-        let report = run_with(&m, &s, None).unwrap();
+        let report = run_with(&m, &s).unwrap();
         assert_eq!(report.users, 0);
         let e = entries(&s, &m.cells[0]);
         assert!(!e.contains_key("users.json"));
@@ -1134,8 +1043,7 @@ mod proving {
         let mut m = proving_manifest(&["cell-one"]);
         m.proving = false;
         let s = empty_store(&m);
-        let copy = AdministratorCopy::new(&s);
-        let report = run_with(&m, &s, Some(&copy)).unwrap();
+        let report = run_with(&m, &s).unwrap();
         assert_eq!(
             (report.databases, report.tokens, report.incomplete),
             (0, 0, 1)
@@ -1145,89 +1053,80 @@ mod proving {
     }
 
     #[test]
-    fn a_credential_that_cannot_be_read_stops_the_run_with_nothing_written() {
-        let m = proving_manifest(&["cell-one", "cell-two"]);
-        let s = empty_store(&m);
-        // The second cell's administrator has not been written yet.
-        s.put(
-            m.cells[1].cloud,
-            &m.cells[1].database.as_ref().unwrap().credential_secret,
-            "",
-        );
-        let copy = AdministratorCopy::new(&s);
-        let err = run_with(&m, &s, Some(&copy)).unwrap_err().to_string();
-        assert!(!err.contains("cell-two") && !err.contains("administrator-of"));
-        for c in &m.cells {
-            assert_eq!(s.read(c.cloud, &c.secret).unwrap().unwrap_or_default(), "");
-        }
-        assert_eq!(
-            s.read(m.cells[0].cloud, AUTHORITY)
-                .unwrap()
-                .unwrap_or_default(),
-            ""
-        );
-    }
-
-    #[test]
-    fn a_proving_run_without_a_source_and_a_managed_cell_are_refused() {
-        let m = proving_manifest(&["cell-one"]);
-        let s = empty_store(&m);
-        assert!(run_with(&m, &s, None).is_err());
-
-        let mut managed = proving_manifest(&["cell-one"]);
-        managed.cells[0].database.as_mut().unwrap().kind = DatabaseKind::Managed;
-        let s = empty_store(&managed);
-        let copy = AdministratorCopy::new(&s);
-        assert!(run_with(&managed, &s, Some(&copy)).is_err());
-    }
-
-    #[test]
-    fn a_proving_manifest_must_give_each_cells_database() {
+    fn a_manifest_that_names_an_administrator_secret_is_refused_and_a_bad_host_still_is() {
+        // The manifest has nowhere to name the administrator's secret, so a run cannot be given one.
         let text = r#"{"authority":{"key_id":"k","certificate_secret":"c"},"tenants":["ten_a"],
             "proving":true,
             "cells":[{"name":"a","cloud":"aws","secret":"s","address":"10.0.0.1","internal_port":8444}]}"#;
-        assert!(Manifest::parse(text).is_err());
+        assert!(
+            Manifest::parse(text).is_ok(),
+            "a proving cell needs no database"
+        );
+        let named = text.replace(
+            r#""internal_port":8444"#,
+            r#""internal_port":8444,"database":{"host":"x","port":5432,"kind":"self_hosted","credential_secret":"c"}"#,
+        );
+        assert!(Manifest::parse(&named).is_err());
         let bad_host = text.replace(
             r#""internal_port":8444"#,
-            r#""internal_port":8444,"database":{"host":"x y","port":5432,"kind":"self_hosted","credential_secret":"c"}"#,
+            r#""internal_port":8444,"database":{"host":"x y","port":5432,"kind":"self_hosted"}"#,
         );
         assert!(Manifest::parse(&bad_host).is_err());
     }
 
-    #[test]
-    fn the_connection_string_keeps_any_password_and_is_one_a_driver_reads() {
-        // Made for this run, so no password is written in the source. Each has a character that
-        // needs quoting.
-        let unique = {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            format!("{nanos:x}")
-        };
-        // The characters that need quoting are read from a file, one case to a line.
-        let cases = std::fs::read_to_string(
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/odd_characters.txt"),
-        )
-        .unwrap();
-        assert!(cases.lines().count() >= 5);
-        for odd in cases.lines() {
-            let made = format!("{unique}{odd}{unique}");
-            let line =
-                ledger_pki::database::connection_string("db.example", 5432, "ledger_admin", &made);
-            let config: tokio_postgres::Config = line.parse().expect("the driver must read it");
-            assert_eq!(config.get_user(), Some("ledger_admin"));
-            assert_eq!(config.get_password(), Some(made.as_bytes()));
-            assert_eq!(config.get_ports(), [5432]);
+    /// Every read of every secret, by name. A read of an administrator's secret fails the test.
+    struct Watching {
+        inner: MemoryStore,
+        reads: std::sync::Mutex<Vec<String>>,
+    }
+
+    impl SecretStore for Watching {
+        fn read(&self, cloud: Cloud, secret: &str) -> Result<Option<String>, PkiError> {
+            self.reads.lock().unwrap().push(secret.to_owned());
+            self.inner.read(cloud, secret)
+        }
+        fn write(&self, cloud: Cloud, secret: &str, value: &str) -> Result<(), PkiError> {
+            self.inner.write(cloud, secret, value)
         }
     }
 
     #[test]
-    fn the_simulated_source_holds_no_credential() {
-        let m = proving_manifest(&["cell-one"]);
-        let line = Simulated.connection(&m.cells[0]).unwrap();
-        assert!(line.contains("host=db-cell-one.cells.example"));
-        assert!(!line.contains("password"));
+    fn no_run_asks_for_a_cells_administrator_credential_proving_or_not() {
+        for proving in [true, false] {
+            for kind in [Kind::All, Kind::Certificates, Kind::Credentials] {
+                let mut m = proving_manifest(&["cell-one", "cell-two", "cell-three"]);
+                m.proving = proving;
+                let s = Watching {
+                    inner: empty_store(&m),
+                    reads: std::sync::Mutex::new(vec![]),
+                };
+                Rotation {
+                    manifest: &m,
+                    signer: signer(),
+                    store: &s,
+                    now: OffsetDateTime::now_utc(),
+                    settle: Duration::ZERO,
+                    sleep: &|_| {},
+                }
+                .run(kind)
+                .unwrap();
+                let reads = s.reads.lock().unwrap();
+                assert!(!reads.is_empty(), "the run reads the secrets it rotates");
+                assert!(
+                    reads.iter().all(|r| !r.starts_with("administrator-of")),
+                    "a run asked for an administrator's secret (proving {proving}): {reads:?}"
+                );
+                // And nothing it wrote holds the administrator's marker.
+                for c in &m.cells {
+                    let held = s
+                        .inner
+                        .read(c.cloud, &c.secret)
+                        .unwrap()
+                        .unwrap_or_default();
+                    assert!(!held.contains(ADMIN_MARKER));
+                }
+            }
+        }
     }
 
     #[test]
@@ -1240,9 +1139,10 @@ mod proving {
         assert!(out.stderr.is_empty());
         let line = String::from_utf8(out.stdout).unwrap();
         assert_eq!(line.lines().count(), 1);
-        assert!(line.contains("database connections made: 3"), "{line}");
+        assert!(line.contains("database connections made: 0"), "{line}");
         assert!(line.contains("login files made: 3"), "{line}");
-        assert!(line.contains("cells still missing a file: 0"), "{line}");
+        // A run makes no connection, so each cell still waits for the node agent's.
+        assert!(line.contains("cells still missing a file: 3"), "{line}");
         let long_hex = line
             .split(|c: char| !c.is_ascii_hexdigit())
             .any(|run| run.len() >= 32);

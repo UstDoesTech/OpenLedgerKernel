@@ -88,3 +88,38 @@ variable "database_role" {
   type        = string
   default     = "ledger_app"
 }
+
+variable "create_database_role" {
+  description = "Runs the one-off step that makes a managed cell's application role from this machine (K-24cc). Off by default. While it is on, the machine's role may read the managed database's administrator secret, and that is the only time it may. Needs administrator_secret_arn. Switch it on for one apply and off again."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.create_database_role || var.lakebase || (var.administrator_secret_arn != null && var.database_resource_id != null)
+    error_message = "create_database_role needs the managed cell's administrator_secret_arn and database_resource_id, or a Lakebase cell, whose administrator's secret this module makes (K-24bo)."
+  }
+}
+
+variable "administrator_secret_arn" {
+  description = "The managed database's administrator secret, as RDS holds it. A reference, never the credential. Read only while create_database_role is on."
+  type        = string
+  default     = null
+}
+
+variable "disposable" {
+  description = "The environment is thrown away and made again, so nothing keeps a name for later: secrets have no recovery window. Leave false for anything else."
+  type        = bool
+  default     = false
+}
+
+variable "lakebase" {
+  description = "True when the cell is Lakebase. The machine then also reads the cell's Databricks client secret, which lakebase-access-aws makes, and signs in to the project with it (K-24bd). Not a secret."
+  type        = bool
+  default     = false
+}
+
+variable "node_identities" {
+  description = "The identities of a self-hosted cell's database machines, which may read and write this cell's API secret and no other (K-19dc). The primary's first start writes the application role's connection into it. Role names. Empty for a managed cell, and then nothing is granted."
+  type        = list(string)
+  default     = []
+}

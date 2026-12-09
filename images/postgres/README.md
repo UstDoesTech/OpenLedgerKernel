@@ -53,6 +53,34 @@ private route to it (a private endpoint) and the right to write and read that on
 reference in the wrong form stops the node before it makes a database. In the AWS case, run the
 container so that it can reach the metadata service (a hop limit of 2, or host networking).
 
+## The application role
+
+When `api_secret` and `api_host` are set on a primary, its first start also makes the role the API
+signs in as, and writes that role's connection string into the cell's API secret.
+
+```json
+{
+  "api_secret": "cell-a/api",
+  "api_host": "cell-a-db.internal",
+  "api_port": 5432
+}
+```
+
+`api_secret` is a reference in the same form as `secret_id`, for the same kind of store, and is not
+the administrator's secret. `api_host` is the address the API uses to reach the cell's database,
+which is not always the primary's own. `api_port` defaults to `port`. Set both or neither.
+
+- Before it makes anything, the primary reads the API secret and writes the same text back. A node
+  that cannot do that stops there, with nothing made.
+- The role is `ledger_app`. It has a password the agent makes (256 random bits, in hexadecimal),
+  and no power: no superuser, no making roles or databases, no group membership, no temporary
+  tables. It owns one schema, `ledger`, and its search path is that schema.
+- The password goes to the API secret's `db.conn` before the role exists, and is kept nowhere else.
+  Every other entry of the secret is kept as it was. If a run wrote the secret at the same moment,
+  the agent writes again, up to three times.
+- It happens only on a node's first start. A cell whose primary has already started has no such
+  role, and its `db.conn` stays as it was.
+
 ## How the nodes behave
 
 - **Commits.** The primary returns a commit once any one standby has it, so losing one node

@@ -11,7 +11,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 INFRA = ROOT / "infra"
-LAYER = INFRA / "envs" / "europe" / "identities"
+LAYER = INFRA / "envs" / "uk" / "identities"
 MODULES = INFRA / "modules" / "rotation-identity"
 PERMISSIONS = json.loads((INFRA / "rotation-identity.json").read_text())
 DOC = (ROOT / "docs" / "credentialed-workflows.md").read_text()
@@ -115,7 +115,7 @@ def test_every_aws_statement_names_its_resources_and_none_is_every_resource():
     assert not re.search(r'Resource\s*=\s*\[\s*"\*"', src)
     assert '"arn:aws:s3:::${var.plan_store_bucket}/*"' in src  # a whole-bucket plan store, only when no prefix is given
     statements = re.findall(r"Resource\s*=\s*(.+)", src)
-    assert len(statements) == 12  # sign, secrets, state, list state, logs, administrator, node certificates, etcd member certificates, etcd members' key, state key, logs key, secrets key
+    assert len(statements) == 12  # sign, secrets, state, list state, logs, node certificates, Lakebase sign-in write (K-24bt), etcd member certificates, etcd members' key, state key, logs key, secrets key
     for s in statements:
         assert "var." in s or "local." in s, s
 
@@ -145,15 +145,18 @@ def test_the_aws_role_is_assumed_only_with_a_web_identity_and_the_audience_is_ch
     assert src.count("AssumeRole") == 1
 
 
-def test_the_administrator_credential_is_read_only_when_proving():
-    src = hcl(LAYER)
-    assert 'administrator_secret_arn  = var.proving ?' in src
-    # The cells layer is read on every run (K-20b), whether or not it is a proving one.
-    assert 'state_keys                = concat(["${local.geo}/api", "${local.geo}/authority", "${local.geo}/cells"], var.control_plane ? ["${local.geo}/control-plane"] : [])' in src
-    assert 'administrator_secret_id = var.proving ?' in src
-    # The tool asks whether the secret has a version before it reads it, so both are needed.
-    assert set(PERMISSIONS["aws"]["administrator_secret"]) == {"secretsmanager:GetSecretValue", "secretsmanager:ListSecretVersionIds"}
-    assert set(PERMISSIONS["gcp"]["administrator_secret_roles"]) == {"roles/secretmanager.secretAccessor", "roles/secretmanager.viewer"}
+def test_no_identity_has_any_right_to_an_administrators_credential_and_the_cells_layer_is_still_read():
+    # K-19dd: the node agent writes the dedicated role's connection string, so no run reads a
+    # database administrator's credential, proving or not. Nothing here may name one again.
+    layer = hcl(LAYER)
+    modules = " ".join(hcl(MODULES / c) for c in ("aws", "azure", "gcp"))
+    for word in ("administrator", "var.proving"):
+        assert word not in layer and word not in modules, word
+    assert 'variable "proving"' not in layer
+    for cloud in PERMISSIONS.values():
+        assert not [k for k in cloud if "administrator" in k], cloud
+    # The cells layer is read on every run (K-20b).
+    assert 'state_keys                = concat(["${local.geo}/api", "${local.geo}/authority", "${local.geo}/cells"], var.control_plane ? ["${local.geo}/control-plane"] : [])' in layer
 
 
 # ---- Azure: a managed identity with roles on the vault only --------------------------------------
@@ -169,10 +172,10 @@ def test_azure_uses_a_managed_identity_so_it_needs_no_right_in_entra_id():
 def test_azure_roles_are_the_listed_ones_on_the_vault_and_never_on_the_subscription():
     src = hcl(MODULES / "azure")
     scopes = re.findall(r"^\s*scope\s*=\s*(.+)$", src, re.M)
-    assert scopes and all(s.strip() in ("var.vault_id", "var.administrator_vault_id") for s in scopes), scopes
+    assert scopes and all(s.strip() in ("var.vault_id",) for s in scopes), scopes
     assert not re.search(r"subscription|resource_group_id|management_group", " ".join(scopes))
-    roles = set(PERMISSIONS["azure"]["vault_roles"]) | set(PERMISSIONS["azure"]["administrator_vault_roles"])
-    assert roles == {"Key Vault Contributor", "Key Vault Secrets Officer", "Key Vault Secrets User"}
+    roles = set(PERMISSIONS["azure"]["vault_roles"])
+    assert roles == {"Key Vault Contributor", "Key Vault Secrets Officer"}
     for broad in ("Owner", "Contributor", "User Access Administrator", "Role Based Access Control Administrator"):
         assert broad not in roles
     assert not re.search(r'role_definition_name\s*=\s*"', src), "role names come from the permissions file"
@@ -184,12 +187,27 @@ def test_gcp_roles_are_the_listed_ones_and_only_on_secrets():
     src = hcl(MODULES / "gcp")
     assert "google_project_iam" not in src and "google_organization_iam" not in src and "google_folder_iam" not in src
     assert not re.search(r'resource "google_service_account_iam_(binding|policy)"', src)
-    assert src.count('resource "google_secret_manager_secret_iam_member"') == 4  # the API secret, the administrator secret, the database machines' secrets, the etcd members' secrets
-    roles = set(PERMISSIONS["gcp"]["secret_roles"]) | set(PERMISSIONS["gcp"]["administrator_secret_roles"])
+    assert src.count('resource "google_secret_manager_secret_iam_member"') == 3  # the API secret, the database machines' secrets, the etcd members' secrets
+    roles = set(PERMISSIONS["gcp"]["secret_roles"])
     for r in roles:
         assert r.startswith("roles/secretmanager."), r
         assert not re.search(r"admin|owner|editor", r, re.I), r
     assert not re.search(r"serviceAccountKey|google_service_account_key", src)
+
+
+def test_the_cloud_sql_right_is_one_conditioned_binding_in_the_api_layer_and_not_in_the_identities_layer():
+    """K-24gb. The identities layer's applier may not set project IAM, so the right is made in the api layer, for the
+    identity's email, on the one instance, with the roles the permissions file lists."""
+    assert PERMISSIONS["gcp"]["database_roles"] == ["roles/cloudsql.viewer"]
+    assert "resourcemanager.projects.setIamPolicy" in APPLIER["gcp"]["denied_permissions"]
+    api = hcl(ROOT / "infra" / "modules" / "api" / "gcp")
+    binding = re.search(r'resource "google_project_iam_member" "rotation_database" \{(.*?)\n\}', api, re.S).group(1)
+    assert "gcp.database_roles" in binding and 'var.rotation_identity_email == "" ? toset([])' in binding
+    assert 'resource.name == \\"projects/${data.google_project.this[0].project_id}/instances/${var.database_resource_id}\\"' in binding
+    assert 'member  = "serviceAccount:${var.rotation_identity_email}"' in binding
+    assert re.search(r"admin|owner|editor", " ".join(PERMISSIONS["gcp"]["database_roles"]), re.I) is None
+    assert 'rotation_identity_email = var.rotation_identity_email' in (ROOT / "infra" / "envs" / "uk" / "api" / "main.tf").read_text()
+    assert 'default     = ""' in (ROOT / "infra" / "envs" / "uk" / "api" / "variables.tf").read_text().split('variable "rotation_identity_email"')[1]
 
 
 def test_gcp_makes_no_key_so_no_secret_exists_to_leak():
@@ -214,9 +232,9 @@ def test_the_layer_outputs_the_four_environment_secrets_and_no_secret():
 def test_the_document_lists_every_permission_in_the_file():
     for a in all_actions(PERMISSIONS["aws"]):
         assert f"`{a}`" in DOC, f"{a} is not in docs/credentialed-workflows.md"
-    for r in PERMISSIONS["azure"]["vault_roles"] + PERMISSIONS["azure"]["administrator_vault_roles"]:
+    for r in PERMISSIONS["azure"]["vault_roles"]:
         assert r in DOC, r
-    for r in PERMISSIONS["gcp"]["secret_roles"] + PERMISSIONS["gcp"]["administrator_secret_roles"]:
+    for r in PERMISSIONS["gcp"]["secret_roles"] + PERMISSIONS["gcp"]["database_roles"]:
         assert f"`{r}`" in DOC, r
 
 
@@ -251,7 +269,7 @@ def test_the_applier_azure_role_is_custom_and_has_no_wildcard_or_data_action():
         assert a.startswith(("Microsoft.ManagedIdentity/", "Microsoft.Resources/subscriptions/resourceGroups/", "Microsoft.Authorization/roleAssignments/")), a
     assert not any("roleDefinitions" in a or "elevateAccess" in a or "policyAssignments" in a for a in azure["actions"])
     # The roles the identity can be given are the ones the permissions file lists, and no others.
-    listed = set(PERMISSIONS["azure"]["vault_roles"]) | set(PERMISSIONS["azure"]["administrator_vault_roles"])
+    listed = set(PERMISSIONS["azure"]["vault_roles"])
     assert set(azure["assignable_roles"]) == listed
 
 
@@ -298,7 +316,7 @@ def test_the_node_certificate_secrets_get_a_write_and_nothing_else_on_exactly_th
     layer = hcl(LAYER)
     # They come from the cells layer's nodes, never written by hand, and only for that cloud.
     assert 'node_secret_arns          = [for n in try(local.cells["aws"].nodes, []) : n.secret_ref]' in layer
-    assert 'node_secret_ids         = [for n in try(local.cells["gcp"].nodes, []) : n.secret_ref]' in layer
+    assert 'node_secret_ids        = [for n in try(local.cells["gcp"].nodes, []) : n.secret_ref]' in layer
     gcp = hcl(MODULES / "gcp")
     assert "local.gcp.node_secret_roles" in gcp and "var.node_secret_ids" in gcp
     # Azure's roles on the vault already cover its machines' secrets, so nothing is added there.
@@ -330,14 +348,55 @@ def test_the_layer_takes_the_members_secrets_and_key_from_the_control_plane_and_
     layer = hcl(LAYER)
     assert 'count   = var.control_plane ? 1 : 0' in layer
     assert 'member_secret_arns        = [for m in local.members : local.member_secrets[m.name] if m.cloud == "aws"]' in layer
-    assert 'member_secret_ids       = [for m in local.members : local.member_secrets[m.name] if m.cloud == "gcp"]' in layer
+    assert 'member_secret_ids      = [for m in local.members : local.member_secrets[m.name] if m.cloud == "gcp"]' in layer
     assert 'try(data.terraform_remote_state.control_plane[0].outputs.aws_kms_key_arn, "")' in layer
     variable = re.search(r'variable "control_plane" \{(.*?)\n\}', layer, re.S).group(1)
     assert "type        = bool" in variable and "default     = true" in variable
-    outputs = hcl(INFRA / "envs" / "europe" / "control-plane")
+    outputs = hcl(INFRA / "envs" / "uk" / "control-plane")
     assert 'output "aws_kms_key_arn"' in outputs and "aws_kms_key.control_plane.arn" in outputs
 
 
 def test_the_document_lists_the_etcd_member_rights():
     assert "etcd members' certificates" in DOC
     assert "`TF_VAR_control_plane`" in DOC or "control-plane layer" in DOC
+
+
+# ---- K-24bt: the one write the Lakebase workflow needs, and nothing else -----------------------------------------
+
+
+def test_the_lakebase_sign_in_write_is_put_only_on_a_secret_named_by_its_suffix_in_this_account_and_region():
+    aws = PERMISSIONS["aws"]
+    assert aws["lakebase_sign_in"] == ["secretsmanager:PutSecretValue"]
+    assert aws["lakebase_sign_in_suffix"] == "databricks-administrator"
+    src = hcl(MODULES / "aws")
+    block = re.search(r'Sid\s+= "WriteTheLakebaseSignIn"(.*?)\n    \}\],', src, re.S).group(1)
+    assert 'Effect   = "Allow"' in block and "Action   = local.aws.lakebase_sign_in" in block
+    assert "Resource = [local.lakebase_sign_in_secrets]" in block
+    # Region and account come from the API secret's own ARN, so the match is this cell's and no other.
+    assert 'arn:aws:secretsmanager:${local.api_arn_parts[3]}:${local.api_arn_parts[4]}:secret:*/${local.aws.lakebase_sign_in_suffix}-??????' in src
+    # It is the only secret the role may write by pattern, and nothing about it can be read, listed or removed.
+    write_only = {"secretsmanager:PutSecretValue"}
+    assert set(aws["lakebase_sign_in"]) == write_only
+    assert not {"secretsmanager:GetSecretValue", "secretsmanager:ListSecretVersionIds", "secretsmanager:DescribeSecret",
+                "secretsmanager:DeleteSecret", "secretsmanager:UpdateSecret"} & set(aws["lakebase_sign_in"])
+
+
+def test_the_guard_that_the_hcl_never_names_an_administrator_is_unchanged_and_the_name_lives_in_the_permissions_file():
+    layer = hcl(LAYER)
+    modules = " ".join(hcl(MODULES / c) for c in ("aws", "azure", "gcp"))
+    assert "administrator" not in layer and "administrator" not in modules
+    assert "administrator" in PERMISSIONS["aws"]["lakebase_sign_in_suffix"]
+    assert not [k for k in PERMISSIONS["aws"] if "administrator" in k]
+
+
+def test_nothing_is_added_for_azure_or_google_cloud_because_azure_already_writes_the_vault_and_google_has_no_lakebase_region():
+    assert PERMISSIONS["azure"]["vault_roles"] == ["Key Vault Contributor", "Key Vault Secrets Officer"]
+    assert not [k for k in PERMISSIONS["gcp"] if "lakebase" in k]
+    regions = json.loads((INFRA / "lakebase_regions.json").read_text())
+    assert not [r for r in regions.get("gcp", []) if r.startswith("europe-west2")]
+
+
+def test_the_document_says_the_workflow_signs_in_with_this_identity_writes_only_and_no_run_reads_the_secret():
+    assert "WriteTheLakebaseSignIn" in DOC or "databricks-administrator" in DOC
+    assert "`secretsmanager:PutSecretValue` on secrets named" in DOC
+    assert "no run reads" in DOC.lower()

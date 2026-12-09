@@ -28,12 +28,6 @@ variable "api_secret_arn" {
   type        = string
 }
 
-variable "administrator_secret_arn" {
-  description = "The AWS cell's administrator credential, which a proving run reads to fill a database connection. Empty for an environment that is not a proving one."
-  type        = string
-  default     = ""
-}
-
 variable "encryption_arn" {
   description = "The key that encrypts the API secret, if it is not the account's default key. Empty otherwise."
   type        = string

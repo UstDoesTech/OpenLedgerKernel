@@ -31,6 +31,27 @@ cargo test -p conformance --test active_active -- --ignored
   parts: the control plane decides who is home and whether the lease holds, and the database
   refuses a stale epoch. The lease scenarios test both. The two meet in the API, which is a later
   task.
+- **Reads and commands the reference has no model for have no Python pair.** The reference keeps a
+  bare account table, with no tenants, currencies, overdraft limits or products. The list of a
+  tenant's accounts (K-27) therefore has nothing in Python to compare with, and is shown by tests
+  against real Postgres instead: tenant isolation, paging with accounts arriving between pages,
+  and the refusal of a bad page size, cursor or query.
+- **Entry and journal reads (K-28) have no Python pair either.** The reference keeps entries by
+  transfer and has no tenants, journals, commands or posting dates. The one overlap is the order of
+  an account's surviving entries after a failover. `crates/conformance/tests/entry_pages.rs` shows
+  it on three real nodes: a caller who stops in the old home's log, even inside the voided tail,
+  carries on at the new home and sees each surviving entry once, in order.
+- **Payments to another bank (K-30) have no Python pair.** The reference has no tenants, journals,
+  settlement accounts or payments, so there is nothing in Python to compare with. The Rust
+  behaviour is shown by `crates/api/tests/payments.rs` against real Postgres, never a mock: value
+  moves to the settlement account in one journal; a repeat writes nothing; too little balance
+  writes nothing, not even the settlement account; a return is a new journal and no entry changes;
+  and the payee's details are searched for in every table, in each error and in the service's
+  log. The tests drive one cell, and apply the schema on all three nodes. They do not fail a
+  payment over between cells, so the entries of a payment follow the replication path that
+  the scenarios above already show. K-31 adds the reads of a payment, and the simulator controls,
+  in the same file. One test tries every pair of the four states against real Postgres, and a
+  refused move changes neither the state nor an entry.
 - **The failover drills use the orchestrator.** Promotion is `Orchestrator::promote` with a Postgres
   cell for each node. The old home is left out of the cells the orchestrator can reach, as an
   isolated node would be, and gets the fence when it rejoins.
@@ -116,9 +137,9 @@ night before stopped. If any seed fails it opens an issue with the failing seeds
 runs the first 20 seeds as part of the `integration` job.
 
 **What it does not do.** It uses the in-memory control plane (etcd under faults is
-`network_faults.rs`), and it does not run against Neon, because it needs Toxiproxy. It does not
-fail over an account while a transfer to it is still in flight: the transfer would be finished
-at the cell that was its home when it was sent (task K-09). Faults are injected by the proxy, so
+`network_faults.rs`), and it does not run against Neon, because it needs Toxiproxy. It fails an
+account over while a transfer to it is in flight: recovery finishes the transfer at the account's
+current home (task K-09, `recovery_homes.rs` for the two fixed cases). Faults are injected by the proxy, so
 a run is repeatable in what it does but not to the millisecond: timing can change which unknown
 outcomes happen, and the checks hold for all of them.
 

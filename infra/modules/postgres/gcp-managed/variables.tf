@@ -53,3 +53,9 @@ variable "labels" {
   type        = map(string)
   default     = {}
 }
+
+variable "name_suffix" {
+  description = "Added to the instance's name, so that an instance made again does not meet the name that Google holds back."
+  type        = string
+  default     = ""
+}

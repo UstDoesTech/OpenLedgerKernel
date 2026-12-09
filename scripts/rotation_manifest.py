@@ -26,12 +26,16 @@ def value(outputs: dict, name: str):
 
 
 KINDS = {"self_hosted", "managed"}
+SIGN_IN = {"aws": "aws_iam", "azure": "azure_entra", "gcp": "gcp_iam"}
 PLAIN = re.compile(r"[A-Za-z0-9._:-]+")
+# A Cloud SQL IAM database user: a service account's name, then @, then the project and .iam.
+IAM_USER = re.compile(r"[a-z][a-z0-9_-]*@[a-z0-9_.-]+\.iam")
 
 
 def databases(cells_outputs: dict) -> dict:
-    """Each cloud's own database: the name its certificate carries, the port and the secret that
-    holds the administrator's credential. Never the credential."""
+    """Each cloud's own database: the name its certificate carries, the port and how it is run. The
+    manifest has no place for the secret that holds the administrator's credential, so a run cannot
+    be given one (K-19dd)."""
     cells = value(cells_outputs, "cells")
     if not isinstance(cells, dict) or set(cells) - CLOUDS:
         raise SystemExit("the cells layer lists a cloud that is not aws, azure or gcp")
@@ -42,15 +46,17 @@ def databases(cells_outputs: dict) -> dict:
             raise SystemExit("a cell's database host is not a plain name")
         if not isinstance(port, int) or not 0 < port < 65536:
             raise SystemExit("a cell's database port is not a port")
-        if c.get("kind") not in KINDS or not c.get("secret_ref"):
-            raise SystemExit("a cell's database has no kind or credential secret")
+        if c.get("kind") not in KINDS:
+            raise SystemExit("a cell's database has no kind")
         out[cloud] = {
             "host": host,
             "port": port,
             "kind": c["kind"],
-            "credential_secret": c["secret_ref"],
             "nodes": nodes(c),
         }
+        if c["kind"] == "managed":
+            # How the service signs in to a managed database (D-24), by the cloud it is in.
+            out[cloud]["sign_in"] = SIGN_IN[cloud]
     return out
 
 
@@ -94,7 +100,7 @@ def etcd_members(control_plane: dict) -> list:
 
 
 def build(api: dict, authority: dict, cells_outputs: dict | None = None, proving: bool = False,
-          control_plane: dict | None = None) -> dict:
+          control_plane: dict | None = None, db_ca: dict | None = None) -> dict:
     apis = value(api, "apis")
     tenant = value(api, "tenant")
     if not isinstance(tenant, str) or not re.fullmatch(r"ten_[a-z0-9]+", tenant):
@@ -119,6 +125,17 @@ def build(api: dict, authority: dict, cells_outputs: dict | None = None, proving
             if cloud not in dbs:
                 raise SystemExit("the cells layer has no database for a cell the api layer lists")
             entry["database"] = dbs[cloud]
+            if cloud == "gcp" and dbs[cloud]["kind"] == "managed":
+                # The service signs in as the IAM user the api layer made, and no other name works on
+                # Cloud SQL, so the manifest carries it (K-24ce). Azure's role is the plain default,
+                # which the application role step also defaults to.
+                user = a.get("database_user")
+                if not (isinstance(user, str) and len(user) <= 63 and IAM_USER.fullmatch(user)):
+                    raise SystemExit("a managed Google Cloud cell's api entry gives no database_user that is an IAM user")
+                entry["database"]["role"] = user
+            # The cloud's public CA bundle for a managed database. Public, so it goes in the manifest.
+            if dbs[cloud]["kind"] == "managed" and db_ca and cloud in db_ca:
+                entry["db_ca"] = db_ca[cloud]
         cells.append(entry)
     manifest = {
         "authority": {
@@ -137,7 +154,30 @@ def build(api: dict, authority: dict, cells_outputs: dict | None = None, proving
     return manifest
 
 
+def take_db_ca(argv: list[str]) -> tuple[list[str], dict]:
+    """Removes each `--db-ca <cloud>=<file>` and reads the file, which holds a public CA bundle."""
+    out, found, i = [], {}, 0
+    while i < len(argv):
+        if argv[i] == "--db-ca":
+            if i + 1 >= len(argv) or "=" not in argv[i + 1]:
+                raise SystemExit("--db-ca takes <cloud>=<file>")
+            cloud, path = argv[i + 1].split("=", 1)
+            if cloud not in CLOUDS:
+                raise SystemExit("--db-ca names a cloud that is not aws, azure or gcp")
+            with open(path) as f:
+                pem = f.read()
+            if "-----BEGIN CERTIFICATE-----" not in pem:
+                raise SystemExit("a --db-ca file holds no certificate")
+            found[cloud] = pem
+            i += 2
+        else:
+            out.append(argv[i])
+            i += 1
+    return out, found
+
+
 def main(argv: list[str]) -> int:
+    argv, db_ca = take_db_ca(argv)
     control_plane = None
     if "--etcd" in argv:
         i = argv.index("--etcd")
@@ -159,7 +199,8 @@ def main(argv: list[str]) -> int:
     if len(argv) >= 5:
         with open(argv[4]) as f:
             cells_outputs = json.load(f)
-    manifest = build(api_outputs, authority_outputs, cells_outputs, proving=len(argv) == 6, control_plane=control_plane)
+    manifest = build(api_outputs, authority_outputs, cells_outputs, proving=len(argv) == 6, control_plane=control_plane,
+                     db_ca=db_ca)
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(manifest, f)

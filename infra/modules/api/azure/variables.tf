@@ -91,8 +91,49 @@ variable "tags" {
   default     = {}
 }
 
+variable "trusted_proxy_cidrs" {
+  description = "The ranges a gateway in front of this machine connects from (the edge subnets). The service believes the forwarded client address only from these, to limit sign-in for each address. None means it never reads the header."
+  type        = list(string)
+  default     = []
+}
+
 variable "migrate_database" {
   description = "Run `ledger-api migrate` once before the API starts (K-25). Off by default."
   type        = bool
   default     = false
+}
+
+variable "lakebase" {
+  description = "True when the cell is Lakebase. The machine then also reads the cell's Databricks client secret, which lakebase-access-azure makes, and signs in to the project with it (K-24bd). Not a secret."
+  type        = bool
+  default     = false
+}
+
+variable "database_resource_id" {
+  description = "The resource id of the cell's managed Azure database server, when the cell is managed. The machine's managed identity is then named as the one database principal that may sign in. Null for a self-hosted cell, which names none."
+  type        = string
+  default     = null
+}
+
+variable "database_role" {
+  description = "The one database role the machine's identity signs in as. K-24cb makes it, for this identity's object id only."
+  type        = string
+  default     = "ledger_app"
+}
+
+variable "create_database_role" {
+  description = "Runs the one-off step that makes a managed cell's application role from this machine (K-24cda). Off by default. While it is on, the machine's own identity is an administrator of the managed database server, and that is the only time it is. Needs database_resource_id. Switch it on for one apply and off again: a machine takes the setting only when it is replaced."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.create_database_role || var.lakebase || var.database_resource_id != null
+    error_message = "create_database_role needs the managed cell's database_resource_id, or a Lakebase cell, whose administrator's secret this module makes (K-24bo)."
+  }
+}
+
+variable "node_identities" {
+  description = "The identities of a self-hosted cell's database machines, which may read and write this cell's API secret and no other (K-19dc). The primary's first start writes the application role's connection into it. Object ids of their managed identities. Empty for a managed cell, and then nothing is granted."
+  type        = list(string)
+  default     = []
 }

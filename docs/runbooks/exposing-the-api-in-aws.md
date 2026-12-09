@@ -40,7 +40,7 @@ A setting you delete from the secrets goes back to its default on the next apply
 
 ## 1. Make the edge subnets
 
-Dispatch **`infra-apply`** with `env` = `europe`, `layer` = `network` and `action` = `plan`. Read the plan: three new subnets and their security group on AWS, and nothing changed or destroyed. Apply it with `action` = `apply` and approve the `infra-apply` environment.
+Dispatch **`infra-apply`** with `env` = `uk`, `layer` = `network` and `action` = `plan`. Read the plan: three new subnets and their security group on AWS, and nothing changed or destroyed. Apply it with `action` = `apply` and approve the `infra-apply` environment.
 
 Optionally plan `interconnect` and `private-access` afterwards and expect no changes. The edge tier exists only on AWS, and neither layer uses it.
 

@@ -7,7 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BOOT = ROOT / "infra" / "modules" / "api-boot"
 API = ROOT / "infra" / "modules" / "api"
-ENV = ROOT / "infra" / "envs" / "europe" / "api"
+ENV = ROOT / "infra" / "envs" / "uk" / "api"
 MIGRATE = (BOOT / "files" / "ledger-api-migrate.service.tpl").read_text()
 SERVICE = (BOOT / "files" / "ledger-api.service.tpl").read_text()
 MAIN = (BOOT / "main.tf").read_text()
@@ -45,12 +45,14 @@ def test_with_it_on_the_api_requires_and_follows_the_migration_unit():
 
 
 def test_the_unit_runs_the_same_image_with_migrate_and_only_the_database_settings():
-    run = next(l for l in lines(MIGRATE) if l.startswith("ExecStart=/usr/bin/docker run"))
+    run = next(l for l in lines(MIGRATE) if l.startswith("ExecStart=/opt/ledger-api/report.sh migrate /usr/bin/docker run"))
     assert run.rstrip().endswith("${image} migrate")
     assert "--publish" not in run and "--cap-drop ALL" in run and "--read-only" in run
     assert "--volume /etc/ledger-api/secrets:/run/secrets/api:ro" in run
     env = re.search(r"migrate_environment = \{(.*?)\n  \}", MAIN, re.S).group(1)
-    assert set(re.findall(r"(LEDGER_\w+)\s*=", env)) == {"LEDGER_DB_FILE", "LEDGER_DB_CA_FILE"}
+    assert set(re.findall(r"(LEDGER_\w+)\s*=", env)) == {
+        "LEDGER_DB_FILE", "LEDGER_DB_CA_FILE", "LEDGER_DB_SIGN_IN_FILE", "LEDGER_DB_OAUTH_FILE",  # how to sign in is a database setting (K-24e, K-24bd)
+    }
 
 
 def test_a_failed_migration_is_retried_and_the_api_does_not_start_meanwhile():

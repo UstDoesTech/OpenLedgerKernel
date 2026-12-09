@@ -85,7 +85,8 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
         Arc::new(StaticTokens::new()),
     )
     .with_login(login)
-    .with_trusted_proxies(TrustedProxies::none());
+    .with_trusted_proxies(TrustedProxies::none())
+    .with_simulator(Arc::new(ledger_api::rail::Simulator::new()));
     let app = router(state);
 
     // Serve it for real, on a port the operating system picks.
@@ -123,11 +124,24 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
     .unwrap();
     let said = String::from_utf8_lossy(&output.stdout).into_owned();
     // The script prints counts and the names of what failed, never a secret.
-    assert!(output.status.success(), "the browser run failed:\n{said}");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    let tail: String = errors
+        .chars()
+        .rev()
+        .take(1500)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    assert!(
+        output.status.success(),
+        "the browser run failed:\n{said}\n{tail}"
+    );
     assert!(said.contains("problems: 0"), "{said}");
 
-    // Two transfers were made by the page (one pressed twice), and one was declined. The database
-    // holds two transfer journals, not three.
+    // Two transfers were made by the page (one pressed twice), and one was declined. The
+    // walkthrough was then run twice, each time sending one transfer and its repeat. The database
+    // holds four transfer journals, not six or seven, and four accounts more than the two opened by hand.
     let journals: i64 = db
         .query_one(
             &format!("select count(*) from {schema}.journal where type like 'transfer%'"),
@@ -136,7 +150,73 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
         .await
         .unwrap()
         .get(0);
-    assert_eq!(journals, 2, "the second press must not have made a journal");
+    assert_eq!(journals, 4, "a repeat must not have made a journal");
+    let accounts: i64 = db
+        .query_one(
+            &format!("select count(*) from {schema}.account where kind = 'customer'"),
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(accounts, 6, "two by hand and two for each walkthrough");
+
+    // The page also made three payments to another bank: two settled (one from a saved payee), one returned. The returned one
+    // has a journal of its own, and the cell made one settlement account for them.
+    let count = |sql: String| {
+        let db = &db;
+        async move { db.query_one(&sql, &[]).await.unwrap().get::<_, i64>(0) }
+    };
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.journal where type = 'payment.send'"
+        ))
+        .await,
+        3
+    );
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.journal where type = 'payment.return'"
+        ))
+        .await,
+        1
+    );
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.payment where state = 'sent'"
+        ))
+        .await,
+        0
+    );
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.payment where state = 'settled'"
+        ))
+        .await,
+        2
+    );
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.payment where state = 'returned'"
+        ))
+        .await,
+        1
+    );
+    assert_eq!(
+        count(format!(
+            "select count(*) from {schema}.account where kind = 'settlement'"
+        ))
+        .await,
+        1
+    );
+    // The settlement account holds the two settled payments' 10.00 each and nothing of the returned one.
+    assert_eq!(
+        count(format!(
+            "select balance from {schema}.account where kind = 'settlement'"
+        ))
+        .await,
+        2000
+    );
 
     server.abort();
     db.batch_execute(&format!("drop schema if exists {schema} cascade"))

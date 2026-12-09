@@ -45,12 +45,12 @@ paths:
           description: The cell can serve
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: '#/components/schemas/CellStatus' }
         '503':
           description: The cell cannot serve
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: '#/components/schemas/CellStatus' }
   /v1/commands/{type}:simulate:
     post:
       tags: [Commands]
@@ -369,6 +369,64 @@ paths:
         '409': { $ref: '#/components/responses/Problem' }
         '421': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
+    get:
+      tags: [Accounts]
+      operationId: listAccountsSkeleton
+      summary: List the caller's accounts that this cell holds (write path skeleton)
+      description: |
+        The customer accounts of the token's tenant that the serving cell holds, oldest first, a page
+        at a time. Another tenant's accounts and the cell's own internal accounts are never in it.
+        Each account says which cell is home and at which epoch, as the control plane has it now. A
+        page ends where the cursor says, so an account made while a caller pages arrives after the
+        accounts that were there when the first page was read, and no account is skipped or repeated.
+        The answer carries `Ledger-As-Of`. Each account carries its own `position`, in place of the
+        one `Ledger-Watermark` header a single-account read has, because a list holds many positions
+        and the kernel has no position for a whole cell. No personal data and no balance is returned: read
+        balances one account at a time.
+      x-skeleton: true
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          description: The `next_cursor` of the page before. Opaque.
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of accounts, which may be empty
+          headers:
+            Ledger-As-Of: { $ref: '#/components/headers/LedgerAsOf' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accounts]
+                additionalProperties: false
+                properties:
+                  accounts:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/Account'
+                        - type: object
+                          properties:
+                            position:
+                              type: object
+                              description: |
+                                How far the serving cell's copy of the account has got: the highest
+                                entry it holds. Absent until it holds a first entry. Compare it with
+                                the watermark of a write to see whether the copy has that write.
+                              required: [epoch, seq]
+                              properties:
+                                epoch: { type: integer }
+                                seq: { type: integer }
+                  next_cursor:
+                    type: string
+                    description: Absent on the last page
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
 
   /v1/transfers:
     post:
@@ -435,6 +493,217 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
 
+  /v1/payments:
+    post:
+      tags: [Commands]
+      operationId: sendPayment
+      summary: Pay a person at another bank
+      description: |
+        Moves an amount from one of the token's tenant's accounts into this cell's settlement account
+        in one journal, records the payment as a payment with a `pay_` reference, and asks the rail
+        to send it. The payer's account must be homed at the cell that serves the request, and a
+        payer homed elsewhere is `421`: a payment is never forwarded, so the payee's details only
+        reach the one cell that sends it.
+
+        The payee's sort code and account number go to the rail and nowhere else. They are not in
+        the ledger, the payment record, a log or an error, and a body that does not parse is refused
+        with fixed words that repeat nothing. The idempotency rule is a transfer's: the same key
+        with the same payer and amount is a repeat and writes nothing; the same key for another
+        payer or amount, or for other payee details (which the rail refuses), is
+        `idempotency_conflict`. A decline, such as too little available balance, writes nothing and
+        gives the key back.
+
+        `state` is `held` (value in settlement, not yet with the rail), `sent`, `settled` or
+        `returned`. A payment the rail refuses is returned at once, by a second journal that
+        mirrors the first, and the answer says `returned`. A payment that comes back later is
+        returned the same way. Neither changes an entry already written.
+      x-skeleton: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payer_account_id, amount, payee]
+              additionalProperties: false
+              properties:
+                payer_account_id: { type: string }
+                amount: { $ref: '#/components/schemas/Money' }
+                payee:
+                  type: object
+                  required: [sort_code, account_number]
+                  additionalProperties: false
+                  properties:
+                    sort_code:
+                      type: string
+                      description: Six digits, with or without dashes
+                    account_number:
+                      type: string
+                      description: Eight digits
+      responses:
+        '201':
+          description: The payment, or the same one again on a repeat
+          headers:
+            Idempotent-Replayed:
+              schema: { type: string, enum: ['true'] }
+              description: Present on a repeat of an earlier request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payment_id, state, payer_account_id, amount, journal_id, watermark, replayed]
+                properties:
+                  payment_id: { type: string, description: 'Opaque, such as pay_...' }
+                  state: { type: string, enum: [held, sent, settled, returned] }
+                  payer_account_id: { type: string }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  journal_id: { type: string }
+                  return_journal_id:
+                    type: string
+                    description: Present once the payment has been returned
+                  watermark: { type: integer }
+                  replayed: { type: boolean }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '421': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+    get:
+      tags: [Commands]
+      operationId: listPayments
+      summary: List the caller's payments held at this cell
+      description: |
+        Oldest first, in pages. Each payment shows its reference, amount, state and journal ids, and
+        never the payee's details, which the cell does not hold. `Ledger-As-Of` says when this
+        cell answered.
+      x-skeleton: true
+      parameters:
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: A page of payments
+          headers:
+            Ledger-As-Of: { $ref: '#/components/headers/LedgerAsOf' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payments]
+                additionalProperties: false
+                properties:
+                  payments:
+                    type: array
+                    items:
+                      type: object
+                      required: [payment_id, state, payer_account_id, amount, journal_id]
+                      properties:
+                        payment_id: { type: string }
+                        state: { type: string, enum: [held, sent, settled, returned] }
+                        payer_account_id: { type: string }
+                        amount: { $ref: '#/components/schemas/Money' }
+                        journal_id: { type: string }
+                        return_journal_id: { type: string }
+                  next_cursor: { type: string, description: Absent on the last page }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
+  /v1/payments/{paymentId}:
+    get:
+      tags: [Commands]
+      operationId: getPayment
+      summary: Get a payment
+      description: |
+        The reference, amount, state and journal ids, as this cell holds them now. Never the payee's
+        details. `Ledger-Watermark` says how far this cell's copy of the payer's account has got.
+      x-skeleton: true
+      parameters:
+        - name: paymentId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^pay_[a-z0-9]+$' }
+      responses:
+        '200':
+          description: The payment
+          headers:
+            Ledger-Watermark: { $ref: '#/components/headers/LedgerWatermark' }
+            Ledger-As-Of: { $ref: '#/components/headers/LedgerAsOf' }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payment_id, state, payer_account_id, amount, journal_id]
+                properties:
+                  payment_id: { type: string }
+                  state: { type: string, enum: [held, sent, settled, returned] }
+                  payer_account_id: { type: string }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  journal_id: { type: string }
+                  return_journal_id: { type: string, description: Present once the payment has been returned }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /v1/payments/{paymentId}/simulate:
+    post:
+      tags: [Commands]
+      operationId: simulatePayment
+      summary: In simulator mode, settle a payment or return it
+      description: |
+        Only a cell started with `LEDGER_PAYMENT_SIMULATOR=on` acts on this. Any other cell answers
+        `403 simulator_off`. A payment that has been sent can settle or return once; a settled
+        payment cannot return, and a returned one cannot settle (`409 payment_state`). A return
+        writes a new journal that mirrors the payment's own, and changes no entry. Like every write it
+        carries an Idempotency-Key, which is checked and not stored, because moving to the state a
+        payment is already in changes nothing. The answer is the payment as it now stands.
+      x-skeleton: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - name: paymentId
+          in: path
+          required: true
+          schema: { type: string, pattern: '^pay_[a-z0-9]+$' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              additionalProperties: false
+              properties:
+                outcome: { type: string, enum: [settle, return] }
+      responses:
+        '200':
+          description: The payment after the move
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payment_id, state, payer_account_id, amount, journal_id]
+                properties:
+                  payment_id: { type: string }
+                  state: { type: string, enum: [held, sent, settled, returned] }
+                  payer_account_id: { type: string }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  journal_id: { type: string }
+                  return_journal_id: { type: string, description: Present once the payment has been returned }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
   /v1/accounts/{accountId}:
     get:
       tags: [Accounts]
@@ -477,31 +746,51 @@ paths:
       tags: [Accounts]
       operationId: listEntries
       summary: Entries in (epoch, seq) order; cursors never skip or repeat across a failover
+      description: |
+        The account's entries from its home, oldest first, a page at a time. The cursor is an
+        (epoch, sequence) position, and a new home writes at a higher epoch, so a page never skips or
+        repeats an entry that survives a failover. An entry a fence voided is not shown. A page can
+        be limited to entries written at or after `posted_from` and before `posted_to`, which are
+        times in UTC such as `2026-12-09T14:30:00Z`. No personal data is returned: an entry names
+        its journal and no actor or command. `Ledger-Watermark` is the highest position the home
+        holds for the account.
       parameters:
         - $ref: '#/components/parameters/AccountId'
-        - $ref: '#/components/parameters/Cursor'
-        - $ref: '#/components/parameters/Limit'
-        - name: value_date_from
+        - name: cursor
           in: query
-          schema: { type: string, format: date }
-        - name: value_date_to
+          description: The `next_cursor` of the page before. Opaque.
+          schema: { type: string }
+        - name: limit
           in: query
-          schema: { type: string, format: date }
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: posted_from
+          in: query
+          schema: { type: string, format: date-time }
+        - name: posted_to
+          in: query
+          schema: { type: string, format: date-time }
       responses:
         '200':
-          description: A page of entries
+          description: A page of entries, which may be empty
           headers:
             Ledger-Watermark: { $ref: '#/components/headers/LedgerWatermark' }
+            Ledger-As-Of: { $ref: '#/components/headers/LedgerAsOf' }
           content:
             application/json:
               schema:
                 type: object
                 required: [items]
+                additionalProperties: false
                 properties:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/Entry' }
-                  next_cursor: { type: [string, 'null'] }
+                  next_cursor:
+                    type: string
+                    description: Absent on the last page
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
 
   /v1/accounts/{accountId}/holds:
     get:
@@ -529,7 +818,12 @@ paths:
     get:
       tags: [Journals]
       operationId: getJournal
-      summary: A journal with its entries, command, actor, reason, evidence, decision and replication
+      summary: A journal with the legs the serving cell holds and its command
+      description: |
+        The journal's type, state, value date and command, and the legs the serving cell holds for
+        it. A journal across cells has its other legs at the other cell. No personal data. A journal
+        of another tenant is the same `404` as one that does not exist. The answer carries
+        `Ledger-As-Of` and no `Ledger-Watermark`, because its legs sit on different accounts.
       parameters:
         - name: journalId
           in: path
@@ -538,9 +832,12 @@ paths:
       responses:
         '200':
           description: The journal
+          headers:
+            Ledger-As-Of: { $ref: '#/components/headers/LedgerAsOf' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/JournalDetail' }
+        '401': { $ref: '#/components/responses/Problem' }
         '404': { $ref: '#/components/responses/Problem' }
 
   /v1/parties/{partyId}:
@@ -860,6 +1157,19 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
 
   schemas:
+    CellStatus:
+      type: object
+      description: |
+        What a cell says about itself. Counts and a name only: no address, no secret and nothing about
+        any tenant. A cell is ready when it holds a lease for every account homed at it and is not draining.
+      required: [cell, status, accounts_homed, leases_held, draining]
+      additionalProperties: false
+      properties:
+        cell: { type: string, description: The cell's name }
+        status: { type: string, enum: [ok, draining, leases_missing, control_plane_unavailable] }
+        accounts_homed: { type: integer, minimum: 0, description: Accounts whose home is this cell }
+        leases_held: { type: integer, minimum: 0, description: How many of those this cell holds the lease for }
+        draining: { type: boolean }
     Money:
       type: object
       required: [minor, currency]
@@ -979,7 +1289,7 @@ components:
 
     Entry:
       type: object
-      required: [entry_id, journal_id, account_id, epoch, seq, side, amount, posted_at, value_date]
+      required: [entry_id, journal_id, account_id, epoch, seq, side, amount, posted_at]
       properties:
         entry_id: { type: string }
         journal_id: { type: string }
@@ -1000,6 +1310,9 @@ components:
         - type: object
           properties:
             command_id: { $ref: '#/components/schemas/CommandId' }
+            state: { type: string, enum: [pending, posted, voided] }
+            posted_at: { type: string, format: date-time }
+            held_at: { type: string, description: The cell that served the read }
             actor: { $ref: '#/components/schemas/Actor' }
             reason: { type: string }
             evidence:

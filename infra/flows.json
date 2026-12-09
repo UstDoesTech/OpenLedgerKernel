@@ -16,5 +16,12 @@
     { "name": "cell-to-control-plane-etcd", "source": "cell", "destination": "control_plane", "port": "etcd_client" },
     { "name": "control-plane-peers", "source": "control_plane", "destination": "control_plane", "port": "etcd_peer" },
     { "name": "api-to-api-internal", "source": "api", "destination": "api", "port": "api_internal" }
+  ],
+  "endpoint_ports": {
+    "databricks_api": 443
+  },
+  "endpoint_flows": [
+    { "name": "api-to-databricks-workspace", "source": "api", "destination": "databricks_workspace_endpoint", "port": "databricks_api" },
+    { "name": "api-to-databricks-performance-endpoint", "source": "api", "destination": "databricks_performance_endpoint", "port": "postgres" }
   ]
 }

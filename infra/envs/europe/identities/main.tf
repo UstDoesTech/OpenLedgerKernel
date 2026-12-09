@@ -6,7 +6,7 @@
 # do (docs/credentialed-workflows.md).
 locals {
   geo      = jsondecode(file("${path.module}/../deployment.json")).geo
-  identity = jsondecode(file("${path.module}/../../../rotation-identity.json"))
+  identity = jsondecode(file("${path.module}/../../../frozen-europe/rotation-identity.json"))
 
   subject_prefix = var.oidc_subject_prefix == "" ? "repo:${local.identity.repository}" : var.oidc_subject_prefix
 
@@ -15,12 +15,16 @@ locals {
 }
 
 module "regions" {
-  source = "../../../modules/regions"
+  source = "../../../frozen-europe/modules/regions"
   geo    = local.geo
 }
 
 provider "aws" {
   region = module.regions.aws[0]
+
+  default_tags {
+    tags = { ledger_environment = local.env_name }
+  }
 }
 
 provider "azurerm" {
@@ -34,6 +38,8 @@ provider "azurerm" {
 
 provider "google" {
   region = module.regions.gcp[0]
+
+  default_labels = { ledger_environment = local.env_name }
 }
 
 data "terraform_remote_state" "private_access" {
@@ -94,7 +100,7 @@ locals {
 }
 
 module "aws" {
-  source = "../../../modules/rotation-identity/aws"
+  source = "../../../frozen-europe/modules/rotation-identity/aws"
 
   name                      = local.identity.name
   environment               = local.identity.environment
@@ -116,17 +122,18 @@ module "aws" {
 }
 
 module "azure" {
-  source = "../../../modules/rotation-identity/azure"
+  source = "../../../frozen-europe/modules/rotation-identity/azure"
 
   name           = local.identity.name
   location       = module.regions.azure[0]
   environment    = local.identity.environment
   subject_prefix = local.subject_prefix
   vault_id       = data.terraform_remote_state.private_access.outputs.azure_key_vault_id
+  tags           = { ledger_environment = local.env_name }
 }
 
 module "gcp" {
-  source = "../../../modules/rotation-identity/gcp"
+  source = "../../../frozen-europe/modules/rotation-identity/gcp"
 
   name                    = local.identity.name
   environment             = local.identity.environment

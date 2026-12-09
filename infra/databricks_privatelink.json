@@ -1,0 +1,14 @@
+{
+  "source": "AWS: https://docs.databricks.com/aws/en/resources/ip-domain-region (PrivateLink VPC endpoint services). Azure: https://learn.microsoft.com/azure/databricks/resources/ip-domain-region (Private Link Service Resource IDs for performance-intensive services). A person checks these against the tables before the first apply (I-01wb, I-01wd).",
+  "aws": {
+    "eu-west-2": {
+      "workspace": "com.amazonaws.vpce.eu-west-2.vpce-svc-01148c7cdc1d1326c",
+      "performance_intensive": "com.amazonaws.vpce.eu-west-2.vpce-svc-000fc680ee188fcf6"
+    }
+  },
+  "azure": {
+    "uksouth": {
+      "service_direct": "/subscriptions/7a725ef2-ea63-4500-8db6-0952563ee5f1/resourceGroups/regional_ingress_uksouth_resource_group/providers/Microsoft.Databricks/workspaces/regional_ingress_uksouth_workspace"
+    }
+  }
+}

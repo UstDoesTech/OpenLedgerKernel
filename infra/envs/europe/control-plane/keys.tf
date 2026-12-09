@@ -6,7 +6,7 @@
 resource "aws_kms_key" "control_plane" {
   description             = "Control plane disks and certificate secrets"
   enable_key_rotation     = true
-  deletion_window_in_days = 30
+  deletion_window_in_days = local.disposable ? 7 : 30
   tags                    = { managed_by = "opentofu", component = "control-plane" }
 }
 
@@ -46,19 +46,57 @@ resource "azurerm_role_assignment" "disk_key" {
 
 # Google Cloud: a key ring and key in the region, which the Compute Engine and Secret Manager
 # service agents may use.
+# Key rings and keys in Google Cloud cannot be deleted and their names cannot be used again, so a
+# disposable environment gets a new ring name each time it is made.
+# FROZEN COPY. The estate being destroyed was made before disposable environments got a new key ring
+# name each time, so its state holds the plain ring and the one protected key. This copy only destroys,
+# so it keeps those names and drops the protection. Google Cloud never deletes a ring or a key: the
+# destroy removes the key's versions and forgets both.
+locals {
+  gcp_disposable = false
+}
+
+resource "terraform_data" "gcp_generation" {
+  count = local.gcp_disposable ? 1 : 0
+
+  input = formatdate("YYMMDDhhmm", timestamp())
+
+  lifecycle {
+    ignore_changes = [input]
+  }
+}
+
 resource "google_kms_key_ring" "control_plane" {
-  name     = local.name
+  name     = local.gcp_disposable ? "${local.name}-${terraform_data.gcp_generation[0].output}" : local.name
   location = module.regions.gcp[0]
 }
 
+# The key is made twice over, once with protection against destroy and once without, because that
+# setting cannot depend on a value. Exactly one of them exists.
 resource "google_kms_crypto_key" "control_plane" {
+  count = local.gcp_disposable ? 0 : 1
+
   name            = "control-plane"
   key_ring        = google_kms_key_ring.control_plane.id
   rotation_period = "7776000s"
 
-  lifecycle {
-    prevent_destroy = true
-  }
+}
+
+moved {
+  from = google_kms_crypto_key.control_plane
+  to   = google_kms_crypto_key.control_plane[0]
+}
+
+resource "google_kms_crypto_key" "control_plane_disposable" {
+  count = local.gcp_disposable ? 1 : 0
+
+  name            = "control-plane"
+  key_ring        = google_kms_key_ring.control_plane.id
+  rotation_period = "7776000s"
+}
+
+locals {
+  gcp_key_id = one(concat(google_kms_crypto_key.control_plane[*].id, google_kms_crypto_key.control_plane_disposable[*].id))
 }
 
 resource "google_kms_crypto_key_iam_member" "agents" {
@@ -67,7 +105,7 @@ resource "google_kms_crypto_key_iam_member" "agents" {
     secret_manager = "serviceAccount:service-${data.google_project.current.number}@gcp-sa-secretmanager.iam.gserviceaccount.com"
   }
 
-  crypto_key_id = google_kms_crypto_key.control_plane.id
+  crypto_key_id = local.gcp_key_id
   role          = "roles/cloudkms.cryptoKeyEncrypterDecrypter"
   member        = each.value
 }

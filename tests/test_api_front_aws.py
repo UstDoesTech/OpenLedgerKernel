@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 MODULE = ROOT / "infra" / "modules" / "api-front-aws"
-LAYER = ROOT / "infra" / "envs" / "europe" / "api"
+LAYER = ROOT / "infra" / "envs" / "uk" / "api"
 
 
 def code(path):
@@ -122,10 +122,10 @@ def test_when_the_whole_internet_is_taken_the_service_is_told_which_ranges_are_t
     boot = code(ROOT / "infra" / "modules" / "api-boot" / "main.tf")
     assert 'LEDGER_TRUSTED_PROXIES = join(",", var.trusted_proxy_cidrs)' in boot
     assert "merge(local.environment, local.proxy_environment)" in boot
-    # Only the AWS machine has a load balancer, so only it is told.
-    for cloud in ("azure", "gcp"):
-        assert "trusted_proxy_cidrs" not in code(ROOT / "infra" / "modules" / "api" / cloud / "main.tf")
-        assert "trusted_proxy_cidrs" not in layer.split(f'module "api_{cloud}"')[1].split("\nmodule")[0]
+    # Only a machine with a front is told, and the others only when their front is on. The ranges are in
+    # tests/test_api_front_gcp.py and tests/test_api_front_azure.py.
+    azure = layer.split('module "api_azure"')[1].split("\nmodule")[0]
+    assert 'trusted_proxy_cidrs          = local.front_azure ? local.plan.azure.subnets["edge"] : []' in azure
 
 
 def test_the_load_balancers_egress_is_the_api_port_to_the_api_group_and_nothing_else():

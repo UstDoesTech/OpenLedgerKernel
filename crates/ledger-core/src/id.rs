@@ -103,6 +103,10 @@ id_type!(
     EntryId, "ent_"
 );
 id_type!(
+    /// A payment: the record of one send to the outside.
+    PaymentId, "pay_"
+);
+id_type!(
     /// A hold: an amount reserved against an account.
     HoldId, "hld_"
 );
