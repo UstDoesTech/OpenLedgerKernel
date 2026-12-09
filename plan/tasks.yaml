@@ -186,6 +186,11 @@ decisions:
     to the rail for that payment and are never written to the ledger, a log or the payment record. Real
     rails belong to the private add-on, which implements the same trait.
   outcome: 'Decided 2026-12-09 by the owner: confirmed as proposed and as built in K-30, K-31 and UI-10. A payment to another bank is a transfer to a per-currency settlement account plus a payment record (held, sent, settled, returned), sent through a rail trait with only a simulator in this repository. A return is a reversing journal, and the payee''s bank details are never stored. Real rails belong to the private add-on.'
+- id: D-34
+  title: How the kernel becomes post-quantum secure in transit
+  status: decided
+  proposed: Hybrid ML-KEM key exchange on every link, through aws-lc-rs for the Rust TLS stack and OpenSSL 3.5 for Postgres.
+  outcome: 'Decided 2026-12-09 by the owner. Key exchange first: every link the kernel controls offers the hybrid X25519MLKEM768 group and prefers it, so recorded traffic cannot be decrypted later. The Rust TLS stack (API listener, peer calls, etcd) moves from the ring provider to aws-lc-rs, and the licence policy in deny.toml is widened for aws-lc only, as a change a person reviews. The Postgres node image moves to PostgreSQL 18 on Debian 13, whose OpenSSL 3.5 offers ML-KEM, and sets ssl_groups. Signatures stay classical for now: the private PKI moves to ML-DSA in a later task, once the Rust and Postgres stacks can verify it. A link to a peer that offers no ML-KEM still works, because a hybrid is never weaker than its classical half, but each link says which group it used.'
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -4396,3 +4401,91 @@ tasks:
     public repository, where logs are public, so every guard here is required.
   refs:
   - docs/credentialed-workflows.md
+- id: S-10
+  title: Move the Rust TLS stack to aws-lc-rs and offer hybrid ML-KEM on every link
+  phase: P1
+  workstream: S
+  size: M
+  status: todo
+  depends_on: []
+  decisions:
+  - D-34
+  deliverables:
+  - crates/api/src/tls.rs
+  - crates/pki
+  - crates/control-plane
+  - deny.toml
+  - docs/design.md
+  acceptance:
+  - The API listener, the peer client and the etcd client all use rustls with the aws-lc-rs provider, and a test connects each with only X25519MLKEM768 offered and checks the handshake used it.
+  - A client that offers no ML-KEM still connects, and each link reports the group it used in a counter, never in a log line that names a host.
+  - deny.toml allows aws-lc's licence for aws-lc crates only, with a comment saying why, and cargo deny passes.
+  - No other behaviour changes, and every existing TLS test passes unchanged.
+  notes: Changes the licence policy, so a person reviews it and no agent merges it. ring stays only where something else needs it.
+  refs:
+  - docs/design.md
+- id: S-11
+  title: Move the Postgres node image to PostgreSQL 18 on Debian 13 and offer ML-KEM
+  phase: P1
+  workstream: S
+  size: M
+  status: todo
+  depends_on:
+  - S-10
+  decisions:
+  - D-34
+  deliverables:
+  - images/postgres/Dockerfile
+  - images/postgres/README.md
+  - crates/node-agent
+  - tests/test_postgres_image.py
+  acceptance:
+  - The image is postgres:18-trixie with the node agent, the same non-root user and the same mounts, and its OpenSSL is 3.5 or later.
+  - The node agent writes ssl_groups so that X25519MLKEM768 is preferred and X25519 still works, and a test connects with only X25519MLKEM768 offered and checks the group used.
+  - The API's own Postgres connection offers X25519MLKEM768 and a test checks that it was used against a node built from this image.
+  - The three-node container test passes on the new image, and the image test that pins the version is changed to 18 in this pull request, so a person reviews it.
+  notes: Replaces Dependabot's Postgres 19 bump, which stays on Debian 12 and has no ML-KEM. Changing a pinned test means a person reviews it.
+  refs:
+  - images/postgres/README.md
+- id: S-12
+  title: Offer hybrid ML-KEM at each cloud's public front where the cloud supports it
+  phase: P1
+  workstream: S
+  size: M
+  status: todo
+  depends_on:
+  - S-10
+  decisions:
+  - D-34
+  deliverables:
+  - infra/modules/api-front-aws
+  - infra/modules/api-front-gcp
+  - infra/modules/api-front-azure
+  - docs/design.md
+  acceptance:
+  - Each front uses the TLS policy that offers a post-quantum hybrid group where its cloud has one, shown by tests of the modules' variables and plan-free checks.
+  - Where a cloud has no such policy yet, the module says so in a comment with the date checked, and docs/design.md lists which fronts are protected and which are not.
+  - Nothing is applied. A person reviews the plan and applies it through the credentialed workflow.
+  notes: Infrastructure code only. No agent applies it.
+  refs:
+  - docs/design.md
+- id: S-13
+  title: Sign the private PKI with ML-DSA
+  phase: P1
+  workstream: S
+  size: M
+  status: blocked
+  depends_on:
+  - S-10
+  - S-11
+  decisions:
+  - D-34
+  deliverables:
+  - crates/pki
+  - docs/runbooks
+  acceptance:
+  - A person has confirmed that the Rust TLS stack, Postgres and etcd in use can verify an ML-DSA certificate chain, and the task is unblocked.
+  - The authority signs node, etcd and cell certificates with ML-DSA, rotation works, and every link in the integration job still connects.
+  notes: Blocked on the ecosystem, not on a person. Public certificates cannot be ML-DSA yet, so only the private PKI is in scope.
+  refs:
+  - docs/design.md
