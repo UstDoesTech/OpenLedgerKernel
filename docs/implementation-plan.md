@@ -673,7 +673,7 @@ flowchart LR
 | **UI-03** Make a transfer in the page | Basic UI | UI-02 | D-20 | S | Agent | Done |
 | **K-27** List the accounts a person can see | Ledger kernel | K-12 | None | M | Agent | To do |
 | **K-28** Read an account's entries and a journal | Ledger kernel | K-12 | None | M | Agent | To do |
-| **K-29** Say whether a transfer was new or a repeat, and what a cell's status holds | Ledger kernel | K-12 | None | S | Agent | To do |
+| **K-29** Say whether a transfer was new or a repeat, and what a cell's status holds | Ledger kernel | K-12 | None | S | Agent | In progress |
 | **K-30** Pay another bank through a settlement account and a simulated rail | Ledger kernel | K-27, K-29 | D-33 | M | Agent | To do |
 | **K-31** Read a payment's state and drive the simulator | Ledger kernel | K-30 | D-33 | S | Agent | To do |
 | **UI-04** Give the page a shell, themes and shared money formatting | Basic UI | UI-03, K-07 | D-20, D-32 | M | Agent | To do |
