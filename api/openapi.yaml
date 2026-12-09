@@ -493,6 +493,86 @@ paths:
         '422': { $ref: '#/components/responses/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
 
+  /v1/payments:
+    post:
+      tags: [Commands]
+      operationId: sendPayment
+      summary: Pay a person at another bank
+      description: |
+        Moves an amount from one of the token's tenant's accounts into this cell's settlement account
+        in one journal, records the payment as a payment with a `pay_` reference, and asks the rail
+        to send it. The payer's account must be homed at the cell that serves the request, and a
+        payer homed elsewhere is `421`: a payment is never forwarded, so the payee's details only
+        reach the one cell that sends it.
+
+        The payee's sort code and account number go to the rail and nowhere else. They are not in
+        the ledger, the payment record, a log or an error, and a body that does not parse is refused
+        with fixed words that repeat nothing. The idempotency rule is a transfer's: the same key
+        with the same payer and amount is a repeat and writes nothing; the same key for another
+        payer or amount, or for other payee details (which the rail refuses), is
+        `idempotency_conflict`. A decline, such as too little available balance, writes nothing and
+        gives the key back.
+
+        `state` is `held` (value in settlement, not yet with the rail), `sent`, `settled` or
+        `returned`. A payment the rail refuses is returned at once, by a second journal that
+        mirrors the first, and the answer says `returned`. A payment that comes back later is
+        returned the same way. Neither changes an entry already written.
+      x-skeleton: true
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payer_account_id, amount, payee]
+              additionalProperties: false
+              properties:
+                payer_account_id: { type: string }
+                amount: { $ref: '#/components/schemas/Money' }
+                payee:
+                  type: object
+                  required: [sort_code, account_number]
+                  additionalProperties: false
+                  properties:
+                    sort_code:
+                      type: string
+                      description: Six digits, with or without dashes
+                    account_number:
+                      type: string
+                      description: Eight digits
+      responses:
+        '201':
+          description: The payment, or the same one again on a repeat
+          headers:
+            Idempotent-Replayed:
+              schema: { type: string, enum: ['true'] }
+              description: Present on a repeat of an earlier request
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [payment_id, state, payer_account_id, amount, journal_id, watermark, replayed]
+                properties:
+                  payment_id: { type: string, description: 'Opaque, such as pay_...' }
+                  state: { type: string, enum: [held, sent, settled, returned] }
+                  payer_account_id: { type: string }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  journal_id: { type: string }
+                  return_journal_id:
+                    type: string
+                    description: Present once the payment has been returned
+                  watermark: { type: integer }
+                  replayed: { type: boolean }
+        '400': { $ref: '#/components/responses/Problem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '421': { $ref: '#/components/responses/Problem' }
+        '422': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+
   /v1/accounts/{accountId}:
     get:
       tags: [Accounts]

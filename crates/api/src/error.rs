@@ -224,7 +224,7 @@ impl From<LegError> for ApiError {
             LegError::IdempotencyConflict(_) => ApiError::idempotency_conflict(),
             LegError::UnknownAccount(_) | LegError::UnknownHold(_) => ApiError::not_found(),
             LegError::CurrencyMismatch(d) => ApiError::invalid(d),
-            LegError::HoldState(d) => ApiError::invalid(d),
+            LegError::HoldState(d) | LegError::PaymentState(d) => ApiError::invalid(d),
             // The details of a database failure never reach the caller.
             LegError::BadId(_) | LegError::Schema(_) | LegError::Database(_) => {
                 // Kept here, in the service's own log, and never sent to the caller.

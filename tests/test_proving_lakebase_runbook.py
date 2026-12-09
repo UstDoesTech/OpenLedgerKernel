@@ -132,9 +132,9 @@ def test_the_lines_it_says_a_step_prints_are_lines_the_code_prints():
     assert "ledger-api: schema {schema} is at version {latest} ({} applied, {} already there)" in MAIN
     latest = max(int(p.name[:4]) for p in (ROOT / "crates" / "ledger-store" / "migrations").glob("*.sql"))
     # The page quotes the first run's version. When a migration is added, the number here must be looked at.
-    assert latest == 8, "a migration was added: check the version the runbook quotes"
-    assert "ledger-api: schema ledger is at version 8 (8 applied, 0 already there)" in TEXT
-    assert "(0 applied, 8 already there)" in TEXT
+    assert latest == 9, "a migration was added: check the version the runbook quotes"
+    assert "ledger-api: schema ledger is at version 9 (9 applied, 0 already there)" in TEXT
+    assert "(0 applied, 9 already there)" in TEXT
     assert "ledger-api: cell {node} listening on {public_addr}" in MAIN
     assert 'echo "steps: $steps, failed: $failed"' in SMOKE
     assert "steps: 9, failed: 0" in TEXT

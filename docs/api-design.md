@@ -171,6 +171,18 @@ The catalogue is the contract: each command type publishes its schema, effect on
 
 Each entry also states its durability rule, for example `payments.send` is strong above the tenant's threshold and always for CHAPS.
 
+### Paying another bank (kernel skeleton)
+
+`POST /v1/payments` is the kernel's stand-in for `payments.send` until the command engine exists. It follows the proposed default of D-33, which is still open:
+
+- The payer's value moves in one journal (`payment.send`) to the cell's **settlement account**, an account of kind `settlement` made on first use for each tenant and currency. A payment record with an opaque `pay_` reference holds its state.
+- The states are `held` (value in settlement, rail not yet given the payment), `sent`, `settled` and `returned`. A payment can return from `held` or `sent`, never from `settled`.
+- A **rail** sends the payment and reports where it is. The kernel ships one, an in-memory simulator that settles or returns a payment on request. A real rail belongs to the private add-on and implements the same trait.
+- **Returning** a payment, whether the rail refuses it, or it comes back later, writes a second journal (`payment.return`) that mirrors the first. No entry is changed or removed.
+- The payee's sort code and account number go to the rail for that one send. They are not stored in the ledger or the payment record, not logged and not in any error. A body that does not parse is refused with fixed words, because a parser's own message repeats what it was given. The idempotency record holds a hash of the payer and amount only, and the rail refuses a reference reused with other details.
+- The idempotency rule is a transfer's. A payment is never forwarded to another cell: a payer homed elsewhere gets `421`, so the details reach only the cell that sends.
+
+
 ## Reads
 
 Reads are served by any region by default and always say how fresh they are; a caller that needs the authoritative answer asks for the home, or waits for its own write's watermark.

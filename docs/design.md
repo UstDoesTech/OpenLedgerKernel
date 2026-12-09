@@ -10,10 +10,11 @@ The kernel is a small, strict double-entry engine: it knows accounts, journals, 
 
 | Object | Holds | Rules |
 | --- | --- | --- |
-| Ledger account | Id, kind (customer, internal, general ledger), currency, normal side, owning cell, epoch, limits, overdraft allowance | One currency per account. Home cell and epoch change only through the control plane |
+| Ledger account | Id, kind (customer, internal, general ledger, settlement), currency, normal side, owning cell, epoch, limits, overdraft allowance | One currency per account. Home cell and epoch change only through the control plane |
 | Journal | One business event: id, idempotency key, type, state (pending, posted, voided), effective date, actor, policy decision id | The unit a command creates. Its entries must net to zero per currency once posted |
 | Entry | Journal id, account, epoch, sequence, signed amount in minor units, value date, posting date | Append-only. Unique on (account, epoch, sequence) and on (journal, account, leg) |
 | Hold | Reserved amount against an account: card authorisation, pending payment, lien | Reduces available balance without moving posted balance. Expires or converts to an entry |
+| Payment | Reference (`pay_`), state (held, sent, settled, returned), payer, settlement account, amount, the journal that moved the value and the one that returned it | Never holds the payee's bank details: they go to the rail for the one send and nowhere else. Returning a payment is a new journal that mirrors the first; no entry changes |
 | Balance | Posted, pending and available per account, plus accrued interest | A projection rebuilt from entries and holds on every node. Never replicated as state |
 
 Available balance is posted balance minus active holds plus any arranged overdraft. Every debit authorises against available balance at the account's home.

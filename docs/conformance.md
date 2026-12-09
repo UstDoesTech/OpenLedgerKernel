@@ -41,6 +41,15 @@ cargo test -p conformance --test active_active -- --ignored
   an account's surviving entries after a failover. `crates/conformance/tests/entry_pages.rs` shows
   it on three real nodes: a caller who stops in the old home's log, even inside the voided tail,
   carries on at the new home and sees each surviving entry once, in order.
+- **Payments to another bank (K-30) have no Python pair.** The reference has no tenants, journals,
+  settlement accounts or payments, so there is nothing in Python to compare with. The Rust
+  behaviour is shown by `crates/api/tests/payments.rs` against real Postgres, never a mock: value
+  moves to the settlement account in one journal; a repeat writes nothing; too little balance
+  writes nothing, not even the settlement account; a return is a new journal and no entry changes;
+  and the payee's details are searched for in every table, in each error and in the service's
+  log. The tests drive one cell, and apply the schema on all three nodes. They do not fail a
+  payment over between cells, so the entries of a payment follow the replication path that
+  the scenarios above already show.
 - **The failover drills use the orchestrator.** Promotion is `Orchestrator::promote` with a Postgres
   cell for each node. The old home is left out of the cells the orchestrator can reach, as an
   isolated node would be, and gets the fence when it rejoins.

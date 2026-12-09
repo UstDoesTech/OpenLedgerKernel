@@ -27,7 +27,9 @@ mod quantity_journal;
 mod unit;
 
 pub use currency::{Currency, CurrencyError, CurrencyInfo, DataError};
-pub use id::{AccountId, CommandId, EntryId, HoldId, IdError, JournalId, PartyId, TenantId};
+pub use id::{
+    AccountId, CommandId, EntryId, HoldId, IdError, JournalId, PartyId, PaymentId, TenantId,
+};
 pub use journal::{Journal, JournalError, Posting};
 pub use money::{Money, MoneyError};
 pub use quantity_journal::{QuantityJournal, QuantityJournalError, QuantityPosting};
