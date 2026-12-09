@@ -85,3 +85,33 @@ fn the_file_has_no_way_to_change_or_remove_an_entry() {
         );
     }
 }
+
+/// K-29: the cell status says what it holds, and the file names every field the service returns.
+#[test]
+fn the_cell_status_is_described_field_by_field() {
+    let text = spec();
+    let start = text
+        .find("\n    CellStatus:\n")
+        .expect("CellStatus is in the file");
+    let block: String = text[start + 1..]
+        .lines()
+        .take_while(|l| l.starts_with("    ") || l.is_empty() || l.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    for field in [
+        "cell",
+        "status",
+        "accounts_homed",
+        "leases_held",
+        "draining",
+    ] {
+        assert!(
+            block.contains(&format!("        {field}:")),
+            "CellStatus does not describe `{field}`"
+        );
+    }
+    assert!(
+        block.contains("additionalProperties: false"),
+        "CellStatus must not allow other fields, such as an address"
+    );
+}
