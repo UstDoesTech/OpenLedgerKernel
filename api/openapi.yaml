@@ -45,12 +45,12 @@ paths:
           description: The cell can serve
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: '#/components/schemas/CellStatus' }
         '503':
           description: The cell cannot serve
           content:
             application/json:
-              schema: { type: object }
+              schema: { $ref: '#/components/schemas/CellStatus' }
   /v1/commands/{type}:simulate:
     post:
       tags: [Commands]
@@ -860,6 +860,19 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
 
   schemas:
+    CellStatus:
+      type: object
+      description: |
+        What a cell says about itself. Counts and a name only: no address, no secret and nothing about
+        any tenant. A cell is ready when it holds a lease for every account homed at it and is not draining.
+      required: [cell, status, accounts_homed, leases_held, draining]
+      additionalProperties: false
+      properties:
+        cell: { type: string, description: The cell's name }
+        status: { type: string, enum: [ok, draining, leases_missing, control_plane_unavailable] }
+        accounts_homed: { type: integer, minimum: 0, description: Accounts whose home is this cell }
+        leases_held: { type: integer, minimum: 0, description: How many of those this cell holds the lease for }
+        draining: { type: boolean }
     Money:
       type: object
       required: [minor, currency]

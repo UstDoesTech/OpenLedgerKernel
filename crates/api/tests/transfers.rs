@@ -340,6 +340,9 @@ async fn a_transfer_on_one_cell_posts_and_a_repeat_writes_nothing() {
     assert_eq!(again["journal_id"], body["journal_id"]);
     assert_eq!(again["replayed"], true);
     assert_eq!(headers.get("idempotent-replayed").unwrap(), "true");
+    // A repeat still says where the journal was recorded, so a page can show the receipt again.
+    assert_eq!(again["watermarks"][0]["cell"], "cell-a");
+    assert_eq!(again["watermarks"].as_array().unwrap().len(), 1);
     assert_eq!(p.count(&p.db_a, "entry").await, entries);
     assert_eq!(p.balance(false, &payer).await, -250);
 

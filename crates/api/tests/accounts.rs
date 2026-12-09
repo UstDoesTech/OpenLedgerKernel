@@ -488,6 +488,35 @@ async fn a_cell_that_loses_its_lease_stops_serving_and_says_so() {
 
 #[tokio::test]
 #[ignore = "needs Postgres on ports 5431-5433"]
+async fn the_cell_status_names_the_cell_and_holds_counts_only() {
+    let c = Cell::start("status").await;
+    c.open(ACME, "s-0001").await;
+    c.open(ACME, "s-0002").await;
+    let (status, _, h) = c.send("GET", "/healthz", None, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h["cell"], "cell-a");
+    assert_eq!(
+        (h["accounts_homed"].as_u64(), h["leases_held"].as_u64()),
+        (Some(2), Some(2))
+    );
+    // Exactly these fields: a name and counts, so no address, secret or tenant detail can be in it.
+    let mut keys: Vec<&str> = h.as_object().unwrap().keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        [
+            "accounts_homed",
+            "cell",
+            "draining",
+            "leases_held",
+            "status"
+        ]
+    );
+    c.drop_schema().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431-5433"]
 async fn a_draining_cell_takes_no_new_requests_and_says_so() {
     let c = Cell::start("drain").await;
     c.open(ACME, "d-0001").await;
