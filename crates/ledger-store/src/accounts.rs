@@ -92,6 +92,9 @@ pub struct AccountSummary {
     pub currency: String,
     /// When the account was made at this cell, in microseconds since 1970. Part of the cursor.
     pub created_micros: i64,
+    /// The highest (epoch, sequence) this cell holds an entry for on the account, which says how
+    /// far this cell's copy has got. `None` when it holds no entry yet.
+    pub position: Option<(i64, i64)>,
 }
 
 /// Where the next page starts: after this account, in (creation time, id) order.
@@ -120,14 +123,19 @@ pub async fn list(
     let rows = client
         .query(
             &format!(
-                "select id::text, currency::text, \
-                        floor(extract(epoch from created_at) * 1000000)::bigint as micros \
-                 from {schema}.account \
-                 where tenant_id = $1::text and kind = 'customer' \
+                "select a.id::text, a.currency::text, \
+                        floor(extract(epoch from a.created_at) * 1000000)::bigint as micros, \
+                        e.epoch, e.seq \
+                 from {schema}.account a \
+                 left join lateral ( \
+                     select epoch, seq from {schema}.entry \
+                      where tenant_id = a.tenant_id and account_id = a.id \
+                      order by epoch desc, seq desc limit 1) e on true \
+                 where a.tenant_id = $1::text and a.kind = 'customer' \
                    and ($2::bigint is null or \
-                        (floor(extract(epoch from created_at) * 1000000)::bigint, id::text collate \"C\") \
+                        (floor(extract(epoch from a.created_at) * 1000000)::bigint, a.id::text collate \"C\") \
                           > ($2::bigint, $3::text collate \"C\")) \
-                 order by micros, id::text collate \"C\" \
+                 order by micros, a.id::text collate \"C\" \
                  limit $4"
             ),
             &[&tenant.as_str(), &micros, &id, &limit],
@@ -140,6 +148,7 @@ pub async fn list(
             account: r.get(0),
             currency: r.get(1),
             created_micros: r.get(2),
+            position: r.get::<_, Option<i64>>(3).zip(r.get::<_, Option<i64>>(4)),
         })
         .collect())
 }

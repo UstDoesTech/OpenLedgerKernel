@@ -379,8 +379,9 @@ paths:
         Each account says which cell is home and at which epoch, as the control plane has it now. A
         page ends where the cursor says, so an account made while a caller pages arrives after the
         accounts that were there when the first page was read, and no account is skipped or repeated.
-        The answer carries `Ledger-As-Of` and no `Ledger-Watermark`, because a watermark names one
-        account's position and a list holds many. No personal data and no balance is returned: read
+        The answer carries `Ledger-As-Of`. Each account carries its own `position`, in place of the
+        one `Ledger-Watermark` header a single-account read has, because a list holds many positions
+        and the kernel has no position for a whole cell. No personal data and no balance is returned: read
         balances one account at a time.
       x-skeleton: true
       parameters:
@@ -405,7 +406,21 @@ paths:
                 properties:
                   accounts:
                     type: array
-                    items: { $ref: '#/components/schemas/Account' }
+                    items:
+                      allOf:
+                        - $ref: '#/components/schemas/Account'
+                        - type: object
+                          properties:
+                            position:
+                              type: object
+                              description: |
+                                How far the serving cell's copy of the account has got: the highest
+                                entry it holds. Absent until it holds a first entry. Compare it with
+                                the watermark of a write to see whether the copy has that write.
+                              required: [epoch, seq]
+                              properties:
+                                epoch: { type: integer }
+                                seq: { type: integer }
                   next_cursor:
                     type: string
                     description: Absent on the last page

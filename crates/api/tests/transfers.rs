@@ -731,6 +731,10 @@ async fn the_list_leaves_out_the_cells_own_in_transit_accounts() {
         .map(|a| a["account_id"].as_str().unwrap())
         .collect();
     assert_eq!(ids, [payer.as_str()]);
+    // The payer has entries now, so the list says how far this cell's copy has got.
+    let position = &list["accounts"][0]["position"];
+    assert!(position["epoch"].as_i64().unwrap() >= 1, "{position}");
+    assert!(position["seq"].as_i64().unwrap() >= 1, "{position}");
     p.drop().await;
 }
 

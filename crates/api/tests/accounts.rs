@@ -557,7 +557,8 @@ async fn the_list_shows_the_callers_accounts_with_their_home_and_no_one_elses() 
     assert_eq!(account["status"], "open");
     assert_eq!(account["home"]["cell"], "cell-a");
     assert_eq!(account["home"]["epoch"], 1);
-    // The same fields as reading one account, and nothing about a person.
+    // The same fields as reading one account, and nothing about a person. A new account holds no
+    // entry yet, so it has no position.
     let (_, _, one) = c
         .send(
             "GET",
@@ -568,6 +569,7 @@ async fn the_list_shows_the_callers_accounts_with_their_home_and_no_one_elses() 
         )
         .await;
     assert_eq!(account, &one);
+    assert!(account.get("position").is_none());
 
     let (_, _, zed) = page(&c, ZED, "").await;
     assert_eq!(ids(&zed), std::slice::from_ref(&theirs));

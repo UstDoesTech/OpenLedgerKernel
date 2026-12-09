@@ -483,9 +483,25 @@ fn parse_list_query(raw: Option<&str>) -> Result<ListQuery, ApiError> {
     Ok(q)
 }
 
+/// How far this cell's copy of an account has got: the highest entry it holds.
+#[derive(Serialize)]
+struct Position {
+    epoch: i64,
+    seq: i64,
+}
+
+#[derive(Serialize)]
+struct ListedAccount {
+    #[serde(flatten)]
+    account: AccountView,
+    /// Absent until the cell holds a first entry for the account.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    position: Option<Position>,
+}
+
 #[derive(Serialize)]
 struct AccountList {
-    accounts: Vec<AccountView>,
+    accounts: Vec<ListedAccount>,
     /// Pass this as `cursor` for the next page. Absent on the last page.
     #[serde(skip_serializing_if = "Option::is_none")]
     next_cursor: Option<String>,
@@ -519,8 +535,9 @@ fn decode_cursor(text: &str) -> Option<AccountCursor> {
 
 /// `GET /v1/accounts`: the caller's accounts that this cell holds, a page at a time. Each says
 /// which cell is home and at which epoch, as the control plane has it now. The answer is as of
-/// the time in `Ledger-As-Of`. It carries no `Ledger-Watermark`, because that names one account's
-/// position and a list has many.
+/// the time in `Ledger-As-Of`. Each account also says how far this cell's copy has got (`position`).
+/// There is no `Ledger-Watermark` header, because that names one account's position and a list has
+/// many, and the kernel has no position for a whole cell.
 async fn list_accounts<C: ControlPlane + 'static>(
     State(s): State<AppState<C>>,
     Caller(caller): Caller,
@@ -566,15 +583,18 @@ async fn list_accounts<C: ControlPlane + 'static>(
     for row in rows {
         let id: AccountId = row.account.parse().map_err(|_| ApiError::internal())?;
         match s.inner.cp.home(&id).await {
-            Ok((home, epoch)) => accounts.push(AccountView {
-                account_id: row.account,
-                product: "unassigned",
-                currency: row.currency,
-                status: "open",
-                home: Home {
-                    cell: home.to_string(),
-                    epoch: epoch.0,
+            Ok((home, epoch)) => accounts.push(ListedAccount {
+                account: AccountView {
+                    account_id: row.account,
+                    product: "unassigned",
+                    currency: row.currency,
+                    status: "open",
+                    home: Home {
+                        cell: home.to_string(),
+                        epoch: epoch.0,
+                    },
                 },
+                position: row.position.map(|(epoch, seq)| Position { epoch, seq }),
             }),
             // Held here but not known to the control plane: not an account anyone can use.
             Err(ControlError::UnknownAccount(_)) => {}
