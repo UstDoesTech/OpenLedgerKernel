@@ -5,9 +5,11 @@
   "description": "Accessibility check for the kernel's basic page: axe-core in a real browser, in every state.",
   "type": "module",
   "license": "Apache-2.0",
-  "scripts": { "check": "node check.mjs" },
+  "scripts": {
+    "check": "node check.mjs"
+  },
   "dependencies": {
     "axe-core": "4.10.3",
-    "puppeteer-core": "24.10.0"
+    "puppeteer-core": "26.1.0"
   }
 }
