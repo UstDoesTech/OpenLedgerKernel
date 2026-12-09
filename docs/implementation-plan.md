@@ -677,7 +677,7 @@ flowchart LR
 | **K-30** Pay another bank through a settlement account and a simulated rail | Ledger kernel | K-27, K-29 | D-33 | M | Agent | To do |
 | **K-31** Read a payment's state and drive the simulator | Ledger kernel | K-30 | D-33 | S | Agent | To do |
 | **UI-04** Give the page a shell, themes and shared money formatting | Basic UI | UI-03, K-07 | D-20, D-32 | M | Agent | Done |
-| **UI-05** Accounts screen | Basic UI | UI-04, K-27 | D-20 | S | Agent | To do |
+| **UI-05** Accounts screen | Basic UI | UI-04, K-27 | D-20 | S | Agent | In progress |
 | **UI-06** Overview screen | Basic UI | UI-05, K-28, K-29 | D-20 | S | Agent | To do |
 | **UI-07** Move money inside the ledger, with a review step and a receipt | Basic UI | UI-04, K-29 | D-20, D-32 | M | Agent | To do |
 | **UI-08** Activity screen | Basic UI | UI-07, K-28 | D-20 | S | Agent | To do |
