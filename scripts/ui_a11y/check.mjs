@@ -39,6 +39,7 @@ const RIGHT = "the right password";
 const TOKEN = "not-a-real-token";
 let ready = true;
 let accountsMode = "none";
+let cellMode = "full";
 const seenKeys = new Set();
 const sentKeys = [];
 
@@ -72,6 +73,14 @@ const server = http.createServer(async (req, res) => {
     accountsMode = path.split("/")[2];
     res.writeHead(204);
     res.end();
+  } else if (req.method === "GET" && path.startsWith("/__cell/")) {
+    cellMode = path.split("/")[2];
+    res.writeHead(204);
+    res.end();
+  } else if (req.method === "GET" && path === "/healthz" && cellMode === "minimal") {
+    // A cell that supplies none of the optional fields: only its name and status.
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ cell: "cell-min", status: "ok" }));
   } else if (req.method === "GET" && path === "/healthz") {
     res.writeHead(ready ? 200 : 503, { "content-type": "application/json" });
     res.end(
@@ -147,7 +156,27 @@ const server = http.createServer(async (req, res) => {
     }
   } else if (req.method === "GET" && path.startsWith("/v1/accounts/")) {
     const [, , , id, rest] = path.split("/");
-    if (id === "acc_broken") {
+    if (rest === "entries" && (id === "acc_test1" || id === "acc_test2")) {
+      const at = new Date().toISOString().replace(/\.[0-9]+Z$/, "Z");
+      const one = id === "acc_test1";
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          items: [
+            {
+              entry_id: `ent_${id}`,
+              journal_id: "jr_a",
+              account_id: id,
+              epoch: 1,
+              seq: 1,
+              side: one ? "debit" : "credit",
+              amount: one ? { minor: -2500, currency: "GBP" } : { minor: 5000, currency: "JPY" },
+              posted_at: at,
+            },
+          ],
+        }),
+      );
+    } else if (id === "acc_broken") {
       res.writeHead(500, { "content-type": "application/json" });
       res.end(JSON.stringify({ title: "acc_broken blew up" }));
     } else if (id === "acc_test2" && rest === "balances") {
@@ -321,6 +350,9 @@ try {
     await audit(page, `${scheme} signed in`);
 
     // Every screen: the menu item says where you are, the heading takes focus, and axe is clean.
+    const said = (id) => page.$eval(`#${id}`, (e) => e.textContent);
+    const visible = (id) => page.$eval(`#${id}`, (e) => !e.hidden);
+    const waitFor = (id) => page.waitForFunction((i) => !document.getElementById(i).hidden, {}, id);
     const screens = ["overview", "accounts", "move", "activity", "pay", "products", "payees", "start"];
     const go = async (name) => {
       await page.click(`#nav-${name}`);
@@ -338,7 +370,40 @@ try {
       }
       await audit(page, `${scheme} screen ${name}`);
     }
+    // The overview: empty (above), loaded with accounts and movements, a cell that sends only its
+    // name and status, and a failed read.
     await go("overview");
+    await page.waitForFunction(() => !document.getElementById("ov-accounts-empty").hidden);
+    await fetch(`${base}/__accounts/some`);
+    await page.click("#ov-refresh");
+    await page.waitForFunction(() => document.querySelectorAll("#ov-accounts-rows tr").length === 2);
+    await page.waitForFunction(() => document.querySelectorAll("#ov-moves-rows tr").length === 2);
+    const ovText = await page.$eval("#screen-overview", (e) => e.innerText);
+    for (const want of ["2 accounts", "603.45 GBP", "5,000 JPY", "-25.00 GBP", "Debit", "Credit", "Leases held", "2 of 2"]) {
+      if (!ovText.includes(want)) problems.push(`${scheme}: the overview did not show ${want}`);
+    }
+    if (!(await page.$eval("#ov-accounts-empty", (e) => e.hidden))) problems.push(`${scheme}: the empty state stayed on`);
+    await audit(page, `${scheme} overview: loaded`);
+    await fetch(`${base}/__cell/minimal`);
+    await page.click("#check");
+    await page.waitForFunction(() => document.getElementById("cell").textContent.includes("cell-min"));
+    const minimal = await page.$eval("#screen-overview", (e) => e.innerText);
+    if (/undefined|NaN|null/.test(minimal) || minimal.includes("Leases held") || minimal.includes("of 2 accounts")) {
+      problems.push(`${scheme}: a cell with no optional fields was shown with made-up details`);
+    }
+    if (!minimal.includes("This cell is ready.")) problems.push(`${scheme}: the minimal cell was not said to be ready`);
+    await audit(page, `${scheme} overview: cell with no optional fields`);
+    await fetch(`${base}/__cell/full`);
+    await page.click("#check");
+    await page.waitForFunction(() => !document.getElementById("ov-leases-row").hidden);
+    await fetch(`${base}/__accounts/fail`);
+    await page.click("#ov-refresh");
+    await waitFor("ov-accounts-error");
+    if ((await said("ov-accounts-error")).includes("acc_leaky")) problems.push(`${scheme}: the overview showed the server's words`);
+    await audit(page, `${scheme} overview: failed`);
+    await fetch(`${base}/__accounts/none`);
+    await page.click("#ov-refresh");
+    await page.waitForFunction(() => document.getElementById("ov-accounts-error").hidden);
     await page.click("#theme");
     await audit(page, `${scheme} overview, other theme`);
     await page.click("#theme");
@@ -386,10 +451,6 @@ try {
     if (stops.join() !== "list-refresh,list-open,currency,overdraft,open-button,account,read-button") {
       problems.push(`${scheme}: signed-in tab order was ${stops.join()}`);
     }
-
-    const said = (id) => page.$eval(`#${id}`, (e) => e.textContent);
-    const visible = (id) => page.$eval(`#${id}`, (e) => !e.hidden);
-    const waitFor = (id) => page.waitForFunction((i) => !document.getElementById(i).hidden, {}, id);
 
     // Your accounts: the empty state, a list of two with money in each currency, a copy, a failure.
     await go("accounts");

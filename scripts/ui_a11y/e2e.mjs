@@ -61,6 +61,9 @@ try {
   };
   expect((await text("cell-pill")) === "Ready", "the header said the cell is ready");
   expect((await text("cell")).startsWith("Cell "), "the header named the cell");
+  // A new cell, so the overview has nothing to show yet and says so.
+  await page.waitForFunction(() => !document.getElementById("ov-accounts-empty").hidden, { timeout: 15000 });
+  expect((await text("ov-count")) === "", "no count was shown for no accounts");
   await go("accounts");
 
   // Two accounts. The payer may go below zero, so no funding is needed.
@@ -144,6 +147,26 @@ try {
   expect((await balance(payee)) === "25.00 GBP 2500 GBP in minor units", "the payee holds the amount once");
   expect((await balance(payer)) === "-25.00 GBP -2500 GBP in minor units", "the payer paid it once");
 
+  // The overview shows the new numbers: both accounts, what is available, and the movements.
+  const overview = async (rows) => {
+    await go("overview");
+    await page
+      .waitForFunction((n) => document.querySelectorAll("#ov-moves-rows tr").length === n, { timeout: 8000 }, rows)
+      .catch(async () => {
+        const state = await page.evaluate(() => ({
+          rows: document.querySelectorAll("#ov-moves-rows tr").length,
+          note: document.getElementById("ov-moves-note").textContent,
+          error: document.getElementById("ov-moves-error").textContent,
+        }));
+        problems.push(`the overview listed ${state.rows} movements, not ${rows} (${state.note} ${state.error})`);
+      });
+    return page.$eval("#screen-overview", (e) => e.innerText);
+  };
+  let seen = await overview(2);
+  expect(seen.includes("2 accounts"), "the overview counted both accounts");
+  expect(seen.includes("25.00 GBP") && seen.includes("975.00 GBP"), "the overview showed what is available (the payer has an overdraft)");
+  expect(seen.includes("Debit") && seen.includes("Credit"), "the overview showed both sides of the transfer");
+
   // A different amount is a new request with its own key and journal.
   await go("move");
   await page.click("#move-new");
@@ -158,6 +181,8 @@ try {
   await page.waitForFunction(() => document.getElementById("m-amount").textContent.startsWith("1.00 GBP"), { timeout: 15000 });
   expect((await text("m-journal")) !== journal, "a changed amount made a new journal");
   expect((await balance(payee)) === "26.00 GBP 2600 GBP in minor units", "the second transfer was added");
+  seen = await overview(4);
+  expect(seen.includes("26.00 GBP") && seen.includes("974.00 GBP"), "the overview changed after the second transfer");
 
   // An amount the currency cannot hold is refused before it is sent.
   await go("move");
