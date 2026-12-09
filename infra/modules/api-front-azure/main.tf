@@ -312,6 +312,11 @@ resource "azurerm_application_gateway" "this" {
   }
 
   # TLS 1.2 is the floor.
+  #
+  # NOT post-quantum. Checked 2026-12-09: Application Gateway has no hybrid key exchange group in any
+  # predefined or custom TLS policy, so this front offers classical key exchange only. Azure Front Door
+  # has one (a TLS key exchange policy, generally available November 2026), but this module is an
+  # Application Gateway and moving it is a design change, not a policy setting. See docs/design.md.
   ssl_policy {
     policy_type = "Predefined"
     policy_name = "AppGwSslPolicy20220101S"

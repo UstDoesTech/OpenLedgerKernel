@@ -52,7 +52,7 @@ def test_the_load_balancer_is_internet_facing_in_the_edge_subnets_and_takes_http
     assert not re.search(r"\b80\b", MAIN)
     assert not re.search(r'protocol\s+= "HTTP"', MAIN)
     # A current policy: TLS 1.3 with 1.2 as the floor.
-    assert 'ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-Res-2021-06"' in listener
+    assert 'ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"' in listener
     for old in ("ELBSecurityPolicy-2016", "TLS-1-0", "TLS-1-1", "FS-2018"):
         assert old not in MAIN
 

@@ -97,7 +97,15 @@ A recorded connection can be decrypted later if its key exchange can be broken l
 
 - **The API's listeners, calls between cells, and the etcd client** use rustls with the aws-lc-rs provider. `tls::provider()` puts X25519MLKEM768 first and keeps the classical groups, so a peer that offers no ML-KEM still connects. Tests connect with only the hybrid group offered, with only X25519 offered, and with our own client and server, and check the group each handshake used.
 - **Postgres** needs OpenSSL 3.5 or later at both ends, and `ssl_groups` on a PostgreSQL 18 or later server. The node image is PostgreSQL 18 on Debian 13, the node agent sets `ssl_groups = X25519MLKEM768:X25519` for version 18 and later, and the API image is Debian 13 too, so its OpenSSL offers the hybrid group by default. The kernel itself still runs on any vanilla PostgreSQL 16 (D-02), which has no post-quantum key exchange, so a cell on a managed 16 is classical on the database link.
-- **Cloud fronts** (the load balancers that take public traffic) follow each cloud's own TLS policy. Task S-12 sets the post-quantum one where the cloud has it.
+- **Cloud fronts** (the load balancers that take public traffic) follow each cloud's own TLS policy, and only the client-to-front link is covered, because each cloud's front opens its own connection to the API. Checked 2026-12-09:
+
+  | Front | Hybrid key exchange | How |
+  |---|---|---|
+  | AWS Application Load Balancer | Yes | The listener uses `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`, which offers X25519MLKEM768 and keeps TLS 1.2 as the floor. |
+  | Google Cloud global load balancer | Yes, by Google's default | Google has enabled X25519MLKEM768 since October 2026 for any SSL policy that does not set the option. The module cannot set it yet, because the argument needs google provider 7.34 and the modules pin 6.x. Task S-15 sets it. |
+  | Azure Application Gateway | No | It has no hybrid group in any TLS policy. Azure Front Door has one, but moving the front there is a design decision, not a policy setting. Clients of this front get classical key exchange. |
+
+  A person applies each change through the credentialed workflow. Nothing here is applied by an agent.
 - **Signatures are still classical.** Certificates in the private PKI are ECDSA P-256, and public certificates cannot be post-quantum yet. A signature cannot be recorded now and forged later to change a past connection, so this is the smaller exposure. Task S-13 moves the private PKI to ML-DSA once the Rust, Postgres and etcd stacks can verify it.
 
 ### Invariants checked continuously

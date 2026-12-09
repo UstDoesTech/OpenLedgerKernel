@@ -81,7 +81,7 @@ def test_the_resource_counts_it_gives_are_the_ones_the_modules_make():
 
 
 def test_it_says_what_the_modules_do():
-    assert "ELBSecurityPolicy-TLS13-1-2-Res-2021-06" in FRONT and "ELBSecurityPolicy-TLS13-1-2-Res-2021-06" in TEXT
+    assert "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" in FRONT and "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09" in TEXT
     assert "30 minutes" in TEXT and 'create = "30m"' in FRONT
     assert re.search(r"default\s+= 300", (ROOT / "infra" / "modules" / "api-front-aws" / "variables.tf").read_text())
     assert "300 requests in 5 minutes" in TEXT

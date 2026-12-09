@@ -70,7 +70,7 @@ Follow step 7 of [Rolling a new API image](rolling-the-api-image.md) for the AWS
 
 Add `TF_VAR_certificate_validated` = `true`. Dispatch **`infra-apply`** with `layer` = `api` and `action` = `plan`. Expect `0 to change, 0 to destroy` and nine resources to add, plus one for each range in `edge_client_cidrs`: the certificate's validation, the load balancer, its target group and attachment, the one listener on 443, the web ACL and its association, the load balancer's rule out to the API, and the API's rule in from the load balancer. Read it for these things:
 
-- one listener, on port 443, with the `ELBSecurityPolicy-TLS13-1-2-Res-2021-06` policy;
+- one listener, on port 443, with the `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09` policy;
 - the security group rules are exactly those, and none is open to `0.0.0.0/0`;
 - no API machine is touched.
 
