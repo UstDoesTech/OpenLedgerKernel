@@ -166,6 +166,23 @@ decisions:
   status: decided
   proposed: The Azure front is an Application Gateway with a web application firewall. It reads its certificate from a Key Vault secret that a person puts there, so the Azure cell works with any certificate authority. Renewing it is a task of its own once the first one is in place.
   outcome: 'Decided 2026-12-08 by the owner: the certificate renews by itself. The Azure front is an Application Gateway that reads its certificate from a Key Vault secret. A credentialed workflow, run by a schedule and by dispatch, asks a public certificate authority for the certificate with an ACME client, proves the name with a DNS record at Cloudflare, and writes the new version to that secret, with no person in the loop. Its Cloudflare token can edit DNS records in the one zone and nothing else, and is a GitHub secret held only by that workflow. The certificate and its key are never in OpenTofu state, an output, a variable or a log line. A person reviews the workflow before it is merged and approves its environment.'
+- id: D-32
+  title: How the page shows an amount of money
+  status: open
+  proposed: The main figure is the amount in the currency's usual units, such as 1,250.00 for 125000 in
+    pence, made from the integer and the currency's exponent in the ISO 4217 list (K-07) with integer
+    arithmetic only. The whole minor units and the currency code sit beneath it. No floating point is
+    used to read, add, compare or show an amount. A currency with no listed exponent is shown as whole
+    minor units only.
+- id: D-33
+  title: How the kernel models a payment to another bank
+  status: open
+  proposed: A payment is a transfer from the paying account to a settlement account in the same cell, plus
+    a payment record with an opaque reference and a state (held, sent, settled, returned). A rail trait
+    sends it. The kernel ships only an in-memory simulator of the rail, never a real one. A return is a
+    new journal that reverses the transfer, so entries are never changed. The payee's bank details pass
+    to the rail for that payment and are never written to the ledger, a log or the payment record. Real
+    rails belong to the private add-on, which implements the same trait.
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -2774,6 +2791,341 @@ tasks:
   - A person can move value between two accounts, in one cell or from this cell to an account in another, and see the journal and whether it was a repeat.
   - The page makes the idempotency key itself and shows it, so a second press is a repeat, never a second transfer.
   - A browser test against a running API with real Postgres covers a transfer and its repeat, in the integration job.
+  refs:
+  - docs/api-design.md
+- id: K-27
+  title: List the accounts a person can see
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-12
+  deliverables:
+  - crates/api
+  - ledger
+  - docs/api-design.md
+  - api
+  acceptance:
+  - GET /v1/accounts returns the accounts of the caller's tenant, taken from the token, with product, home cell, status, currency and the freshness headers, and never personal data.
+  - The list pages by an opaque cursor and never by offset, so a page does not skip or repeat an account while new accounts arrive, shown by a test that opens accounts between two pages.
+  - A caller never sees an account of another tenant, shown by a test with two tenants against real Postgres.
+  - The Python reference in ledger/ gives the same answers, and the conformance suite runs both and compares them.
+  - The OpenAPI document and docs/api-design.md describe the route, and the OpenAPI test passes.
+  notes: Supports the Overview and Accounts screens, which have no way to list accounts today. Read-only, so it adds no write path.
+  refs:
+  - docs/api-design.md#reads
+- id: K-28
+  title: Read an account's entries and a journal
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-12
+  deliverables:
+  - crates/api
+  - ledger
+  - docs/api-design.md
+  - api
+  acceptance:
+  - GET /v1/accounts/{id}/entries returns entries in (epoch, sequence) order with a cursor, filtered by posting time, and GET /v1/journals/{id} returns a journal's entries and command, both with the freshness headers.
+  - A page never skips or repeats an entry across a failover, shown by a test against three real Postgres nodes.
+  - Neither route returns personal data, and a caller of another tenant gets the same answer as for an account that does not exist.
+  - The Python reference gives the same answers and the conformance suite compares them.
+  - The OpenAPI document and docs/api-design.md describe both routes.
+  notes: Supports the Activity screen and the receipt. Transfers made from another cell appear here once replicated, with the home cell named.
+  refs:
+  - docs/api-design.md#reads
+- id: K-29
+  title: Say whether a transfer was new or a repeat, and what a cell's status holds
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-12
+  deliverables:
+  - crates/api
+  - docs/api-design.md
+  - api
+  acceptance:
+  - A transfer response says whether it wrote a new journal or was a repeat of an earlier one with the same key, and carries the journal id and the cell's watermark, shown by a test that sends the same transfer twice.
+  - The cell status says whether the cell is ready, how many leases it holds of how many, and the cell's name, with no address or secret.
+  - If either is already true as written, the task adds only the test that proves it and changes nothing else.
+  - The OpenAPI document describes the fields.
+  notes: Supports the Overview, Move money and Activity screens. The mockups assume these fields; this task checks the assumption before any screen relies on it.
+  refs:
+  - docs/api-design.md
+- id: K-30
+  title: Pay another bank through a settlement account and a simulated rail
+  phase: P1
+  workstream: K
+  size: M
+  status: todo
+  depends_on:
+  - K-27
+  - K-29
+  decisions:
+  - D-33
+  deliverables:
+  - crates/ledger-core
+  - crates/api
+  - ledger
+  - docs/api-design.md
+  - api
+  acceptance:
+  - A settlement account kind exists, and a payment moves value from the paying account to the cell's settlement account in one journal, held as the design says, with an opaque payment reference such as pay_ and the idempotency rule of a transfer.
+  - A rail trait sends the payment and reports a state. The kernel ships an in-memory simulator that settles or returns a payment on request, and no real rail.
+  - The payee's sort code and account number reach the rail and are never in the ledger, the payment record, a log or an error, shown by a test that searches all four for a known value.
+  - A returned payment adds a new reversing journal and changes no existing entry, shown by a test on the entries.
+  - Paying with too little available balance is refused in plain words and writes nothing, shown against real Postgres.
+  - The Python reference gives the same answers and the conformance suite compares them.
+  notes: Built behind the trait with the proposed default until D-33 is decided. A real rail is the private add-on's work and implements the same trait.
+  refs:
+  - docs/api-design.md#command-catalogue
+- id: K-31
+  title: Read a payment's state and drive the simulator
+  phase: P1
+  workstream: K
+  size: S
+  status: todo
+  depends_on:
+  - K-30
+  decisions:
+  - D-33
+  deliverables:
+  - crates/api
+  - ledger
+  - docs/api-design.md
+  - api
+  acceptance:
+  - GET /v1/payments/{id} and a list of the caller's payments return the reference, amount, currency, state, journal ids and the freshness headers, and never the payee's bank details.
+  - In a cell started in simulator mode, a person can ask the simulator to settle or return a payment, and a cell not in that mode refuses and says so, shown by a test of each.
+  - The states move only held, sent, then settled or returned, and any other move is refused, shown by a test of every pair.
+  - The Python reference gives the same answers and the conformance suite compares them.
+  notes: Supports the status line on Pay another bank. The simulator controls never exist in a cell started without the mode.
+  refs:
+  - docs/api-design.md
+- id: UI-04
+  title: Give the page a shell, themes and shared money formatting
+  phase: P1
+  workstream: U
+  size: M
+  status: todo
+  depends_on:
+  - UI-03
+  - K-07
+  decisions:
+  - D-20
+  - D-32
+  deliverables:
+  - ui
+  - crates/api
+  - scripts/ui_a11y
+  - ui/README.md
+  acceptance:
+  - The page has a side menu with Overview, Accounts, Move money, Activity, Pay a bank, Products, Payees and Get started, a header that names the cell and says whether it is ready, and a sign-out control.
+  - Light and dark themes follow the person's system setting and can be switched in the page, with one accent colour, rounded cards and tabular numerals for money.
+  - One function makes every amount from an integer and the currency's exponent with integer arithmetic only, as D-32 proposes, and unit tests cover several exponents, zero, the largest amount and a negative balance. No floating point is used for an amount anywhere in ui/.
+  - Every new file is compiled into the binary and listed in the content security policy test, which still allows only the page's own files, no framing and no caching.
+  - The accessibility check covers every screen shell in both themes, and the keyboard walk reaches the menu, the header controls and sign-out.
+  notes: Pages that follow depend on this one. Screens stay plain HTML, CSS and JavaScript with no framework and no build step, as D-20 proposes.
+  refs:
+  - docs/api-design.md
+- id: UI-05
+  title: Accounts screen
+  phase: P1
+  workstream: U
+  size: S
+  status: todo
+  depends_on:
+  - UI-04
+  - K-27
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  acceptance:
+  - The screen lists the person's accounts as cards with the account id, currency, status, and posted, held, overdraft and available amounts, and a person can look one up by id and copy an id.
+  - An empty list invites the person to open an account, and every failure is said in plain words with no server identifier repeated.
+  - The accessibility check covers the list, the empty state, a lookup that finds nothing and a failed read, in both themes.
+  - A browser test against a running API with real Postgres opens two accounts and sees both in the list.
+  refs:
+  - docs/api-design.md
+- id: UI-06
+  title: Overview screen
+  phase: P1
+  workstream: U
+  size: S
+  status: todo
+  depends_on:
+  - UI-05
+  - K-28
+  - K-29
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  acceptance:
+  - The screen shows the cell's state and leases, the number of accounts, the person's accounts with available amounts, and the latest transfers with a link to all of them.
+  - Anything the API does not supply is left out, not estimated, and a test shows the page against a cell that supplies none of the optional fields.
+  - The accessibility check covers a loaded, empty and failed overview in both themes.
+  - A browser test with real Postgres shows the numbers change after a transfer.
+  refs:
+  - docs/api-design.md
+- id: UI-07
+  title: Move money inside the ledger, with a review step and a receipt
+  phase: P1
+  workstream: U
+  size: M
+  status: todo
+  depends_on:
+  - UI-04
+  - K-29
+  decisions:
+  - D-20
+  - D-32
+  deliverables:
+  - ui
+  acceptance:
+  - A transfer has three steps: details, a review that shows from, to, amount and the request key the page made, and a receipt with the journal, whether it was new or a repeat, and the cell's watermark.
+  - Going back from the review keeps what was typed, and sending the same details again with the same key is shown as a repeat that wrote nothing.
+  - An amount is typed in the currency's usual units, turned into an integer without floating point, and one that does not fit the currency is refused before it is sent, with a test of the edge cases.
+  - The accessibility check covers all three steps and each failure, in both themes, and the focus moves to the step heading on each change.
+  - The browser test from UI-03 still passes and covers the review step and the repeat.
+  notes: Replaces the single form from UI-03.
+  refs:
+  - docs/api-design.md
+- id: UI-08
+  title: Activity screen
+  phase: P1
+  workstream: U
+  size: S
+  status: todo
+  depends_on:
+  - UI-07
+  - K-28
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  acceptance:
+  - The screen lists transfers and payments newest first as a timeline, marks a repeat as a repeat, names a transfer that came from another cell, and loads more with the cursor.
+  - Opening a row shows the journal's entries and the freshness of the read.
+  - The accessibility check covers an empty timeline, a full page, a repeat and a failed read, in both themes.
+  - A browser test with real Postgres makes a transfer and its repeat and finds both on the screen.
+  refs:
+  - docs/api-design.md
+- id: UI-09
+  title: First-run walkthrough
+  phase: P1
+  workstream: U
+  size: S
+  status: todo
+  depends_on:
+  - UI-07
+  - UI-05
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  acceptance:
+  - A person who has no accounts is offered a walkthrough that opens two test accounts, the first with an overdraft so it can pay with nothing in it, sends one transfer, and offers to send it again to show a repeat writes nothing.
+  - Each step shows what it did and can be skipped, and running the walkthrough twice makes new accounts and does not touch any other.
+  - It makes no request other than the ones the screens already make.
+  - The accessibility check covers every step in both themes, and a browser test with real Postgres runs it through to the repeat.
+  refs:
+  - docs/api-design.md
+- id: UI-10
+  title: Pay another bank screen
+  phase: P1
+  workstream: U
+  size: M
+  status: todo
+  depends_on:
+  - UI-07
+  - K-30
+  - K-31
+  decisions:
+  - D-33
+  deliverables:
+  - ui
+  acceptance:
+  - A person chooses inside this ledger or another bank, enters sort code, account number, amount and currency, reviews, and sends, and sees the reference and a state line of held, sent, settled or returned.
+  - The screen says in its header and on the form that the rail is simulated and no real money moves, and it shows the controls to settle or return only when the cell is in simulator mode.
+  - The bank details are held in page variables for that payment only, and a test searches storage, the address, the log and the response for a known sort code and finds none.
+  - The accessibility check covers every step and state, including returned, in both themes.
+  - A browser test with real Postgres sends a payment, settles it, sends another and returns it, and checks the balances.
+  notes: Built against the in-memory simulator. If D-33 is decided differently the screen changes only where it names the states.
+  refs:
+  - docs/api-design.md
+- id: UI-11
+  title: Products screen
+  phase: P1
+  workstream: U
+  size: S
+  status: todo
+  depends_on:
+  - UI-05
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  - docs
+  acceptance:
+  - The screen lists the account types the kernel supports, which are a plain account, an account with an overdraft, a settlement account and an account in another currency, each with a short description and an Open button that opens the opening form with that type chosen.
+  - It names no interest, fee, card or loan, and a test on the screen's text fails if one appears, so the add-on's products stay out of this repository.
+  - The list matches what the API accepts, shown by a test that opens one account of each type.
+  - The accessibility check covers the list and the opening form in both themes.
+  notes: The list is written in the page from the design, not fetched, because the kernel has no route that lists account types.
+  refs:
+  - docs/api-design.md
+- id: UI-12
+  title: Payees and limits screen, kept in the page
+  phase: P1
+  workstream: U
+  size: S
+  status: todo
+  depends_on:
+  - UI-10
+  decisions:
+  - D-20
+  deliverables:
+  - ui
+  acceptance:
+  - A person can add, pay and remove saved payees, and set a limit for one payment and for the day, all held in page variables and gone when the person signs out or reloads, with the page saying so.
+  - The page refuses a payment over a limit before sending, and says in words that the limit is a guard rail and the kernel does not enforce it.
+  - Payee details are shown masked, and a test shows no payee is in storage, the address or any request except the payment itself.
+  - The accessibility check covers the list, the form, a limit refusal and an empty list in both themes.
+  refs:
+  - docs/api-design.md
+- id: UI-13
+  title: Check every screen end to end, and update the README
+  phase: P1
+  workstream: U
+  size: S
+  status: todo
+  depends_on:
+  - UI-06
+  - UI-08
+  - UI-09
+  - UI-10
+  - UI-11
+  - UI-12
+  decisions:
+  - D-20
+  deliverables:
+  - scripts/ui_a11y
+  - .github/workflows/ui.yml
+  - ui/README.md
+  - docs
+  acceptance:
+  - One browser journey against a running API with real Postgres signs in, runs the walkthrough, makes a transfer and a payment, settles it, and visits every screen, in the integration job.
+  - The accessibility check covers every screen in every state in both themes and fails on any violation, and a keyboard-only walk reaches every control.
+  - ui/README.md describes each screen, what it needs from the API and what it deliberately leaves out, and docs name the page's limits.
+  - Editing the workflow, if it needs an edit, is in a pull request of its own labelled needs-human.
+  notes: The closing check for workstream U.
   refs:
   - docs/api-design.md
 - id: K-19da

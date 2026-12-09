@@ -55,7 +55,7 @@ These are human decisions. A task that lists one can still be built up to its in
 | **D-17** Where the certificate authority's key lives | Decided | One central authority, held in AWS, not one per cloud. Its key is in a KMS that the signer can use but nobody can export. Certificates last 30 days and are re-issued every 10. Cell credentials are re-issued every 7 days, and when a cell is removed. Every cell trusts the authority's public certificate, so no cell calls AWS to check one. (Ust Oldfield, 2026-11-20) | None |
 | **D-18** How the rotation identities are made, and who may make them | Decided | OpenTofu makes the rotation identities, in a layer applied by infra-apply. The applying identity may create only those identities, bounded by a permissions boundary in AWS, a custom role in Azure and a deny policy in Google Cloud. Entering the outputs as the environment's secrets stays a person's step. (Ust Oldfield, 2026-11-20) | None |
 | **D-19** Which database credential the API uses, and who writes it | Decided | A dedicated application role per cell, made by the node agent on the primary's first start, which writes that role's connection string into the cell's API secret. Until then the run copies the administrator's connection into db.conn, for proving environments only. (Ust Oldfield, 2026-11-20) | None |
-| **D-20** How the kernel's basic UI is built and served | Open | Plain HTML, CSS and JavaScript modules with no framework, no build step and no request to any other site. The API serves the files itself at /ui from copies compiled into the binary, so the page and the API share an origin and need no cross-origin setup. A person signs in with a username and password, and the page keeps the token it gets in memory only. Each cell serves its own page and talks to that cell. | UI-01, UI-02, UI-03 |
+| **D-20** How the kernel's basic UI is built and served | Open | Plain HTML, CSS and JavaScript modules with no framework, no build step and no request to any other site. The API serves the files itself at /ui from copies compiled into the binary, so the page and the API share an origin and need no cross-origin setup. A person signs in with a username and password, and the page keeps the token it gets in memory only. Each cell serves its own page and talks to that cell. | UI-01, UI-02, UI-03, UI-04, UI-05, UI-06, UI-07, UI-08, UI-09, UI-11, UI-12, UI-13 |
 | **D-21** How a person signs in to the kernel's basic UI | Open | A username and password, checked by the API against a list of users in the cell's API secret. Passwords are kept only as Argon2id hashes. A correct password gets a random token that lasts 30 minutes, held in the cell's memory, which the existing bearer check accepts. Repeated failures lock the username out for a minute. A user's tenant and principal come from the list, never from the request. The proving run makes one test user, user@bankofmumanddad.test (a fake domain), with a generated password that a person reads from the cell's secret. The password is never in the repository. This is a stand-in for A-06, which replaces it behind the same trait. | K-21, K-23d, K-22, UI-01 |
 | **D-22** Whether and how a cell's API and page are reachable from the internet | Decided | The AWS cell gets an internet-facing application load balancer, and Azure and Google Cloud stay private. It takes HTTPS only, on a name the owner gives, with a certificate from AWS Certificate Manager, and passes traffic to the API machine over HTTPS on its own port. It takes connections only from ranges the owner lists, with a rate limit from AWS WAF, and none at all until a range is listed. The whole internet (0.0.0.0/0) is refused until each address has its own sign-in limit (K-23d). The page is served by the cell behind it and manages only that cell. The edge subnets and their route to the internet are a tier of their own, so the private tiers never get a route to the internet. (Ust Oldfield, 2026-11-24, in conversation. An agent proposed the shape, and merging the pull request that adds this decision approves it.) | None |
 | **D-24** Who makes a managed cell's application role, and how the API proves who it is | Decided | For a managed cell, including Lakebase, the application role is an identity that the cell's own cloud or Databricks assigns to a database role, with no password. That is a managed identity, a service account, an IAM role or a service principal. The API signs in as that identity and gets a short-lived token from its machine's own identity when it connects. The administrator's credential is never copied to the API or into any secret the API reads. Self-hosted cells keep D-19. (Ust Oldfield, 2026-11-25) | None |
@@ -66,6 +66,8 @@ These are human decisions. A task that lists one can still be built up to its in
 | **D-29** Who signs in as a Lakebase project's administrator for the one-off role step, and where that sign-in lives | Decided | The project's administrator is a Databricks service principal, kept apart from the API's. Its credentials are held in GitHub secrets, in the same environment and in the same way as any other service principal's credentials (see docs/credentialed-workflows.md). They are never in OpenTofu state, an output, a variable or a log line, so D-28's state exception is not widened. Federation stays the preferred path where the account allows it. How the credentials reach the one-off unit at run time is not decided here and is recorded in K-24bo. (Ust Oldfield, 2026-12-08) | None |
 | **D-30** How a caller reaches the right cell | Decided | Decided 2026-12-08 by the owner. A caller uses one public name and never needs to know which cloud it reaches. The name is answered by health-checked DNS at Cloudflare, set to DNS only so each client address stays visible to the allow-list and the sign-in limits. Any cell may take a request. A cell that gets a command for an account it does not own forwards it to the home cell over the site-to-site links and relays the reply, and 421 wrong_home stays as the answer when the home cell cannot be reached directly. The name keeps working with any one whole cloud down: sign-in and reads are served by the remaining cells, and commands for accounts homed on the failed cloud follow the existing failover rules (accepted, then 503 home_unavailable). Forwarding keeps the tenant from the token, the idempotency key and the simulation hash unchanged. Each cell can check a token on its own. | None |
 | **D-31** Where the Azure front gets its public certificate | Decided | Decided 2026-12-08 by the owner: the certificate renews by itself. The Azure front is an Application Gateway that reads its certificate from a Key Vault secret. A credentialed workflow, run by a schedule and by dispatch, asks a public certificate authority for the certificate with an ACME client, proves the name with a DNS record at Cloudflare, and writes the new version to that secret, with no person in the loop. Its Cloudflare token can edit DNS records in the one zone and nothing else, and is a GitHub secret held only by that workflow. The certificate and its key are never in OpenTofu state, an output, a variable or a log line. A person reviews the workflow before it is merged and approves its environment. | None |
+| **D-32** How the page shows an amount of money | Open | The main figure is the amount in the currency's usual units, such as 1,250.00 for 125000 in pence, made from the integer and the currency's exponent in the ISO 4217 list (K-07) with integer arithmetic only. The whole minor units and the currency code sit beneath it. No floating point is used to read, add, compare or show an amount. A currency with no listed exponent is shown as whole minor units only. | UI-04, UI-07 |
+| **D-33** How the kernel models a payment to another bank | Open | A payment is a transfer from the paying account to a settlement account in the same cell, plus a payment record with an opaque reference and a state (held, sent, settled, returned). A rail trait sends it. The kernel ships only an in-memory simulator of the rail, never a real one. A return is a new journal that reverses the transfer, so entries are never changed. The payee's bank details pass to the rail for that payment and are never written to the ledger, a log or the payment record. Real rails belong to the private add-on, which implements the same trait. | K-30, K-31, UI-10 |
 <!-- /generated:decisions -->
 
 ## Tasks
@@ -73,7 +75,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-160 of 167 tasks done.
+160 of 182 tasks done.
 
 ```mermaid
 flowchart LR
@@ -193,6 +195,21 @@ flowchart LR
   UI_01["UI-01<br/>Serve a basic page from the API, with sign-in"]
   UI_02["UI-02<br/>Check a cell, open an account and read its balances in the page"]
   UI_03["UI-03<br/>Make a transfer in the page"]
+  K_27["K-27<br/>List the accounts a person can see"]
+  K_28["K-28<br/>Read an account's entries and a journal"]
+  K_29["K-29<br/>Say whether a transfer was new or a repeat, and what a cell's status holds"]
+  K_30["K-30<br/>Pay another bank through a settlement account and a simulated rail"]
+  K_31["K-31<br/>Read a payment's state and drive the simulator"]
+  UI_04["UI-04<br/>Give the page a shell, themes and shared money formatting"]
+  UI_05["UI-05<br/>Accounts screen"]
+  UI_06["UI-06<br/>Overview screen"]
+  UI_07["UI-07<br/>Move money inside the ledger, with a review step and a receipt"]
+  UI_08["UI-08<br/>Activity screen"]
+  UI_09["UI-09<br/>First-run walkthrough"]
+  UI_10["UI-10<br/>Pay another bank screen"]
+  UI_11["UI-11<br/>Products screen"]
+  UI_12["UI-12<br/>Payees and limits screen, kept in the page"]
+  UI_13["UI-13<br/>Check every screen end to end, and update the README"]
   K_19da["K-19da<br/>Let the node agent set one entry of a cell's API secret"]
   K_19db["K-19db<br/>Make each cell's application role on the primary's first start"]
   K_19dc["K-19dc<br/>Let each self-hosted node's identity write one API secret in its own cloud"]
@@ -419,6 +436,36 @@ flowchart LR
   K_21 --> UI_01
   UI_01 --> UI_02
   UI_02 --> UI_03
+  K_12 --> K_27
+  K_12 --> K_28
+  K_12 --> K_29
+  K_27 --> K_30
+  K_29 --> K_30
+  K_30 --> K_31
+  UI_03 --> UI_04
+  K_07 --> UI_04
+  UI_04 --> UI_05
+  K_27 --> UI_05
+  UI_05 --> UI_06
+  K_28 --> UI_06
+  K_29 --> UI_06
+  UI_04 --> UI_07
+  K_29 --> UI_07
+  UI_07 --> UI_08
+  K_28 --> UI_08
+  UI_07 --> UI_09
+  UI_05 --> UI_09
+  UI_07 --> UI_10
+  K_30 --> UI_10
+  K_31 --> UI_10
+  UI_05 --> UI_11
+  UI_10 --> UI_12
+  UI_06 --> UI_13
+  UI_08 --> UI_13
+  UI_09 --> UI_13
+  UI_10 --> UI_13
+  UI_11 --> UI_13
+  UI_12 --> UI_13
   K_19b --> K_19da
   K_19da --> K_19db
   K_19da --> K_19dc
@@ -624,6 +671,21 @@ flowchart LR
 | **UI-01** Serve a basic page from the API, with sign-in | Basic UI | K-21 | D-20, D-21 | M | Agent | Done |
 | **UI-02** Check a cell, open an account and read its balances in the page | Basic UI | UI-01 | D-20 | M | Agent | Done |
 | **UI-03** Make a transfer in the page | Basic UI | UI-02 | D-20 | S | Agent | Done |
+| **K-27** List the accounts a person can see | Ledger kernel | K-12 | None | M | Agent | To do |
+| **K-28** Read an account's entries and a journal | Ledger kernel | K-12 | None | M | Agent | To do |
+| **K-29** Say whether a transfer was new or a repeat, and what a cell's status holds | Ledger kernel | K-12 | None | S | Agent | To do |
+| **K-30** Pay another bank through a settlement account and a simulated rail | Ledger kernel | K-27, K-29 | D-33 | M | Agent | To do |
+| **K-31** Read a payment's state and drive the simulator | Ledger kernel | K-30 | D-33 | S | Agent | To do |
+| **UI-04** Give the page a shell, themes and shared money formatting | Basic UI | UI-03, K-07 | D-20, D-32 | M | Agent | To do |
+| **UI-05** Accounts screen | Basic UI | UI-04, K-27 | D-20 | S | Agent | To do |
+| **UI-06** Overview screen | Basic UI | UI-05, K-28, K-29 | D-20 | S | Agent | To do |
+| **UI-07** Move money inside the ledger, with a review step and a receipt | Basic UI | UI-04, K-29 | D-20, D-32 | M | Agent | To do |
+| **UI-08** Activity screen | Basic UI | UI-07, K-28 | D-20 | S | Agent | To do |
+| **UI-09** First-run walkthrough | Basic UI | UI-07, UI-05 | D-20 | S | Agent | To do |
+| **UI-10** Pay another bank screen | Basic UI | UI-07, K-30, K-31 | D-33 | M | Agent | To do |
+| **UI-11** Products screen | Basic UI | UI-05 | D-20 | S | Agent | To do |
+| **UI-12** Payees and limits screen, kept in the page | Basic UI | UI-10 | D-20 | S | Agent | To do |
+| **UI-13** Check every screen end to end, and update the README | Basic UI | UI-06, UI-08, UI-09, UI-10, UI-11, UI-12 | D-20 | S | Agent | To do |
 | **K-19da** Let the node agent set one entry of a cell's API secret | Ledger kernel | K-19b | D-19 | M | Agent | Done |
 | **K-19db** Make each cell's application role on the primary's first start | Ledger kernel | K-19da | D-19 | M | Agent | Done |
 | **K-19dc** Let each self-hosted node's identity write one API secret in its own cloud | Ledger kernel | K-19da | D-19 | M | Agent | Done |
