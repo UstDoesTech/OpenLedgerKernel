@@ -123,7 +123,19 @@ async fn the_page_makes_a_transfer_and_its_repeat_writes_nothing_new() {
     .unwrap();
     let said = String::from_utf8_lossy(&output.stdout).into_owned();
     // The script prints counts and the names of what failed, never a secret.
-    assert!(output.status.success(), "the browser run failed:\n{said}");
+    let errors = String::from_utf8_lossy(&output.stderr);
+    let tail: String = errors
+        .chars()
+        .rev()
+        .take(1500)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    assert!(
+        output.status.success(),
+        "the browser run failed:\n{said}\n{tail}"
+    );
     assert!(said.contains("problems: 0"), "{said}");
 
     // Two transfers were made by the page (one pressed twice), and one was declined. The database
