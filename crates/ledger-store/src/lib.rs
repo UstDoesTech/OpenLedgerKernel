@@ -8,6 +8,7 @@
 
 pub mod accounts;
 pub mod cross_cell;
+pub mod entries;
 pub mod holds;
 mod leg;
 mod migrate;

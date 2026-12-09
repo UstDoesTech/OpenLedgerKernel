@@ -38,7 +38,7 @@ def test_a_client_cannot_make_a_request_look_forwarded_and_a_forwarded_one_is_ne
     assert len(re.findall(r"extensions_mut\(\)\s*\.insert\(Forwarded\(", INTERNAL)) == 1
     assert "if !i.forwarding || was_forwarded {" in APP
     # Every handler that may send a request on asks the one function that holds the rule.
-    assert APP.count("forward_if_elsewhere(") == 3  # the three handlers that may send a request on
+    assert APP.count("forward_if_elsewhere(") == 4  # the four handlers that may send a request on
 
 
 def test_forwarding_is_off_in_the_library_and_on_in_the_service_unless_it_is_turned_off():

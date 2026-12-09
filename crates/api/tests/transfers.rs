@@ -738,6 +738,227 @@ async fn the_list_leaves_out_the_cells_own_in_transit_accounts() {
     p.drop().await;
 }
 
+async fn get(p: &Pair, token: Option<&str>, uri: &str) -> (StatusCode, HeaderMap, Value) {
+    Pair::call(&p.a, "GET", uri, token, None, None).await
+}
+
+fn keys(v: &Value) -> Vec<&str> {
+    let mut k: Vec<&str> = v.as_object().unwrap().keys().map(String::as_str).collect();
+    k.sort_unstable();
+    k
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431 and 5432"]
+async fn the_entries_and_the_journal_of_a_transfer_are_readable_and_hold_no_personal_data() {
+    let p = Pair::start("read_entries").await;
+    let payer = p.open(false, "open-1", 1_000).await;
+    let payee = p.open(true, "open-2", 0).await;
+    let (status, _, sent) = p.transfer("pay-1", &payer, &payee, 100).await;
+    assert_eq!(status, StatusCode::CREATED, "{sent}");
+    let journal = sent["journal_id"].as_str().unwrap().to_owned();
+
+    let (status, headers, page) =
+        get(&p, Some(ACME), &format!("/v1/accounts/{payer}/entries")).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let items = page["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{page}");
+    let e = &items[0];
+    assert_eq!(e["journal_id"], journal.as_str());
+    assert_eq!(e["account_id"], payer.as_str());
+    assert_eq!(
+        (e["side"].as_str(), e["amount"]["minor"].as_i64()),
+        (Some("debit"), Some(100))
+    );
+    assert_eq!(e["amount"]["currency"], "GBP");
+    assert_eq!((e["epoch"].as_i64(), e["seq"].as_i64()), (Some(1), Some(1)));
+    assert!(e["posted_at"].as_str().unwrap().ends_with('Z'));
+    // Only these fields: nothing that names a person, an actor or a command.
+    let allowed = [
+        "account_id",
+        "amount",
+        "entry_id",
+        "epoch",
+        "journal_id",
+        "posted_at",
+        "seq",
+        "side",
+        "value_date",
+    ];
+    assert!(keys(e).iter().all(|k| allowed.contains(k)), "{e}");
+    assert!(keys(e).len() >= 8, "{e}");
+    assert!(page.get("next_cursor").is_none());
+    assert_eq!(headers["ledger-watermark"], "cell-a;1;1");
+    assert!(headers["ledger-as-of"].to_str().unwrap().ends_with('Z'));
+
+    let (status, headers, j) = get(&p, Some(ACME), &format!("/v1/journals/{journal}")).await;
+    assert_eq!(status, StatusCode::OK, "{j}");
+    assert_eq!(j["journal_id"], journal.as_str());
+    assert_eq!(j["held_at"], "cell-a");
+    assert_eq!(j["state"], "posted");
+    assert!(j["entries"].as_array().unwrap().iter().any(|l| {
+        l["account_id"] == payer.as_str() && l["side"] == "debit" && l["amount"]["minor"] == 100
+    }));
+    assert!(headers["ledger-as-of"].to_str().unwrap().ends_with('Z'));
+    assert!(headers.get("ledger-watermark").is_none());
+    let allowed = [
+        "command_id",
+        "entries",
+        "held_at",
+        "journal_id",
+        "posted_at",
+        "state",
+        "type",
+        "value_date",
+    ];
+    assert!(keys(&j).iter().all(|k| allowed.contains(k)), "{j}");
+    for l in j["entries"].as_array().unwrap() {
+        assert_eq!(keys(l), ["account_id", "amount", "side"]);
+    }
+    p.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431 and 5432"]
+async fn entries_page_by_cursor_and_filter_by_posting_time() {
+    let p = Pair::start("page_entries").await;
+    let payer = p.open(false, "open-1", 10_000).await;
+    let payee = p.open(false, "open-2", 0).await;
+    for n in 1..=5 {
+        let (status, _, b) = p
+            .transfer(&format!("pay-{n:04}"), &payer, &payee, n * 10)
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{b}");
+    }
+    let uri = format!("/v1/accounts/{payer}/entries");
+    let (_, _, all) = get(&p, Some(ACME), &uri).await;
+    let seqs = |v: &Value| -> Vec<i64> {
+        v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["seq"].as_i64().unwrap())
+            .collect()
+    };
+    assert_eq!(seqs(&all), [1, 2, 3, 4, 5]);
+
+    // Two at a time, following the cursor: every entry once, in order.
+    let (mut walked, mut cursor) = (Vec::new(), None::<String>);
+    loop {
+        let q = cursor
+            .as_ref()
+            .map_or(String::new(), |c| format!("&cursor={c}"));
+        let (status, _, page) = get(&p, Some(ACME), &format!("{uri}?limit=2{q}")).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        walked.extend(seqs(&page));
+        cursor = page["next_cursor"].as_str().map(str::to_owned);
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(walked, [1, 2, 3, 4, 5]);
+
+    // Posting time: before everything, after everything, and a window that holds all of it.
+    let none = |from: Option<&str>, to: Option<&str>| {
+        let mut q = Vec::new();
+        if let Some(f) = from {
+            q.push(format!("posted_from={f}"));
+        }
+        if let Some(t) = to {
+            q.push(format!("posted_to={t}"));
+        }
+        format!("{uri}?{}", q.join("&"))
+    };
+    let (_, _, future) = get(&p, Some(ACME), &none(Some("2999-01-01T00:00:00Z"), None)).await;
+    assert!(seqs(&future).is_empty());
+    let (_, _, past) = get(&p, Some(ACME), &none(None, Some("2000-01-01T00:00:00Z"))).await;
+    assert!(seqs(&past).is_empty());
+    let (_, _, window) = get(
+        &p,
+        Some(ACME),
+        &none(Some("2000-01-01T00:00:00Z"), Some("2999-01-01T00:00:00Z")),
+    )
+    .await;
+    assert_eq!(seqs(&window), [1, 2, 3, 4, 5]);
+    p.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431 and 5432"]
+async fn another_tenant_gets_the_answer_for_something_that_does_not_exist() {
+    let p = Pair::start("read_isolation").await;
+    let payer = p.open(false, "open-1", 1_000).await;
+    let payee = p.open(false, "open-2", 0).await;
+    let (_, _, sent) = p.transfer("pay-1", &payer, &payee, 100).await;
+    let journal = sent["journal_id"].as_str().unwrap().to_owned();
+
+    let (status, _, theirs) = get(&p, Some(ZED), &format!("/v1/journals/{journal}")).await;
+    let (status_none, _, nothing) = get(&p, Some(ZED), "/v1/journals/jr_nosuchjournal").await;
+    assert_eq!(
+        (status, status_none),
+        (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND)
+    );
+    assert_eq!(
+        theirs, nothing,
+        "another tenant's journal looks like no journal"
+    );
+
+    let (status, _, theirs) = get(&p, Some(ZED), &format!("/v1/accounts/{payer}/entries")).await;
+    let (status_none, _, nothing) =
+        get(&p, Some(ZED), "/v1/accounts/acc_nosuchaccount/entries").await;
+    assert_eq!(
+        (status, status_none),
+        (StatusCode::NOT_FOUND, StatusCode::NOT_FOUND)
+    );
+    assert_eq!(
+        theirs, nothing,
+        "another tenant's account looks like no account"
+    );
+
+    // The owner still sees both, and a missing token sees neither.
+    assert_eq!(
+        get(&p, Some(ACME), &format!("/v1/journals/{journal}"))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        get(&p, None, &format!("/v1/journals/{journal}")).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        get(&p, None, &format!("/v1/accounts/{payer}/entries"))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    p.drop().await;
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431 and 5432"]
+async fn the_entries_read_refuses_a_bad_page_size_cursor_time_or_name() {
+    let p = Pair::start("read_bad").await;
+    let payer = p.open(false, "open-1", 1_000).await;
+    for q in [
+        "limit=0",
+        "limit=201",
+        "limit=x",
+        "cursor=nonsense",
+        "cursor=",
+        "posted_from=yesterday",
+        "posted_to=2026-12-09",
+        "posted_from=2026-12-09T14:30:00%2B01:00",
+        "offset=1",
+        "limit=1&limit=2",
+    ] {
+        let (status, _, body) =
+            get(&p, Some(ACME), &format!("/v1/accounts/{payer}/entries?{q}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{q}: {body}");
+    }
+    p.drop().await;
+}
+
 #[tokio::test]
 #[ignore = "needs Postgres on ports 5431 and 5432"]
 async fn a_payee_cell_that_is_down_stops_the_transfer_before_anything_is_written() {

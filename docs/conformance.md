@@ -36,6 +36,11 @@ cargo test -p conformance --test active_active -- --ignored
   tenant's accounts (K-27) therefore has nothing in Python to compare with, and is shown by tests
   against real Postgres instead: tenant isolation, paging with accounts arriving between pages,
   and the refusal of a bad page size, cursor or query.
+- **Entry and journal reads (K-28) have no Python pair either.** The reference keeps entries by
+  transfer and has no tenants, journals, commands or posting dates. The one overlap is the order of
+  an account's surviving entries after a failover. `crates/conformance/tests/entry_pages.rs` shows
+  it on three real nodes: a caller who stops in the old home's log, even inside the voided tail,
+  carries on at the new home and sees each surviving entry once, in order.
 - **The failover drills use the orchestrator.** Promotion is `Orchestrator::promote` with a Postgres
   cell for each node. The old home is left out of the cells the orchestrator can reach, as an
   isolated node would be, and gets the fence when it rejoins.
