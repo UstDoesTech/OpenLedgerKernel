@@ -465,7 +465,12 @@ fn three_containers_commit_with_a_quorum_and_keep_their_data() {
     // ---- the key exchange is post-quantum when the client can do it, and still works when not ----
     // The image's own OpenSSL (3.5 or later) plays the client, once offering only the hybrid group
     // and once only the classical one, and says which group the handshake used (D-34).
-    for (offered, used) in [("X25519MLKEM768", "X25519MLKEM768"), ("X25519", "X25519")] {
+    // OpenSSL 3.5 prints "Negotiated TLS1.3 group" for the hybrid group and, for a classical one,
+    // only the "Peer Temp Key" line, so each case names the line its handshake prints.
+    for (offered, evidence) in [
+        ("X25519MLKEM768", "Negotiated TLS1.3 group: X25519MLKEM768"),
+        ("X25519", "Peer Temp Key: X25519,"),
+    ] {
         let handshake = docker_ok(&[
             "exec",
             &primary,
@@ -476,8 +481,8 @@ fn three_containers_commit_with_a_quorum_and_keep_their_data() {
             ),
         ]);
         assert!(
-            handshake.contains(&format!("Negotiated TLS1.3 group: {used}")),
-            "offering only {offered} the node should use {used}: {handshake}"
+            handshake.contains(evidence),
+            "offering only {offered} the handshake should show {evidence:?}: {handshake}"
         );
     }
     assert_eq!(
