@@ -3084,7 +3084,7 @@ tasks:
   phase: P1
   workstream: U
   size: S
-  status: todo
+  status: done
   depends_on:
   - UI-05
   - K-30

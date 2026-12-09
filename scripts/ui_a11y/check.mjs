@@ -780,6 +780,28 @@ try {
     await audit(page, `${scheme} move: new transfer`);
 
 
+    // Products: the list, then each Open button takes the person to the opening form with that kind
+    // chosen and its starting values in the fields.
+    await go("products");
+    await audit(page, `${scheme} products: list`);
+    for (const [product, currency, overdraft, name] of [
+      ["plain", "GBP", "0", "Plain account"],
+      ["overdraft", "GBP", "50000", "Account with an overdraft"],
+      ["currency", "EUR", "0", "Account in another currency"],
+    ]) {
+      await go("products");
+      await page.click(`.product-open[data-product="${product}"]`);
+      await page.waitForFunction(() => !document.getElementById("screen-accounts").hidden);
+      const got = await page.evaluate(() => [document.getElementById("currency").value, document.getElementById("overdraft").value, document.getElementById("open-chosen").textContent, document.activeElement.id].join("|"));
+      if (!got.startsWith(`${currency}|${overdraft}|Chosen: ${name}`) || !got.endsWith("|currency")) {
+        problems.push(`${scheme}: opening from ${product} gave ${got}`);
+      }
+      await audit(page, `${scheme} products: ${product} chosen`);
+    }
+    // Changing a field clears the note, because it no longer says what the form holds.
+    await type(page, "#overdraft", "1");
+    if ((await page.$eval("#open-chosen", (e) => e.textContent)) !== "") problems.push(`${scheme}: the chosen note stayed after an edit`);
+
     // Pay another bank: the notice, mistakes, a review, a send the cell declines, a receipt in a cell
     // without the simulator, then in one with it: settled, and a second payment returned. Bank
     // details are never shown again after the send.

@@ -115,6 +115,7 @@
           </div>
           <div class="card" aria-labelledby="open-heading" role="group">
             <h3 id="open-heading">Open an account</h3>
+            <p id="open-chosen" class="hint" role="status"></p>
             <form id="open" novalidate>
               <p id="open-error" class="error" role="alert" hidden></p>
               <div class="field">
@@ -365,9 +366,30 @@
 
         <section id="screen-products" class="screen" aria-labelledby="screen-products-heading" hidden>
           <h2 id="screen-products-heading" tabindex="-1">Products</h2>
-          <div class="card empty">
-            <p>This screen is not built yet.</p>
-            <p class="hint">The kinds of account this cell can open will be shown here.</p>
+          <div class="card" role="group" aria-labelledby="products-heading">
+            <h3 id="products-heading">Kinds of account</h3>
+            <p class="hint">These are the kinds of account this cell can hold. Choose Open to go to the opening form with that kind chosen.</p>
+            <ul id="product-list" class="cards">
+              <li class="account-card">
+                <h4>Plain account</h4>
+                <p>Holds money in one currency and cannot go below zero.</p>
+                <button type="button" class="product-open" data-product="plain" data-name="Plain account" data-currency="GBP" data-overdraft="0" aria-label="Open a plain account">Open</button>
+              </li>
+              <li class="account-card">
+                <h4>Account with an overdraft</h4>
+                <p>Can go below zero, up to a limit set when the account is opened. The form starts with a limit of 500.00 in pounds, which you can change.</p>
+                <button type="button" class="product-open" data-product="overdraft" data-name="Account with an overdraft" data-currency="GBP" data-overdraft="50000" aria-label="Open an account with an overdraft">Open</button>
+              </li>
+              <li class="account-card">
+                <h4>Account in another currency</h4>
+                <p>Holds money in a currency other than pounds. The form starts with euros, and any currency on the kernel's list works. An account never mixes currencies.</p>
+                <button type="button" class="product-open" data-product="currency" data-name="Account in another currency" data-currency="EUR" data-overdraft="0" aria-label="Open an account in another currency">Open</button>
+              </li>
+              <li class="account-card">
+                <h4>Settlement account</h4>
+                <p>Holds the money for payments to another bank while they are on their way. The cell makes it by itself the first time a payment is sent, so you cannot open one here.</p>
+              </li>
+            </ul>
           </div>
         </section>
 
