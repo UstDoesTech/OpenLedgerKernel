@@ -102,7 +102,7 @@ A recorded connection can be decrypted later if its key exchange can be broken l
   | Front | Hybrid key exchange | How |
   |---|---|---|
   | AWS Application Load Balancer | Yes | The listener uses `ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09`, which offers X25519MLKEM768 and keeps TLS 1.2 as the floor. |
-  | Google Cloud global load balancer | Yes, by Google's default | Google has enabled X25519MLKEM768 since October 2026 for any SSL policy that does not set the option. The module cannot set it yet, because the argument needs google provider 7.34 and the modules pin 6.x. Task S-15 sets it. |
+  | Google Cloud global load balancer | Yes | The SSL policy sets `post_quantum_key_exchange = "ENABLED"`, which offers X25519MLKEM768 to TLS 1.3 clients and leaves others unaffected. The argument needs google provider 7.34, which every Google module now pins (`~> 7.34`). |
   | Azure Application Gateway | No | It has no hybrid group in any TLS policy. Azure Front Door has one, but moving the front there is a design decision, not a policy setting. Clients of this front get classical key exchange. |
 
   A person applies each change through the credentialed workflow. Nothing here is applied by an agent.
