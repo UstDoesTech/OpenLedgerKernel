@@ -4558,7 +4558,7 @@ tasks:
   - A module makes a Front Door profile, endpoint, custom domain reading the certificate from the Key Vault secret, origin group and route for the Azure cell's API, behind an allow-list and a rate limit for each address, with HTTPS only. Shown by tests of the module.
   - The domain's TLS key exchange policy offers X25519MLKEM768 and a classical group, and TLS 1.2 is the floor. Shown by a test of the module.
   - It is off until a person sets a name, like the other fronts. Nothing is applied.
-  notes: The azurerm provider may not expose the key exchange policy yet, so the policy can need the azapi provider, which is a new dependency a person reviews. D-36 is decided: the origin lock-down is the service tag plus the Front Door ID header check.
+  notes: The azurerm provider may not expose the key exchange policy yet, so the policy can need the azapi provider, which is a new dependency a person reviews. D-36 is decided, so the origin lock-down is the service tag plus the Front Door ID header check.
   refs:
   - docs/design.md
   - docs/infrastructure.md
