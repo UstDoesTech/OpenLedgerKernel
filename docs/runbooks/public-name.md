@@ -47,7 +47,27 @@ Check it as above, and check that a caller outside your list gets 403.
 
 Remove `TF_VAR_front_gcp_enabled` (and `TF_VAR_front_gcp_certificate_validated`), plan `api` and apply. It destroys the load balancer, its rules, the security policy, the certificate and the address, and leaves the cell as it was. Then plan and apply `public-name`, which drops the `gcp` pool.
 
-## The Azure front (I-06b)
+## Azure Front Door replaces the Azure gateway (S-16b)
+
+The Azure cell is fronted by Azure Front Door (Standard), which offers the hybrid post-quantum key exchange to clients (D-35). It replaces the Application Gateway, which has none. Front Door has no fixed address, so the public name points at its endpoint name. The API machine gets a public address that only Front Door's service tag can reach (D-36), shows the public certificate for the name (D-37), and refuses any request that does not carry this profile's id. Nothing here is applied by an agent: a person applies each step through the credentialed workflow.
+
+Do these in order. The old gateway keeps answering the name until step 8, so there is no gap.
+
+1. **Keep the gateway while you change.** If a gateway exists, add the secret `TF_VAR_front_azure_gateway_enabled` = `true` first. Without it the next apply of `api` removes the gateway at once.
+2. **Name the certificate.** Add the secret `TF_VAR_front_azure_certificate_name`, a new name that is not the gateway's secret. Set the same name as the variable `CERTIFICATE_SECRET_NAME` on the `renew-certificate` environment. Add the variable `API_SECRET_NAME` there too (the last part of the API secret's id, the `api` layer's `secret_ref`).
+3. **Get the pair and the certificate in place.** Dispatch `renew-certificate` with `mode` = `renew`. Expect `certificate: renewed and written, api_secret=updated`. The vault now has the certificate, and the API secret has `public.crt` and `public.key`.
+4. **Give the ranges.** Add the secret `TF_VAR_front_azure_proxy_cidrs`, a JSON list of the ranges in Microsoft's `AzureFrontDoor.Backend` service tag file (the Service Tag Discovery API or the weekly download). The API believes the forwarded client address only from these. It is required when `open_to_internet` is on, and the plan refuses without it.
+5. **Make Front Door.** Add `TF_VAR_front_azure_enabled` = `true` and `TF_VAR_front_azure_certificate_ready` = `true`, plan `api` and apply. Expect a Front Door profile, its endpoint, origin group, origin, custom domain, route, firewall policy, security policy, a public address for the API machine and a network rule for Front Door's service tag. The `api` layer's output `front_azure_door` now has `address` (the endpoint name), `domain_validation_token` and `front_door_id`.
+6. **Replace the API machine.** The machine reads the Front Door id and the public pair only when it boots, and it needs them to start. Replace it the way a boot-file change is made elsewhere in this runbook, and check the API answers through its own health check.
+7. **Point the name at Front Door and prove it.** Plan and apply `public-name`. Expect one TXT record, `_dnsauth` on the name, and the `azure` pool's address changed to the endpoint name. Front Door validates the name from that record, which can take several minutes. If the route needs the domain approved first, apply `api` again afterwards. Then check from an address on your list: `curl -i https://<name>/healthz` gives 200, and from another address gives 403.
+8. **Check the key exchange group.** Run `openssl s_client -connect <name>:443 -servername <name> -groups X25519MLKEM768 </dev/null 2>/dev/null | grep -i "negotiated tls1.3 group"` with OpenSSL 3.5 or later. Expect `X25519MLKEM768`. A client without ML-KEM still connects on a classical group.
+9. **Remove the gateway.** Once step 7 and 8 pass, remove `TF_VAR_front_azure_gateway_enabled` (or set it `false`), plan `api` and apply. It destroys the gateway, its public address, its firewall policy, its rules, its identity and its secret, and nothing else. The name already answers with Front Door, so nothing changes for callers. Check that the plan shows no change to the Front Door resources.
+
+To take Front Door away, set `TF_VAR_front_azure_enabled` back to `false`, plan `api` and apply, then plan and apply `public-name`. Turn the gateway back on first if the name still needs an answer from this cell.
+
+## The Azure gateway (I-06b), kept only while the name moves to Front Door
+
+The rest of this section describes the Application Gateway that Front Door replaces. Use it only to understand a gateway that still stands.
 
 The Azure cell gets its own Application Gateway with a web application firewall, on the same name. It takes HTTPS on 443 only, with a certificate it reads from a Key Vault secret. Its firewall blocks every address that is not on your list and limits each address to 300 requests in 5 minutes. The API is told the edge subnets are its proxy, so each caller keeps its own sign-in limit. It costs money while it exists, so it is off until you turn it on. It uses the same name, ranges and `open_to_internet` switch as the other fronts.
 

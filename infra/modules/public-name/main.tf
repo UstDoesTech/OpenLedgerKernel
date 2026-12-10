@@ -63,3 +63,16 @@ resource "cloudflare_load_balancer" "api" {
   default_pools   = [for cell in local.names : cloudflare_load_balancer_pool.cell[cell].id]
   fallback_pool   = cloudflare_load_balancer_pool.cell[local.names[0]].id
 }
+
+# Proves the name to Azure Front Door, which will not serve a custom domain until it sees this record. It sits
+# beside the load balancer's name and does not change what the name answers.
+resource "cloudflare_dns_record" "frontdoor_validation" {
+  count = local.on == 1 && var.frontdoor_validation_token != "" ? 1 : 0
+
+  zone_id = var.zone_id
+  name    = "_dnsauth.${var.name}"
+  type    = "TXT"
+  content = "\"${var.frontdoor_validation_token}\""
+  ttl     = 60
+  comment = "Proves the name to Azure Front Door (S-16b)"
+}

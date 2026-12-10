@@ -3,6 +3,11 @@ output "address" {
   value       = azurerm_network_interface.api.private_ip_address
 }
 
+output "public_address" {
+  description = "The machine's public address when it has one (public_address is true), where Front Door sends traffic. Empty otherwise. Reachable only from Front Door's service tag."
+  value       = var.public_address ? azurerm_public_ip.api[0].ip_address : ""
+}
+
 output "secret_ref" {
   description = "The versionless id of the secret that holds this cell's API secrets. It is empty until whoever issues the certificates and tokens fills it."
   value       = azurerm_key_vault_secret.api.versionless_id
