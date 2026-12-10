@@ -89,6 +89,17 @@ variable "trusted_proxy_cidrs" {
   default     = []
 }
 
+variable "front_door_id" {
+  description = "The id of the Azure Front Door profile in front of the public listener (LEDGER_FRONT_DOOR_ID, S-16f). The service then refuses a public request that does not carry it in X-Azure-FDID. Empty leaves the check off. It identifies a profile and is not a credential."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.front_door_id == "" || can(regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$", var.front_door_id))
+    error_message = "front_door_id is a GUID, or empty."
+  }
+}
+
 variable "public_certificate" {
   description = "True when the cell's secret holds public.crt and public.key, a certificate chain and key for the public listener alone (S-16d, D-37). The service then shows that certificate on the public port and keeps the cell's own on the internal port. False leaves the public port showing the cell's certificate."
   type        = bool

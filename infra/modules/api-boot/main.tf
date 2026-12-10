@@ -91,6 +91,12 @@ locals {
     LEDGER_PUBLIC_TLS_KEY_FILE  = "${local.secrets_dir}/public.key"
   } : {}
 
+  # Set only when a Front Door profile is in front of the public listener (S-16f, D-36). The service then
+  # refuses a public request that does not carry the profile's id in X-Azure-FDID.
+  front_door_environment = var.front_door_id != "" ? {
+    LEDGER_FRONT_DOOR_ID = var.front_door_id
+  } : {}
+
   proxy_environment = length(var.trusted_proxy_cidrs) > 0 ? {
     LEDGER_TRUSTED_PROXIES = join(",", var.trusted_proxy_cidrs)
   } : {}
@@ -196,7 +202,7 @@ locals {
       databricks_pre        = local.databricks_pre
       public_port           = var.public_port
       internal_port         = var.internal_port
-      environment_arguments = join(" ", concat([for k, v in merge(local.environment, local.proxy_environment) : "--env ${k}=${v}"], [for k, v in local.public_environment : "--env ${k}=${v}"]))
+      environment_arguments = join(" ", concat([for k, v in merge(local.environment, local.proxy_environment) : "--env ${k}=${v}"], [for k, v in local.public_environment : "--env ${k}=${v}"], [for k, v in local.front_door_environment : "--env ${k}=${v}"]))
       migration_lines       = "${local.migration_lines}${local.role_lines}"
     })
     refresh = templatefile("${path.module}/files/ledger-api-refresh.service.tpl", {

@@ -236,6 +236,30 @@ fn a_database_authority_file_that_is_not_a_certificate_stops_the_start_without_i
     assert!(!said.contains("must-not-be-echoed"));
 }
 
+/// S-16f: a Front Door id that is not an id stops the start, before the database, and is not echoed.
+#[test]
+fn a_front_door_id_that_is_not_an_id_stops_the_start_without_its_text() {
+    let (code, said) = refused(&[("LEDGER_FRONT_DOOR_ID", "text-that-must-not-be-echoed")]);
+    assert_eq!(code, Some(2), "{said}");
+    assert_eq!(
+        said.trim_end(),
+        "ledger-api: LEDGER_FRONT_DOOR_ID: not an id"
+    );
+    assert!(!said.contains("must-not-be-echoed"));
+    // A good one lets the start go on to the database, which is the next thing to fail here.
+    let (_, said) = refused(&[
+        (
+            "LEDGER_FRONT_DOOR_ID",
+            "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0",
+        ),
+        ("LEDGER_DB_TLS", "on"),
+    ]);
+    assert!(
+        said.contains("cannot connect to the cell's database"),
+        "{said}"
+    );
+}
+
 /// S-16d: the public listener's own certificate is two files or none, and neither is echoed.
 #[test]
 fn one_public_certificate_file_without_the_other_stops_the_start() {

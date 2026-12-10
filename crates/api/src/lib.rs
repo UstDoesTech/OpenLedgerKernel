@@ -23,6 +23,7 @@ pub mod client_addr;
 pub mod dbauth;
 pub mod dbconn;
 pub mod error;
+pub mod front_door;
 mod internal;
 pub mod login;
 pub mod payments;

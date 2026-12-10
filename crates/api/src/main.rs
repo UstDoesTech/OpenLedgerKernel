@@ -36,6 +36,9 @@
 //!                          accounts homed there
 //!   LEDGER_TLS_CERT_FILE, LEDGER_TLS_KEY_FILE   this cell's certificate chain and key, in PEM
 //!   LEDGER_TLS_CA_FILE     the authority that signs every cell's certificate, in PEM
+//!   LEDGER_FRONT_DOOR_ID   optional: the id of the Azure Front Door profile in front of the public listener.
+//!                          When set, a request on the public listener must carry it in `X-Azure-FDID`, and
+//!                          any other is refused with 403, health checks included. Not an id stops the start
 //!   LEDGER_PUBLIC_TLS_CERT_FILE, LEDGER_PUBLIC_TLS_KEY_FILE   optional: a certificate chain and key of
 //!                          their own for the public listener, in PEM, such as one for the public name
 //!                          from a public authority. Both or neither. The internal listener keeps the
@@ -281,6 +284,9 @@ async fn run() -> Result<(), String> {
     };
     let have_pair = files.cert.is_some() && files.key.is_some();
     let public_files = tls::PublicFiles::from_env().map_err(|e| e.to_string())?;
+    // Read with the other listener settings, so a wrong one stops the start before anything else is touched.
+    let front_door = ledger_api::front_door::FrontDoorId::from_env()
+        .map_err(|_| "LEDGER_FRONT_DOOR_ID: not an id".to_owned())?;
     let have_public = have_pair || public_files.is_some();
     let public_addr: std::net::SocketAddr = listen
         .parse()
@@ -526,9 +532,13 @@ async fn run() -> Result<(), String> {
 
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let mut servers = tokio::task::JoinSet::new();
+    let public_router = match front_door {
+        Some(id) => ledger_api::front_door::require(router(state.clone()), id),
+        None => router(state.clone()),
+    };
     serve(
         public_addr,
-        router(state.clone()),
+        public_router,
         public_tls,
         stopped.clone(),
         &mut servers,
