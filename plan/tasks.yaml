@@ -4429,7 +4429,7 @@ tasks:
   phase: P1
   workstream: S
   size: M
-  status: in_progress
+  status: done
   depends_on:
   - S-10
   decisions:
@@ -4495,7 +4495,7 @@ tasks:
   phase: P1
   workstream: S
   size: S
-  status: todo
+  status: done
   depends_on:
   - S-11
   decisions:

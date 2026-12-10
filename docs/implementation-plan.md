@@ -76,7 +76,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-176 of 189 tasks done.
+178 of 189 tasks done.
 
 ```mermaid
 flowchart LR
@@ -566,7 +566,7 @@ flowchart LR
   S_11 --> S_14
   S_12 --> S_15
   classDef done fill:#E8F5EC,stroke:#166534,color:#14171C
-  class F_01,F_02,F_03,K_01,K_02,K_03,K_04,K_05,K_06,K_07,C_01,C_02,R_01,R_02,R_03,C_03,T_01,T_02,K_08,K_09,K_10,K_11,K_12,K_14,K_15,K_13,K_16,K_17,K_18a,K_18c,K_18b,K_19a,K_19b,K_19c,K_19e,K_19f,K_19g,K_19h,K_19i,K_19j,K_19k,K_20a,K_20b,K_20c,K_20d,K_20e,K_20f,K_20g,K_21,K_20h,K_20i,K_20j,K_24a,K_24ba,K_24bb,K_24bc,K_24bd,K_24ca,K_24cc,K_24cd,K_24cda,K_24ce,K_24cb,K_24d,K_24e,K_24f,K_24g,K_24gb,K_24h,K_24i,I_01vd,I_01vf,K_24bj,K_24bn,K_24bo,K_24bp,K_24bq,K_24br,K_24bt,K_24bs,K_24bk,K_24bl,K_24bm,S_08,S_09,I_01wa,I_01wb,I_01wc,I_01wd,I_01we,I_01wfa,I_01wfb,I_01wfc,I_01wfd,I_01wfe,I_01wi,I_01wj,I_04a,I_04b,I_04c,I_04d,I_04e,I_04f,I_01ve,K_25,K_23a,K_23b,K_23c,K_23e,K_23d,K_22,UI_01,UI_02,UI_03,K_27,K_28,K_29,K_30,K_31,UI_04,UI_05,UI_06,UI_07,UI_08,UI_09,UI_10,UI_11,UI_12,UI_13,K_19da,K_19db,K_19dc,K_19dd,T_03,I_01a,I_01g,I_01h,I_01b,I_01c,I_01d,I_01e,I_01i,I_01j,I_01ka,I_01kb,I_01kc,I_01m,I_01n,I_01oa,I_01ob,I_01oca,I_01ocb,I_01occ,I_01p,I_01q,I_01r,I_01sa,I_01sae,I_01sb,I_01sc,I_01sd,I_01se,I_01t,I_01u,I_01va,I_01vb,I_01l,K_26,I_04,I_06a,I_06b,I_06c,S_04,S_05,S_07,S_10 done
+  class F_01,F_02,F_03,K_01,K_02,K_03,K_04,K_05,K_06,K_07,C_01,C_02,R_01,R_02,R_03,C_03,T_01,T_02,K_08,K_09,K_10,K_11,K_12,K_14,K_15,K_13,K_16,K_17,K_18a,K_18c,K_18b,K_19a,K_19b,K_19c,K_19e,K_19f,K_19g,K_19h,K_19i,K_19j,K_19k,K_20a,K_20b,K_20c,K_20d,K_20e,K_20f,K_20g,K_21,K_20h,K_20i,K_20j,K_24a,K_24ba,K_24bb,K_24bc,K_24bd,K_24ca,K_24cc,K_24cd,K_24cda,K_24ce,K_24cb,K_24d,K_24e,K_24f,K_24g,K_24gb,K_24h,K_24i,I_01vd,I_01vf,K_24bj,K_24bn,K_24bo,K_24bp,K_24bq,K_24br,K_24bt,K_24bs,K_24bk,K_24bl,K_24bm,S_08,S_09,I_01wa,I_01wb,I_01wc,I_01wd,I_01we,I_01wfa,I_01wfb,I_01wfc,I_01wfd,I_01wfe,I_01wi,I_01wj,I_04a,I_04b,I_04c,I_04d,I_04e,I_04f,I_01ve,K_25,K_23a,K_23b,K_23c,K_23e,K_23d,K_22,UI_01,UI_02,UI_03,K_27,K_28,K_29,K_30,K_31,UI_04,UI_05,UI_06,UI_07,UI_08,UI_09,UI_10,UI_11,UI_12,UI_13,K_19da,K_19db,K_19dc,K_19dd,T_03,I_01a,I_01g,I_01h,I_01b,I_01c,I_01d,I_01e,I_01i,I_01j,I_01ka,I_01kb,I_01kc,I_01m,I_01n,I_01oa,I_01ob,I_01oca,I_01ocb,I_01occ,I_01p,I_01q,I_01r,I_01sa,I_01sae,I_01sb,I_01sc,I_01sd,I_01se,I_01t,I_01u,I_01va,I_01vb,I_01l,K_26,I_04,I_06a,I_06b,I_06c,S_04,S_05,S_07,S_10,S_11,S_14 done
 ```
 
 | Task | Workstream | Depends on | Decisions | Size | Owner | Status |
@@ -755,9 +755,9 @@ flowchart LR
 | **S-05** Publish the kernel and infrastructure to OpenLedgerKernel | Security and compliance | S-04 | None | M | Agent | Done |
 | **S-07** Credentialed workflows for the public repository | Security and compliance | S-05 | D-16 | M | Agent | Done |
 | **S-10** Move the Rust TLS stack to aws-lc-rs and offer hybrid ML-KEM on every link | Security and compliance | None | D-34 | M | Agent | Done |
-| **S-11** Move the Postgres node image to PostgreSQL 18 on Debian 13 and offer ML-KEM | Security and compliance | S-10 | D-34 | M | Agent | In progress |
+| **S-11** Move the Postgres node image to PostgreSQL 18 on Debian 13 and offer ML-KEM | Security and compliance | S-10 | D-34 | M | Agent | Done |
 | **S-12** Offer hybrid ML-KEM at each cloud's public front where the cloud supports it | Security and compliance | S-10 | D-34 | M | Agent | In progress |
 | **S-13** Sign the private PKI with ML-DSA | Security and compliance | S-10, S-11 | D-34 | M | Agent | Blocked |
-| **S-14** Prove the API image's own Postgres link uses ML-KEM | Security and compliance | S-11 | D-34 | S | Agent | To do |
+| **S-14** Prove the API image's own Postgres link uses ML-KEM | Security and compliance | S-11 | D-34 | S | Agent | Done |
 | **S-15** Move the Google provider to 7.34 or later and set post-quantum key exchange on the front | Security and compliance | S-12 | D-34 | M | Agent | To do |
 <!-- /generated:phase-P1 -->
