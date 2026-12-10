@@ -18,7 +18,7 @@ locals {
 
   # The API image's digest is the manifest's, because the manifest is where a person records what
   # was published.
-  api_digest = jsondecode(file("${path.module}/../../../frozen-europe/images.json")).api.digest
+  api_digest = jsondecode(file("${path.module}/../../../images.json")).api.digest
 }
 
 resource "terraform_data" "tenant" {
@@ -31,7 +31,7 @@ resource "terraform_data" "tenant" {
 }
 
 module "regions" {
-  source = "../../../frozen-europe/modules/regions"
+  source = "../../../modules/regions"
   geo    = local.geo
 }
 
@@ -46,9 +46,14 @@ provider "aws" {
 provider "azurerm" {
   features {
     key_vault {
-      purge_soft_delete_on_destroy          = local.disposable
-      purge_soft_deleted_keys_on_destroy    = local.disposable
-      purge_soft_deleted_secrets_on_destroy = local.disposable
+      # The platform vault is purge-protected, because a customer-managed key needs that. So Down
+      # soft-deletes the vault and what is in it, and the next Up recovers them by name.
+      purge_soft_delete_on_destroy          = false
+      purge_soft_deleted_keys_on_destroy    = false
+      purge_soft_deleted_secrets_on_destroy = false
+      recover_soft_deleted_key_vaults       = true
+      recover_soft_deleted_keys             = true
+      recover_soft_deleted_secrets          = true
     }
   }
   subscription_id = var.azure_subscription_id

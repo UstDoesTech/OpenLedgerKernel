@@ -8,12 +8,12 @@ locals {
 }
 
 module "regions" {
-  source = "../../../frozen-europe/modules/regions"
+  source = "../../../modules/regions"
   geo    = local.geo
 }
 
 module "address_plan" {
-  source = "../../../frozen-europe/modules/address-plan"
+  source = "../../../modules/address-plan"
   geo    = local.geo
 }
 
@@ -27,12 +27,15 @@ provider "aws" {
 
 provider "azurerm" {
   features {
-    # FROZEN COPY: the vault has purge protection, so nothing in it can be purged. A destroy
-    # leaves it soft-deleted for its recovery window.
     key_vault {
+      # The platform vault is purge-protected, because a customer-managed key needs that. So Down
+      # soft-deletes the vault and what is in it, and the next Up recovers them by name.
       purge_soft_delete_on_destroy          = false
       purge_soft_deleted_keys_on_destroy    = false
       purge_soft_deleted_secrets_on_destroy = false
+      recover_soft_deleted_key_vaults       = true
+      recover_soft_deleted_keys             = true
+      recover_soft_deleted_secrets          = true
     }
   }
   subscription_id = var.azure_subscription_id
@@ -68,7 +71,7 @@ locals {
 }
 
 module "private_access_aws" {
-  source = "../../../frozen-europe/modules/private-access-aws"
+  source = "../../../modules/private-access-aws"
 
   name           = local.name
   vpc_id         = local.network.aws.vpc_id
@@ -78,8 +81,21 @@ module "private_access_aws" {
   route_table_id = local.network.aws.route_table_id
 }
 
+# Only when a Lakebase cell in AWS needs its Databricks workspace (D-26). Otherwise nothing is made
+# and the network is as it was.
+module "databricks_endpoints_aws" {
+  count  = var.databricks_private_link ? 1 : 0
+  source = "../../../modules/databricks-endpoints-aws"
+
+  name                     = local.name
+  vpc_id                   = local.network.aws.vpc_id
+  region                   = module.regions.aws[0]
+  subnet_ids               = local.network.aws.subnet_ids["api"]
+  client_security_group_id = local.network.aws.security_group_ids["api"]
+}
+
 module "private_access_azure" {
-  source = "../../../frozen-europe/modules/private-access-azure"
+  source = "../../../modules/private-access-azure"
 
   name                = local.name
   location            = module.regions.azure[0]
@@ -102,7 +118,7 @@ module "private_access_azure" {
 }
 
 module "private_access_gcp" {
-  source = "../../../frozen-europe/modules/private-access-gcp"
+  source = "../../../modules/private-access-gcp"
 
   name       = local.name
   network_id = local.network.gcp.network_id

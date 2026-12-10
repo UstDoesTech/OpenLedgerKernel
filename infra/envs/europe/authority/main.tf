@@ -8,7 +8,7 @@ locals {
 }
 
 module "regions" {
-  source = "../../../frozen-europe/modules/regions"
+  source = "../../../modules/regions"
   geo    = local.geo
 }
 

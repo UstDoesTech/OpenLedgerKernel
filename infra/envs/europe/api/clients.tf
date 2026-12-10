@@ -3,7 +3,7 @@
 # interconnect layer, so none is written here.
 locals {
   client_port   = 8443
-  internal_port = jsondecode(file("${path.module}/../../../frozen-europe/flows.json")).ports.api_internal
+  internal_port = jsondecode(file("${path.module}/../../../flows.json")).ports.api_internal
 }
 
 resource "aws_vpc_security_group_ingress_rule" "clients" {

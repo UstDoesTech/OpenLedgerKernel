@@ -120,10 +120,14 @@ def test_the_readme_and_the_infrastructure_guide_give_the_same_order(env):
         pytest.skip("the guides give the live environment's order, not a frozen one's")
     layers = load(env)["layers"]
     readme = (ENVS / "README.md").read_text()
-    line = next((l for l in readme.splitlines() if l.startswith("Apply order:")), None)
-    assert line, "infra/envs/README.md has no 'Apply order:' line"
+    # The unmarked line is the first environment's (uk). Another environment has its own, marked "(europe)".
+    prefix = "Apply order:" if env.name == "uk" else f"Apply order ({env.name}):"
+    line = next((l for l in readme.splitlines() if l.startswith(prefix)), None)
+    assert line, f"infra/envs/README.md has no '{prefix}' line"
     listed = line.split(".", 1)[0]
     assert re.findall(r"`([a-z0-9-]+)`", listed) == layers
+    if env.name != "uk":
+        return
 
     guide = (ROOT / "docs" / "infrastructure.md").read_text()
     numbered = re.findall(r"^\d+\. `([a-z0-9-]+)`$", guide, flags=re.M)

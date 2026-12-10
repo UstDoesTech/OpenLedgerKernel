@@ -516,8 +516,8 @@ def test_down_aligns_in_place_only_and_only_for_a_destroy_only_environment():
     assert 'if [ "$rc" -ne 0 ]; then' in block and "exit 1" in block
 
 
-def test_the_destroy_only_flag_says_yes_for_europe_and_no_for_uk():
-    assert run(SCRIPTS / "environment_sequence.py", "--destroy-only", "europe").stdout == "yes\n"
+def test_the_destroy_only_flag_says_no_for_both_environments():
+    assert run(SCRIPTS / "environment_sequence.py", "--destroy-only", "europe").stdout == "no\n"
     assert run(SCRIPTS / "environment_sequence.py", "--destroy-only", "uk").stdout == "no\n"
     assert run(SCRIPTS / "environment_sequence.py", "--destroy-only", "../etc").returncode == 1
 

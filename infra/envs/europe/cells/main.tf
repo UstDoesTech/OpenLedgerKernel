@@ -11,12 +11,12 @@ locals {
 }
 
 module "regions" {
-  source = "../../../frozen-europe/modules/regions"
+  source = "../../../modules/regions"
   geo    = local.geo
 }
 
 module "address_plan" {
-  source = "../../../frozen-europe/modules/address-plan"
+  source = "../../../modules/address-plan"
   geo    = local.geo
 }
 
@@ -31,9 +31,14 @@ provider "aws" {
 provider "azurerm" {
   features {
     key_vault {
-      purge_soft_delete_on_destroy          = local.disposable
-      purge_soft_deleted_keys_on_destroy    = local.disposable
-      purge_soft_deleted_secrets_on_destroy = local.disposable
+      # The platform vault is purge-protected, because a customer-managed key needs that. So Down
+      # soft-deletes the vault and what is in it, and the next Up recovers them by name.
+      purge_soft_delete_on_destroy          = false
+      purge_soft_deleted_keys_on_destroy    = false
+      purge_soft_deleted_secrets_on_destroy = false
+      recover_soft_deleted_key_vaults       = true
+      recover_soft_deleted_keys             = true
+      recover_soft_deleted_secrets          = true
     }
   }
   subscription_id = var.azure_subscription_id
@@ -79,7 +84,7 @@ data "terraform_remote_state" "cell_first" {
 data "azurerm_client_config" "current" {}
 
 locals {
-  images         = jsondecode(file("${path.module}/../../../frozen-europe/images.json"))
+  images         = jsondecode(file("${path.module}/../../../images.json"))
   flatcar        = local.images.flatcar
   flatcar_dashed = replace(local.flatcar.version, ".", "-")
   postgres       = local.images.postgres
@@ -116,14 +121,14 @@ resource "terraform_data" "image" {
   }
 }
 
-# Flatcar's own images, looked up by the release pinned in the manifest (as the control plane does).
+# Flatcar's images, for the release pinned in the manifest: AWS from this account's own import (I-01sb), as the control plane does.
 data "aws_ami" "flatcar" {
-  owners      = ["075585003325"]
+  owners      = ["self"]
   most_recent = true
 
   filter {
     name   = "name"
-    values = ["Flatcar-${local.flatcar.channel}-${local.flatcar.version}-hvm"]
+    values = ["ledger-flatcar-${local.flatcar.channel}-${local.flatcar.version}"]
   }
 
   filter {
@@ -132,7 +137,17 @@ data "aws_ami" "flatcar" {
   }
 }
 
+# Flatcar in Azure: the managed image this subscription made from the pinned release file (I-01sc),
+# found by the name and group the registries layer fixes. Made by running publish-images with
+# flatcar-azure after the registries layer is applied.
+data "azurerm_image" "flatcar" {
+  name                = "ledger-flatcar-${local.flatcar.channel}-${local.flatcar.version}"
+  resource_group_name = "ledger-${local.geo}-images"
+}
+
+# Flatcar in Google Cloud: the image this project made from the pinned release file (I-01sd), found
+# by its own name. Made by running publish-images with flatcar-gcp after the registries layer is
+# applied. It is in this layer's own project, so there is no project to name.
 data "google_compute_image" "flatcar" {
-  project = "kinvolk-public"
-  name    = "flatcar-${local.flatcar.channel}-${local.flatcar_dashed}"
+  name = "ledger-flatcar-${local.flatcar.channel}-${local.flatcar_dashed}"
 }

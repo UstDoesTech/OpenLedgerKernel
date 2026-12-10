@@ -8,12 +8,6 @@ variable "state_bucket" {
   type        = string
 }
 
-variable "azure_flatcar_image_id" {
-  description = "The Flatcar Container Linux image in Azure, as a resource id of a managed or gallery image in the deploying subscription and the geo's region. Supply it as the TF_VAR_azure_flatcar_image_id secret. Tearing the environment down does not use it, so it has an empty default here."
-  type        = string
-  default     = ""
-}
-
 variable "administrator_ssh_public_key" {
   description = "The SSH public key for the Azure machines' administrator account. A public key, but marked sensitive so a plan does not print it. Supply it as the TF_VAR_administrator_ssh_public_key secret."
   type        = string
@@ -73,7 +67,49 @@ variable "migrate_database" {
 }
 
 variable "create_database_role" {
-  description = "Makes each managed AWS cell's application role from its API machine, once, before the schema step (K-24cc). Off by default. Switch it on for one apply: while it is on the machine's role can read the database's administrator secret, and a machine takes it only when it is replaced. Switch it off and apply again afterwards. See docs/runbooks/applying-the-ledger-schema.md. Not a secret."
+  description = "Makes each managed cell's application role from its API machine, once, before the schema step (K-24cc, K-24cd, K-24cda). Off by default. Switch it on for one apply: while it is on the machine can read the database's administrator secret (AWS) or make a token for the administrator (Google Cloud) or is itself an administrator of the server (Azure), and a machine takes it only when it is replaced. Switch it off and apply again afterwards. See docs/runbooks/applying-the-ledger-schema.md. Not a secret."
   type        = bool
   default     = false
+}
+
+variable "rotation_identity_email" {
+  description = "The rotate-credentials service account's email in Google Cloud (the identities layer's `service_account` output, also the GCP_SERVICE_ACCOUNT secret). Leave it empty until the identities layer is applied, then set it and apply this layer again, so that account may read a managed Google Cloud cell's server CA (K-24gb). Not a secret."
+  type        = string
+  default     = ""
+}
+
+variable "front_gcp_enabled" {
+  description = "Whether to make a load balancer in front of the Google Cloud API, on the same name as front_domain_name (D-30, I-06a). Off by default, because it costs money while it exists. It is made in two steps, like the AWS one. Not a secret."
+  type        = bool
+  default     = false
+}
+
+variable "front_gcp_certificate_validated" {
+  description = "False makes only the Google Cloud certificate and prints the DNS record that proves the name. Set it true once that record exists and the certificate is ACTIVE, to make the load balancer. Not a secret."
+  type        = bool
+  default     = false
+}
+
+variable "front_azure_enabled" {
+  description = "Whether to make a gateway in front of the Azure API, on the same name as front_domain_name (D-30, I-06b). Off by default, because it costs money while it exists. It is made in two steps: first the secret for the certificate, then the gateway. Not a secret."
+  type        = bool
+  default     = false
+}
+
+variable "front_azure_certificate_ready" {
+  description = "False makes only the secret the certificate is kept in. Set it true once the renewal workflow has put a certificate in it, to make the gateway. Not a secret."
+  type        = bool
+  default     = false
+}
+
+variable "front_azure_backend_root_certificate" {
+  description = "The public certificate, in PEM, of the authority that signed the Azure API machine's certificate. The gateway checks the machine's certificate against it. Public, not a secret, and not written in this repository."
+  type        = string
+  default     = ""
+}
+
+variable "front_azure_backend_host_name" {
+  description = "The name on the Azure API machine's certificate, which the gateway sends as the server name. Empty sends the machine's address. Not a secret."
+  type        = string
+  default     = ""
 }

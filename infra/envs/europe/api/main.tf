@@ -11,12 +11,12 @@ locals {
 }
 
 module "regions" {
-  source = "../../../frozen-europe/modules/regions"
+  source = "../../../modules/regions"
   geo    = local.geo
 }
 
 module "address_plan" {
-  source = "../../../frozen-europe/modules/address-plan"
+  source = "../../../modules/address-plan"
   geo    = local.geo
 }
 
@@ -31,9 +31,14 @@ provider "aws" {
 provider "azurerm" {
   features {
     key_vault {
-      purge_soft_delete_on_destroy          = local.disposable
-      purge_soft_deleted_keys_on_destroy    = local.disposable
-      purge_soft_deleted_secrets_on_destroy = local.disposable
+      # The platform vault is purge-protected, because a customer-managed key needs that. So Down
+      # soft-deletes the vault and what is in it, and the next Up recovers them by name.
+      purge_soft_delete_on_destroy          = false
+      purge_soft_deleted_keys_on_destroy    = false
+      purge_soft_deleted_secrets_on_destroy = false
+      recover_soft_deleted_key_vaults       = true
+      recover_soft_deleted_keys             = true
+      recover_soft_deleted_secrets          = true
     }
   }
   subscription_id = var.azure_subscription_id
@@ -99,7 +104,7 @@ data "terraform_remote_state" "cells" {
 data "azurerm_client_config" "current" {}
 
 locals {
-  images  = jsondecode(file("${path.module}/../../../frozen-europe/images.json"))
+  images  = jsondecode(file("${path.module}/../../../images.json"))
   flatcar = local.images.flatcar
   api     = local.images.api
 
@@ -143,14 +148,14 @@ resource "terraform_data" "image" {
   }
 }
 
-# Flatcar's own images, looked up by the release pinned in the manifest (as the cells do).
+# Flatcar's images, for the release pinned in the manifest: AWS from this account's own import (I-01sb), as the cells do.
 data "aws_ami" "flatcar" {
-  owners      = ["075585003325"]
+  owners      = ["self"]
   most_recent = true
 
   filter {
     name   = "name"
-    values = ["Flatcar-${local.flatcar.channel}-${local.flatcar.version}-hvm"]
+    values = ["ledger-flatcar-${local.flatcar.channel}-${local.flatcar.version}"]
   }
 
   filter {
@@ -159,12 +164,26 @@ data "aws_ami" "flatcar" {
   }
 }
 
+# Flatcar in Azure: the managed image this subscription made from the pinned release file (I-01sc),
+# found by the name and group the registries layer fixes. Made by running publish-images with
+# flatcar-azure after the registries layer is applied.
+data "azurerm_image" "flatcar" {
+  name                = "ledger-flatcar-${local.flatcar.channel}-${local.flatcar.version}"
+  resource_group_name = "ledger-${local.geo}-images"
+}
+
+# Flatcar in Google Cloud: the image this project made from the pinned release file (I-01sd), found
+# by its own name. Made by running publish-images with flatcar-gcp after the registries layer is
+# applied. It is in this layer's own project, so there is no project to name.
 data "google_compute_image" "flatcar" {
-  project = "kinvolk-public"
-  name    = "flatcar-${local.flatcar.channel}-${local.flatcar_dashed}"
+  name = "ledger-flatcar-${local.flatcar.channel}-${local.flatcar_dashed}"
 }
 
 locals {
+  # The identities of each self-hosted cell's database machines, which may write that cell's API
+  # secret (K-19dc). A managed or Lakebase cell has no nodes, so its list is empty and nothing is granted.
+  node_identities = { for cloud in ["aws", "azure", "gcp"] : cloud => [for n in try(local.cells[cloud].nodes, []) : n.identity] }
+
   # The machines are small. The proving environment holds no real traffic.
   names = {
     aws   = "${local.slug}-aws-001"
@@ -177,7 +196,7 @@ locals {
 # table for the edge subnets only. Off until the load balancer's module (K-23b) turns it on, so
 # nothing about the network changes by adding this.
 module "edge_aws" {
-  source = "../../../frozen-europe/modules/edge-aws"
+  source = "../../../modules/edge-aws"
   count  = var.edge_enabled ? 1 : 0
 
   name       = "${local.names.aws}-api"
@@ -190,7 +209,7 @@ module "edge_aws" {
 # made in two steps: first the certificate, whose DNS record is printed, then, with
 # certificate_validated true, the load balancer. See docs/runbooks/exposing-the-api-in-aws.md.
 module "front_aws" {
-  source = "../../../frozen-europe/modules/api-front-aws"
+  source = "../../../modules/api-front-aws"
   count  = var.front_domain_name != "" ? 1 : 0
 
   name                   = "${local.names.aws}-api"
@@ -208,8 +227,77 @@ module "front_aws" {
   tags                   = { managed_by = "opentofu", component = "api-front", tenant = local.tenant }
 }
 
+# The load balancer in front of the Google Cloud API (D-30, I-06a). Off until front_gcp_enabled is true
+# and a name is given. The address is reserved here, apart from the module, so the API can be told it is
+# a proxy: Google adds the load balancer's own address to X-Forwarded-For, and the service must skip it to
+# find the caller. Like the AWS front it is made in two steps (docs/runbooks/public-name.md).
+locals {
+  front_gcp = var.front_gcp_enabled && var.front_domain_name != ""
+
+  # Google's front ends and health checks, and the front's own address.
+  front_gcp_proxies = local.front_gcp ? concat(["35.191.0.0/16", "130.211.0.0/22"], ["${google_compute_global_address.front_gcp[0].address}/32"]) : []
+}
+
+resource "google_compute_global_address" "front_gcp" {
+  count = local.front_gcp ? 1 : 0
+
+  name         = "${local.names.gcp}-api-front"
+  address_type = "EXTERNAL"
+  ip_version   = "IPV4"
+}
+
+module "front_gcp" {
+  source = "../../../modules/api-front-gcp"
+  count  = local.front_gcp ? 1 : 0
+
+  name                      = "${local.names.gcp}-api"
+  network_name              = local.network.gcp.network_name
+  api_service_account_email = module.api_gcp.service_account_email
+  instance_self_link        = module.api_gcp.instance_self_link
+  zone                      = module.api_gcp.zone
+  api_port                  = local.client_port
+  address                   = google_compute_global_address.front_gcp[0].address
+  domain_name               = var.front_domain_name
+  certificate_validated     = var.front_gcp_certificate_validated
+  client_cidrs              = var.edge_client_cidrs
+  open_to_internet          = var.open_to_internet
+  labels                    = { managed_by = "opentofu", component = "api-front", tenant = replace(local.tenant, "_", "-") }
+}
+
+# The gateway in front of the Azure API (D-30, I-06b). Off until front_azure_enabled is true and a name is
+# given. It is made in two steps: the secret for the certificate first, which the renewal workflow fills
+# (D-31, I-06c), then the gateway. The API is told the edge subnets are its proxy, so each caller keeps a
+# sign-in limit.
+locals {
+  front_azure = var.front_azure_enabled && var.front_domain_name != ""
+}
+
+module "front_azure" {
+  source = "../../../modules/api-front-azure"
+  count  = local.front_azure ? 1 : 0
+
+  name                             = "${local.names.azure}-api"
+  location                         = module.regions.azure[0]
+  resource_group_name              = local.network.azure.resource_group_name
+  edge_subnet_id                   = local.network.azure.subnet_ids["edge"][0]
+  edge_subnet_cidrs                = local.plan.azure.subnets["edge"]
+  api_subnet_cidrs                 = local.plan.azure.subnets["api"]
+  edge_network_security_group_name = local.network.azure.network_security_group_names["edge"]
+  api_network_security_group_name  = local.network.azure.network_security_group_names["api"]
+  api_address                      = module.api_azure.address
+  api_port                         = local.client_port
+  key_vault_id                     = local.private_access.azure_key_vault_id
+  domain_name                      = var.front_domain_name
+  certificate_ready                = var.front_azure_certificate_ready
+  backend_root_certificate         = var.front_azure_backend_root_certificate
+  backend_host_name                = var.front_azure_backend_host_name
+  client_cidrs                     = var.edge_client_cidrs
+  open_to_internet                 = var.open_to_internet
+  tags                             = { managed_by = "opentofu", component = "api-front", tenant = local.tenant }
+}
+
 module "api_aws" {
-  source = "../../../frozen-europe/modules/api/aws"
+  source = "../../../modules/api/aws"
 
   disposable                = local.disposable
   name                      = "${local.names.aws}-api"
@@ -226,42 +314,55 @@ module "api_aws" {
   create_database_role      = var.create_database_role
   administrator_secret_arn  = try(local.cells["aws"].kind == "managed" ? local.cells["aws"].secret_ref : null, null)
   database_resource_id      = try(local.cells["aws"].kind == "managed" ? local.cells["aws"].database_resource_id : null, null)
+  lakebase                  = try(local.cells["aws"].kind == "lakebase", false)
+  node_identities           = local.node_identities["aws"]
   tags                      = { managed_by = "opentofu", component = "api", tenant = local.tenant }
   migrate_database          = var.migrate_database
 }
 
 module "api_azure" {
-  source = "../../../frozen-europe/modules/api/azure"
+  source = "../../../modules/api/azure"
 
   name                         = "${local.names.azure}-api"
   cell                         = local.names.azure
   image                        = terraform_data.image.output.azure
-  operating_system_image_id    = var.azure_flatcar_image_id
+  operating_system_image_id    = data.azurerm_image.flatcar.id
   location                     = module.regions.azure[0]
   resource_group_name          = local.network.azure.resource_group_name
   subnet_id                    = local.network.azure.subnet_ids["api"][0]
   registry_id                  = local.private_access.azure_registry_id
   key_vault_id                 = local.private_access.azure_key_vault_id
+  lakebase                     = try(local.cells["azure"].kind == "lakebase", false)
+  node_identities              = local.node_identities["azure"]
+  database_resource_id         = try(local.cells["azure"].kind == "managed" ? local.cells["azure"].database_resource_id : null, null)
+  create_database_role         = var.create_database_role
   tenant_id                    = data.azurerm_client_config.current.tenant_id
   disk_encryption_set_id       = local.cell_first.azure.disk_encryption_set_id
   administrator_ssh_public_key = var.administrator_ssh_public_key
+  trusted_proxy_cidrs          = local.front_azure ? local.plan.azure.subnets["edge"] : []
   etcd_endpoints               = local.etcd_endpoints
   tags                         = { managed_by = "opentofu", component = "api", tenant = local.tenant }
   migrate_database             = var.migrate_database
 }
 
 module "api_gcp" {
-  source = "../../../frozen-europe/modules/api/gcp"
+  source = "../../../modules/api/gcp"
 
-  name                   = "${local.names.gcp}-api"
-  cell                   = local.names.gcp
-  image                  = terraform_data.image.output.gcp
-  operating_system_image = data.google_compute_image.flatcar.self_link
-  region                 = module.regions.gcp[0]
-  subnet_id              = local.network.gcp.subnet_ids["api"][0]
-  kms_key_id             = local.cell_first.gcp.kms_key_id
-  registry_repository_id = local.cell_first.api.gcp.registry_repository_id
-  etcd_endpoints         = local.etcd_endpoints
-  labels                 = { managed_by = "opentofu", component = "api", tenant = replace(local.tenant, "_", "-") }
-  migrate_database       = var.migrate_database
+  name                    = "${local.names.gcp}-api"
+  cell                    = local.names.gcp
+  image                   = terraform_data.image.output.gcp
+  operating_system_image  = data.google_compute_image.flatcar.self_link
+  region                  = module.regions.gcp[0]
+  subnet_id               = local.network.gcp.subnet_ids["api"][0]
+  kms_key_id              = local.cell_first.gcp.kms_key_id
+  registry_repository_id  = local.cell_first.api.gcp.registry_repository_id
+  etcd_endpoints          = local.etcd_endpoints
+  database_resource_id    = try(local.cells["gcp"].kind == "managed" ? local.cells["gcp"].database_resource_id : null, null)
+  create_database_role    = var.create_database_role
+  node_identities         = local.node_identities["gcp"]
+  trusted_proxy_cidrs     = local.front_gcp_proxies
+  administrator_email     = try(local.cells["gcp"].kind == "managed" ? trimprefix(local.cells["gcp"].secret_ref, "gcp-iam:") : null, null)
+  rotation_identity_email = var.rotation_identity_email
+  labels                  = { managed_by = "opentofu", component = "api", tenant = replace(local.tenant, "_", "-") }
+  migrate_database        = var.migrate_database
 }

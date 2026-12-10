@@ -161,7 +161,7 @@ def test_each_google_layer_uses_the_image_this_project_made_and_not_the_flatcar_
         img = re.search(r'(?ms)^data "google_compute_image" "flatcar" \{.*?^\}', main).group(0)
         assert 'name = "ledger-flatcar-${local.flatcar.channel}-${local.flatcar_dashed}"' in img, layer
         assert "project" not in img, layer
-    frozen = (ROOT / "infra" / "envs" / "europe", ROOT / "infra" / "frozen-europe")
+    frozen = ()  # no layer is exempt: Europe is a live environment with the same layers and modules
     for path in list((ROOT / "infra").rglob("*.tf")) + list((ROOT / ".github").rglob("*.yml")) + list((ROOT / "docs").rglob("*.md")):
         if any(f in path.parents for f in frozen):
             continue

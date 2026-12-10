@@ -192,7 +192,6 @@ HISTORY_AND_GUARDS = {
     "tests/test_lakebase_regions.py",  # tests of the Lakebase rule in that guard
     "tests/test_cell_kinds.py",  # the same rule, in the cell-kinds module, over the real regions
     "tests/test_envs.py",
-    "infra/frozen-europe/geos.json",  # the old geo list, kept with the frozen copy that tears down the old estate
 }
 EUROPE_ONLY = ("eu-north-1", "northeurope", "europe-north1")
 
@@ -207,17 +206,24 @@ def test_every_environment_names_a_geo_that_exists():
         assert geo in GEO_REGIONS, env.name
 
 
-def test_the_proving_environment_is_in_the_uk_geo_and_europe_is_only_a_frozen_way_to_tear_down_the_old_one():
+def test_uk_and_europe_are_both_live_environments_in_their_own_geo_with_no_frozen_copy():
     assert json.loads((ENVS / "uk" / "deployment.json").read_text()) == {"geo": "uk"}
-    # The old Europe estate is torn down with a frozen copy of the code that made it. It can only be
-    # destroyed, never planned or applied, and nothing live reads it.
-    life = json.loads((ENVS / "europe" / "lifecycle.json").read_text())
-    assert life["destroy_only"] is True and life["disposable"] is True
-    assert not json.loads((ENVS / "uk" / "lifecycle.json").read_text()).get("destroy_only")
-    for tf in (ENVS / "uk").rglob("*.tf"):
-        assert "frozen-europe" not in tf.read_text() and "envs/europe" not in tf.read_text(), tf
-    for tf in (ROOT / "infra" / "modules").rglob("*.tf"):
+    assert json.loads((ENVS / "europe" / "deployment.json").read_text()) == {"geo": "europe"}
+    for env in ("uk", "europe"):
+        life = json.loads((ENVS / env / "lifecycle.json").read_text())
+        assert life["disposable"] is True and not life.get("destroy_only"), env
+    assert not (ROOT / "infra" / "frozen-europe").exists()
+    for tf in (ROOT / "infra").rglob("*.tf"):
         assert "frozen-europe" not in tf.read_text(), tf
+    # Europe takes every layer UK does except the three that make Lakebase in AWS, which is not offered in eu-north-1.
+    uk = json.loads((ENVS / "uk" / "lifecycle.json").read_text())["layers"]
+    eu = json.loads((ENVS / "europe" / "lifecycle.json").read_text())["layers"]
+    assert [l for l in uk if l not in eu] == ["workspace-aws", "lakebase-aws", "lakebase-access-aws"]
+    for layer in eu:
+        assert (ENVS / "europe" / layer).is_dir() and (ENVS / "uk" / layer).is_dir(), layer
+        # A layer is the same files in both: the geo comes from deployment.json, not from the layer.
+        for f in (ENVS / "uk" / layer).rglob("*.tf"):
+            assert f.read_text() == (ENVS / "europe" / layer / f.relative_to(ENVS / "uk" / layer)).read_text(), f
 
 
 def test_no_file_in_an_environment_names_a_region_of_another_geo():
