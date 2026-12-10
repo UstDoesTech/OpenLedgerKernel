@@ -281,6 +281,19 @@ async function signOut() {
   signedOut("");
 }
 
+// ---- Query strings ----
+
+// query-helper:start
+// The one place a query string is made. Every value is percent-encoded, so a colon in a time goes out
+// as %3A and a plus as %2B, and the API decodes it (K-32). A value that is null or undefined is left out.
+function queryString(params) {
+  return Object.entries(params)
+    .filter(([, value]) => value !== null && value !== undefined)
+    .map(([name, value]) => `${encodeURIComponent(name)}=${encodeURIComponent(String(value))}`)
+    .join("&");
+}
+// query-helper:end
+
 // ---- Calls with the token ----
 
 // Returns { status, body } and never throws. A reply that says the token is no good ends the
@@ -422,7 +435,7 @@ async function loadAccounts(more) {
   const mine = (listing += 1);
   showError("list-error", "");
   const cursor = more ? nextCursor : null;
-  const query = `limit=${PAGE}${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
+  const query = queryString({ limit: PAGE, cursor });
   const result = await call(`/v1/accounts?${query}`);
   if (mine !== listing) return;
   if (result.status !== 200 || !Array.isArray(result.body?.accounts)) {
@@ -474,7 +487,7 @@ async function recentEntries(account, since) {
   const items = [];
   let cursor = null;
   for (let page = 0; page < OVERVIEW_PAGES; page += 1) {
-    const query = `limit=200&posted_from=${since}${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
+    const query = queryString({ limit: 200, posted_from: since, cursor });
     const read = await call(`/v1/accounts/${encodeURIComponent(account)}/entries?${query}`);
     if (read.status !== 200 || !Array.isArray(read.body?.items)) return { ok: false, items: [], complete: true };
     items.push(...read.body.items);
@@ -490,7 +503,7 @@ async function loadOverview() {
   const mine = (overviewRun += 1);
   for (const id of ["ov-accounts-error", "ov-moves-error"]) showError(id, "");
   checkCell();
-  const result = await call("/v1/accounts?limit=200");
+  const result = await call(`/v1/accounts?${queryString({ limit: 200 })}`);
   if (mine !== overviewRun) return;
   if (result.status !== 200 || !Array.isArray(result.body?.accounts)) {
     fail("ov-accounts-error", result);
@@ -596,7 +609,7 @@ async function entriesSince(account, since) {
   const items = [];
   let cursor = null;
   for (let page = 0; page < ACTIVITY_PAGES; page += 1) {
-    const query = `limit=200&posted_from=${since}${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`;
+    const query = queryString({ limit: 200, posted_from: since, cursor });
     const read = await call(`/v1/accounts/${encodeURIComponent(account)}/entries?${query}`);
     if (read.status !== 200 || !Array.isArray(read.body?.items)) return { ok: false, items: [], tooMany: false };
     items.push(...read.body.items);
@@ -756,7 +769,7 @@ async function loadActivity() {
   const mine = (activityRun += 1);
   showError("act-error", "");
   $("act-note").textContent = "";
-  const result = await call("/v1/accounts?limit=200");
+  const result = await call(`/v1/accounts?${queryString({ limit: 200 })}`);
   if (mine !== activityRun) return;
   if (result.status !== 200 || !Array.isArray(result.body?.accounts)) {
     fail("act-error", result);
