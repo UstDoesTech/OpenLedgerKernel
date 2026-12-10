@@ -9,6 +9,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 CLOUDS = {
     "aws": "hashicorp/aws",
     "azurerm": "hashicorp/azurerm",
+    "azapi": "azure/azapi",  # S-16a: the Front Door key exchange policy, which azurerm cannot set
     "google": "hashicorp/google",
     "databricks": "databricks/databricks",  # I-01d: Lakebase
     "cloudflare": "cloudflare/cloudflare",  # I-04: the public name
