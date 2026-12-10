@@ -159,7 +159,7 @@ def pem_blocks(text, kind):
     return re.findall(rf"-----BEGIN {kind}-----.*?-----END {kind}-----", text, re.S)
 
 
-def sync_api_secret(values, pfx, work):
+def keep_public_pair(values, pfx, work):
     """Keeps the PFX's chain and key in the API secret as public.crt and public.key. The secret is a JSON
     object of files, and every other entry is written back exactly as it was. Nothing is written when the two
     are already there, so a weekly run makes no new version. Returns "updated" or "unchanged"."""
@@ -205,7 +205,7 @@ def main(env=None):
         if values["MODE"] == "renew" and left is not None and left > values["RENEW_BEFORE_DAYS"]:
             note = ""
             if values["API_SECRET_NAME"]:
-                note = f", api_secret={sync_api_secret(values, work / 'current.pfx', work)}"
+                note = f", api_secret={keep_public_pair(values, work / 'current.pfx', work)}"
             print(f"certificate: nothing to do, days_left={left}{note}")
             return 0
         live = ask_authority(values, work)
@@ -214,7 +214,7 @@ def main(env=None):
             return 0
         import_certificate(values, live, work)
         before = "" if left is None else f", days_left_before={left}"
-        after = f", api_secret={sync_api_secret(values, work / 'new.pfx', work)}" if values["API_SECRET_NAME"] else ""
+        after = f", api_secret={keep_public_pair(values, work / 'new.pfx', work)}" if values["API_SECRET_NAME"] else ""
         print(f"certificate: renewed and written{before}{after}")
         return 0
     except Failed as failure:
