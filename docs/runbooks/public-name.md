@@ -65,23 +65,23 @@ Check it as above, and check that a caller outside your list gets 403. Look at t
 
 ## The Azure certificate renews itself (I-06c)
 
-The `renew-certificate` workflow asks Let's Encrypt for the certificate with certbot, proves the name with a DNS record at Cloudflare, and writes a new version of the secret. It runs once a week and renews when 30 days or fewer are left, so a failed run has weeks to be noticed. A failed run shows as a failed workflow run.
+The `renew-certificate` workflow asks Let's Encrypt for the certificate with certbot, proves the name with a DNS record at Cloudflare, and imports it into Key Vault as a new version of a certificate (S-16c). Azure Front Door reads Key Vault certificates, not secrets. It runs once a week and renews when 30 days or fewer are left, so a failed run has weeks to be noticed. A failed run shows as a failed workflow run.
 
 Set it up once, after step 2 of the Azure front (the `api` layer has made the secret):
 
-1. **Make the identity.** Add the secret `TF_VAR_certificate_renewal_enabled` = `true`, plan and apply `identities`. Expect one resource group, one identity, one federated credential and two role assignments. Its `renew_certificate_secrets` output has the client id and tenant id. If you do not run the layer by workflow, set the variable and apply it by hand.
-2. **Make the environment.** In the repository settings make the environment `renew-certificate`, limited to `main`, with **No required reviewers**: a scheduled run cannot be approved, so a reviewer would stop it. Put on it these secrets: `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` (from step 1), `AZURE_SUBSCRIPTION_ID`, `AZURE_KEY_VAULT_NAME` and `AZURE_KEY_VAULT_RESOURCE_GROUP` (the values `rotate-credentials` holds), `PUBLIC_NAME`, `ACME_EMAIL`, and `CLOUDFLARE_DNS_TOKEN`. And this variable: `CERTIFICATE_SECRET_NAME`, the `certificate_secret_name` in the `api` layer's `front_azure` output.
+1. **Make the identity.** Add the secret `TF_VAR_certificate_renewal_enabled` = `true`, plan and apply `identities`. Expect one resource group, one identity, one federated credential and three role assignments (the vault's two shared roles and `Key Vault Certificates Officer`). Before this, run `scripts/identity_rights_azure.sh` once, so the `infra-apply` identity may hand out that role. Its `renew_certificate_secrets` output has the client id and tenant id. If you do not run the layer by workflow, set the variable and apply it by hand.
+2. **Make the environment.** In the repository settings make the environment `renew-certificate`, limited to `main`, with **No required reviewers**: a scheduled run cannot be approved, so a reviewer would stop it. Put on it these secrets: `AZURE_CLIENT_ID` and `AZURE_TENANT_ID` (from step 1), `AZURE_SUBSCRIPTION_ID`, `AZURE_KEY_VAULT_NAME` and `AZURE_KEY_VAULT_RESOURCE_GROUP` (the values `rotate-credentials` holds), `PUBLIC_NAME`, `ACME_EMAIL`, and `CLOUDFLARE_DNS_TOKEN`. And this variable: `CERTIFICATE_SECRET_NAME`, the name of the Key Vault certificate, which is the `key_vault_certificate_name` the Front Door module is given. Use a new name. A certificate cannot share a name with the gateway's secret that the `api` layer makes, so while the Application Gateway still stands (until S-16b), the gateway does not get renewals from this workflow.
 3. **Make the Cloudflare token.** A token for this zone only, with only the permission to edit DNS records. Not the `infra-apply` token.
 4. **Check.** Dispatch `renew-certificate` with `mode` = `check`. It asks the staging service for a certificate, proves the name, and saves and writes nothing. Expect one line: `certificate: check passed, nothing was saved or written`. A staging certificate is not trusted by browsers, which is why a check writes nothing.
-5. **Turn renewal on.** Set the variable `CERTIFICATE_MODE` = `renew`. Dispatch the workflow once with `mode` = `renew` and expect `certificate: renewed and written`. The secret now has a certificate. Then go on to step 4 of the Azure front (`TF_VAR_front_azure_certificate_ready`).
+5. **Turn renewal on.** Set the variable `CERTIFICATE_MODE` = `renew`. Dispatch the workflow once with `mode` = `renew` and expect `certificate: renewed and written`. The vault now has the certificate. Then go on to step 4 of the Azure front (`TF_VAR_front_azure_certificate_ready`).
 
-From then on the schedule keeps it renewed. The gateway reads a new version within hours. To stop renewal, set `CERTIFICATE_MODE` back to `check`, or disable the workflow.
+From then on the schedule keeps it renewed. Front Door reads a new version within hours. To stop renewal, set `CERTIFICATE_MODE` back to `check`, or disable the workflow.
 
 | What you see | What it means |
 | --- | --- |
 | `the step certbot failed` | The authority or Cloudflare refused. Check the token's zone and permission, that `PUBLIC_NAME` is in that zone, and the authority's rate limits. Run a `check` again. |
-| `the step read-secret failed` | The identity cannot read the secret, the vault's firewall was not opened, or `CERTIFICATE_SECRET_NAME` is wrong. |
-| `the step write-secret failed` | The identity cannot write secrets in the vault. |
+| `the step find-certificate failed` or `the step read-secret failed` | The identity cannot read the vault, the vault's firewall was not opened, or `CERTIFICATE_SECRET_NAME` is wrong. |
+| `the step import-certificate failed` | The identity lacks `Key Vault Certificates Officer` on the vault, or a secret of that name already exists. |
 | `certificate: nothing to do, days_left=N` | More than 30 days are left. This is the normal weekly answer. |
 
 ## Taking the Azure front away

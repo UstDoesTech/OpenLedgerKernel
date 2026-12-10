@@ -2,6 +2,7 @@
 public repository, so it is held to the rules of the other credentialed workflows and to two more: it
 prints counts only, and it never uses the production authority unless told to. It also runs on a schedule,
 which D-31 chose, so the rules for that are here. They read the workflow as data and do not run it."""
+import json
 import re
 from pathlib import Path
 
@@ -145,7 +146,7 @@ def test_the_log_gets_counts_only():
 
 def test_the_environment_it_names_is_the_one_the_identity_trusts():
     layer = (ROOT / "infra" / "envs" / "uk" / "identities" / "main.tf").read_text()
-    assert 'environment    = "renew-certificate"' in layer
+    assert 'environment       = "renew-certificate"' in layer  # aligned with extra_vault_roles
     assert 'count  = var.certificate_renewal_enabled ? 1 : 0' in layer
     assert re.search(r'variable "certificate_renewal_enabled" \{[^}]*default\s+= false', (ROOT / "infra" / "envs" / "uk" / "identities" / "variables.tf").read_text(), re.S)
     out = (ROOT / "infra" / "envs" / "uk" / "identities" / "outputs.tf").read_text()
@@ -159,3 +160,24 @@ def test_the_runbook_and_the_credentials_guide_cover_it():
         assert needle in runbook, needle
     guide = (ROOT / "docs" / "credentialed-workflows.md").read_text()
     assert "renew-certificate" in guide and "only exception" in guide
+
+
+def test_only_the_renewal_identity_may_import_certificates_and_nothing_wider_is_listed():
+    """S-16c: the extra role is given to the renewal identity alone, never added to the shared list."""
+    root = Path(__file__).resolve().parent.parent
+    shared = json.loads((root / "infra" / "rotation-identity.json").read_text())["azure"]["vault_roles"]
+    assert "Key Vault Certificates Officer" not in shared
+    for env in ("uk", "europe"):
+        layer = (root / "infra" / "envs" / env / "identities" / "main.tf").read_text()
+        renewal = layer.split('module "azure_renewal"')[1].split("\n}\n")[0]
+        assert 'extra_vault_roles = ["Key Vault Certificates Officer"]' in renewal
+        assert layer.count("extra_vault_roles") == 1, "the rotation identity does not get it"
+    module = (root / "infra" / "modules" / "rotation-identity" / "azure" / "variables.tf").read_text()
+    assert 'variable "extra_vault_roles"' in module and "default     = []" in module
+    rights = json.loads((root / "infra" / "applier-rights.json").read_text())["azure"]["assignable_roles"]
+    assert "Key Vault Certificates Officer" in rights
+
+
+def test_the_script_imports_a_certificate_and_never_writes_a_secret():
+    text = (Path(__file__).resolve().parent.parent / "scripts" / "renew_certificate.py").read_text()
+    assert '"certificate", "import"' in text and '"secret", "set"' not in text

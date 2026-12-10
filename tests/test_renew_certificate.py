@@ -25,11 +25,14 @@ import os, sys, shutil
 log = os.environ["STUB_LOG"]
 args = sys.argv[1:]
 open(log, "a").write("az " + " ".join(args) + "\n")
-if args[:3] == ["keyvault", "secret", "show"]:
+if args[:3] == ["keyvault", "secret", "list"]:
+    if open(os.environ["STUB_SECRET"]).read().strip():
+        print(args[args.index("--query") + 1].split("'")[1])
+elif args[:3] == ["keyvault", "secret", "show"]:
     print(open(os.environ["STUB_SECRET"]).read().strip())
-elif args[:3] == ["keyvault", "secret", "set"]:
+elif args[:3] == ["keyvault", "certificate", "import"]:
     shutil.copy(args[args.index("--file") + 1], os.environ["STUB_WRITTEN"])
-    print("THE-SECRET-VALUE-THAT-AZ-WOULD-PRINT")
+    print("THE-CERTIFICATE-DETAILS-THAT-AZ-WOULD-PRINT")
 else:
     sys.exit(9)
 '''
@@ -71,7 +74,7 @@ def world(tmp_path):
     tmp = tmp_path / "tmp"
     tmp.mkdir()
     secret = tmp_path / "secret"
-    secret.write_text("e30=")
+    secret.write_text("")
     env = {
         **os.environ,
         "PATH": f"{bin_}:{os.environ['PATH']}",
@@ -104,16 +107,17 @@ def test_a_setting_that_is_wrong_stops_the_run_and_names_the_setting_not_its_val
     assert world.log() == "", "no tool ran"
 
 
-def test_with_the_placeholder_in_the_secret_it_asks_the_production_authority_and_writes_a_pfx(world):
+def test_with_no_certificate_in_the_vault_it_asks_the_production_authority_and_imports_a_pfx(world):
     done = world()
     assert done.returncode == 0, done.stdout + done.stderr
     log = world.log()
     assert "certbot certonly" in log and "https://acme-v02.api.letsencrypt.org/directory" in log
     assert "--dry-run" not in log and "staging" not in log
     assert "--dns-cloudflare" in log and f"--domain {NAME}" in log
-    assert "az keyvault secret set" in log
+    assert "az keyvault certificate import" in log and "az keyvault secret set" not in log
+    assert f"--name {SECRET}" in log and "--file" in log
     pfx = world.path / "back.pfx"
-    pfx.write_bytes(base64.b64decode(world.written.read_text(), validate=True))
+    pfx.write_bytes(world.written.read_bytes())
     read = subprocess.run(["openssl", "pkcs12", "-in", str(pfx), "-nodes", "-passin", "pass:"], capture_output=True, text=True)
     assert read.returncode == 0 and "BEGIN CERTIFICATE" in read.stdout and "PRIVATE KEY" in read.stdout, "a PFX with no password"
     assert done.stdout.strip() == "certificate: renewed and written"

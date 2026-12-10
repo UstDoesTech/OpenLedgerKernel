@@ -133,18 +133,20 @@ module "azure" {
 
 # The identity the renew-certificate workflow signs in as in Azure (D-31, I-06c). Made only when a person turns
 # it on. It is the same kind of identity as the rotation one, trusts only the repository's renew-certificate
-# environment, and has the same two roles on the platform vault (the vault's firewall, and secrets). It holds
+# environment, and has the same two roles on the platform vault (the vault's firewall, and secrets), and a
+# third, Key Vault Certificates Officer, so it can import the certificate Front Door reads (S-16c). It holds
 # no other right. It exists apart from the rotation identity so that neither environment can sign in as the other.
 module "azure_renewal" {
   source = "../../../modules/rotation-identity/azure"
   count  = var.certificate_renewal_enabled ? 1 : 0
 
-  name           = "renew-certificate"
-  location       = module.regions.azure[0]
-  environment    = "renew-certificate"
-  subject_prefix = local.subject_prefix
-  vault_id       = data.terraform_remote_state.private_access.outputs.azure_key_vault_id
-  tags           = { ledger_environment = local.env_name }
+  name              = "renew-certificate"
+  location          = module.regions.azure[0]
+  environment       = "renew-certificate"
+  subject_prefix    = local.subject_prefix
+  vault_id          = data.terraform_remote_state.private_access.outputs.azure_key_vault_id
+  extra_vault_roles = ["Key Vault Certificates Officer"]
+  tags              = { ledger_environment = local.env_name }
 }
 
 module "gcp" {
