@@ -768,7 +768,7 @@ flowchart LR
 | **S-13** Sign the private PKI with ML-DSA | Security and compliance | S-10, S-11 | D-34 | M | Agent | Blocked |
 | **S-14** Prove the API image's own Postgres link uses ML-KEM | Security and compliance | S-11 | D-34 | S | Agent | Done |
 | **S-15** Move the Google provider to 7.34 or later and set post-quantum key exchange on the front | Security and compliance | S-12 | D-34 | M | Agent | Done |
-| **S-16a** An Azure Front Door module with a post-quantum key exchange policy | Security and compliance | S-12 | D-35, D-36 | M | Agent | To do |
+| **S-16a** An Azure Front Door module with a post-quantum key exchange policy | Security and compliance | S-12 | D-35, D-36 | M | Agent | In progress |
 | **S-16b** Switch the Azure cell's public address to Front Door and remove the Application Gateway | Security and compliance | S-16a | D-35 | M | Agent | To do |
 | **S-17** Make Europe a live environment on the live modules | Security and compliance | S-15 | None | M | Agent | Done |
 <!-- /generated:phase-P1 -->
