@@ -779,7 +779,7 @@ flowchart LR
 | **S-14** Prove the API image's own Postgres link uses ML-KEM | Security and compliance | S-11 | D-34 | S | Agent | Done |
 | **S-15** Move the Google provider to 7.34 or later and set post-quantum key exchange on the front | Security and compliance | S-12 | D-34 | M | Agent | Done |
 | **S-16a** An Azure Front Door module with a post-quantum key exchange policy | Security and compliance | S-12 | D-35, D-36 | M | Agent | Done |
-| **S-16b** Switch the Azure cell's public address to Front Door and remove the Application Gateway | Security and compliance | S-16a, S-16c, S-16d, S-16e | D-35, D-37 | M | Agent | To do |
+| **S-16b** Switch the Azure cell's public address to Front Door and remove the Application Gateway | Security and compliance | S-16a, S-16c, S-16d, S-16e | D-35, D-37 | M | Agent | In progress |
 | **S-17** Make Europe a live environment on the live modules | Security and compliance | S-15 | None | M | Agent | Done |
 | **S-16c** The renewal workflow imports the Azure certificate as a Key Vault certificate | Security and compliance | S-16a | D-31, D-35 | S | Agent | Done |
 | **S-16d** The API's public listener can serve its own certificate | Security and compliance | None | D-37 | S | Agent | Done |
