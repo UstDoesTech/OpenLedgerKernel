@@ -18,8 +18,9 @@ name: renew-certificate
 #   may edit DNS records in one zone and nothing else, not the infra-apply token) and has no secret
 #   from any other workflow. For the schedule to run with nobody there, the environment must have no
 #   required reviewers. That is the owner's choice, made in the repository settings. It must be limited to main.
-# - Azure signs in by federation (the identity layer makes the identity) and may import certificates in the platform
-#   vault, nothing else. No cloud secret is stored in GitHub.
+# - Azure signs in by federation (the identity layer makes the identity) and may import certificates and write secrets in the
+#   platform vault, nothing else. It keeps the public certificate and key in the Azure API secret too, when
+#   the variable API_SECRET_NAME is set (S-16e). No cloud secret is stored in GitHub.
 # - The tools are installed from a requirements file pinned by version and by file hash, before any sign-in,
 #   with the runner's own Python 3.12, so no extra third-party action is used.
 #
@@ -63,6 +64,7 @@ jobs:
       VAULT_NAME: ${{ secrets.AZURE_KEY_VAULT_NAME }}
       VAULT_GROUP: ${{ secrets.AZURE_KEY_VAULT_RESOURCE_GROUP }}
       SECRET_NAME: ${{ vars.CERTIFICATE_SECRET_NAME }}
+      API_SECRET_NAME: ${{ vars.API_SECRET_NAME }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

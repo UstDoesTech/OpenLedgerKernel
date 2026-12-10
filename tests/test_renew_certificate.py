@@ -17,6 +17,7 @@ SCRIPT = ROOT / "scripts" / "renew_certificate.py"
 NAME = "page.example.org"
 VAULT = "kv-example-vault"
 SECRET = "ledger-uk-azure-api-certificate"
+API = "ledger-uk-azure-api"
 TOKEN = "cf-token-VALUE-1234567890"
 EMAIL = "owner@example.org"
 
@@ -29,7 +30,13 @@ if args[:3] == ["keyvault", "secret", "list"]:
     if open(os.environ["STUB_SECRET"]).read().strip():
         print(args[args.index("--query") + 1].split("'")[1])
 elif args[:3] == ["keyvault", "secret", "show"]:
-    print(open(os.environ["STUB_SECRET"]).read().strip())
+    if args[args.index("--name") + 1] == os.environ.get("STUB_API_NAME"):
+        print(open(os.environ["STUB_API_SECRET"]).read().strip())
+    else:
+        print(open(os.environ["STUB_SECRET"]).read().strip())
+elif args[:3] == ["keyvault", "secret", "set"]:
+    shutil.copy(args[args.index("--file") + 1], os.environ["STUB_API_WRITTEN"])
+    print("THE-API-SECRET-THAT-AZ-WOULD-PRINT")
 elif args[:3] == ["keyvault", "certificate", "import"]:
     shutil.copy(args[args.index("--file") + 1], os.environ["STUB_WRITTEN"])
     print("THE-CERTIFICATE-DETAILS-THAT-AZ-WOULD-PRINT")
@@ -82,6 +89,9 @@ def world(tmp_path):
         "STUB_LOG": str(tmp_path / "log"),
         "STUB_SECRET": str(secret),
         "STUB_WRITTEN": str(tmp_path / "written"),
+        "STUB_API_NAME": API,
+        "STUB_API_SECRET": str(tmp_path / "api-secret"),
+        "STUB_API_WRITTEN": str(tmp_path / "api-written"),
         "STUB_TOKEN": TOKEN,
         "PUBLIC_NAME": NAME, "VAULT_NAME": VAULT, "SECRET_NAME": SECRET, "ACME_EMAIL": EMAIL, "CF_DNS_TOKEN": TOKEN, "MODE": "renew",
     }
@@ -94,6 +104,8 @@ def world(tmp_path):
     go.tmp = tmp
     go.log = lambda: (tmp_path / "log").read_text()
     go.written = tmp_path / "written"
+    go.api_written = tmp_path / "api-written"
+    go.set_api_secret = lambda text: (tmp_path / "api-secret").write_text(text)
     go.set_secret = lambda text: secret.write_text(text)
     go.path = tmp_path
     return go
@@ -174,7 +186,7 @@ def test_the_token_is_in_a_private_file_and_never_an_argument(world):
 def test_nothing_the_tools_say_reaches_the_log(world):
     done = world()
     out = done.stdout + done.stderr
-    for secret in (NAME, VAULT, SECRET, TOKEN, EMAIL, "THE-SECRET-VALUE", "certbot says", "BEGIN"):
+    for secret in (NAME, VAULT, SECRET, TOKEN, EMAIL, "THE-SECRET-VALUE", "THE-API-SECRET", "certbot says", "BEGIN"):
         assert secret not in out, secret
     assert len(done.stdout.strip().splitlines()) == 1
 
@@ -205,3 +217,74 @@ def test_the_script_has_no_way_to_print_what_it_handles():
     for forbidden in ("shell=True", "capture_output", "check_output", "logging"):
         assert forbidden not in code
     assert "os.O_EXCL, 0o600" in text
+
+
+# ---- S-16e: the public pair is kept in the Azure API secret --------------------------------------
+
+OTHER_FILES = {"db.conn": "host=x", "server.crt": "CELL-CERT", "tokens.json": "[]"}
+
+
+def test_without_an_api_secret_name_the_api_secret_is_never_touched(world):
+    done = world()
+    assert done.returncode == 0 and "keyvault secret show" not in world.log().replace("--name " + SECRET, "")
+    assert not world.api_written.exists()
+    assert done.stdout.strip() == "certificate: renewed and written"
+
+
+def test_a_renewal_adds_the_chain_and_key_and_leaves_every_other_file_as_it_was(world):
+    import json
+    world.set_api_secret(json.dumps(OTHER_FILES))
+    done = world(API_SECRET_NAME=API)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stdout.strip() == "certificate: renewed and written, api_secret=updated"
+    got = json.loads(world.api_written.read_text())
+    assert {k: got[k] for k in OTHER_FILES} == OTHER_FILES
+    assert "BEGIN CERTIFICATE" in got["public.crt"] and "PRIVATE KEY" not in got["public.crt"]
+    assert "PRIVATE KEY" in got["public.key"] and "BEGIN CERTIFICATE" not in got["public.key"]
+    # The pair is the one that went into the certificate, and the key matches the certificate.
+    pfx = world.path / "back.pfx"
+    pfx.write_bytes(world.written.read_bytes())
+    pem = subprocess.run(["openssl", "pkcs12", "-in", str(pfx), "-nokeys", "-passin", "pass:"], capture_output=True, text=True).stdout
+    assert got["public.crt"].strip() in pem.replace("\r", "")
+
+
+def test_a_run_with_nothing_to_renew_still_fills_a_secret_that_lacks_the_pair_and_then_leaves_it(world):
+    import json
+    world.set_secret(certificate_secret(90, world.path))
+    world.set_api_secret(json.dumps(OTHER_FILES))
+    first = world(API_SECRET_NAME=API)
+    assert first.stdout.strip().endswith("api_secret=updated"), first.stdout + first.stderr
+    assert "certbot" not in world.log()
+    world.set_api_secret(world.api_written.read_text())
+    world.api_written.unlink()
+    second = world(API_SECRET_NAME=API)
+    assert second.stdout.strip().endswith("api_secret=unchanged")
+    assert not world.api_written.exists(), "no new version when nothing changed"
+
+
+def test_a_secret_that_is_not_a_set_of_files_is_never_overwritten(world):
+    world.set_api_secret("[1, 2]")
+    done = world(API_SECRET_NAME=API)
+    assert done.returncode == 1 and "read-api-secret" in done.stdout
+    assert not world.api_written.exists()
+    world.set_api_secret("not json at all")
+    done = world(API_SECRET_NAME=API)
+    assert done.returncode == 1 and not world.api_written.exists()
+
+
+def test_check_mode_never_writes_the_api_secret(world):
+    import json
+    world.set_api_secret(json.dumps(OTHER_FILES))
+    done = world(API_SECRET_NAME=API, MODE="check")
+    assert done.returncode == 0 and not world.api_written.exists()
+
+
+def test_the_api_secret_name_is_checked_and_nothing_the_tools_say_reaches_the_log(world):
+    import json
+    done = world(API_SECRET_NAME="a b")
+    assert done.returncode == 2 and "API_SECRET_NAME" in done.stdout and "a b" not in done.stdout + done.stderr
+    world.set_api_secret(json.dumps(OTHER_FILES))
+    done = world(API_SECRET_NAME=API)
+    said = done.stdout + done.stderr
+    for secret in ("BEGIN", "PRIVATE", "CELL-CERT", "host=x", "THE-API-SECRET", API):
+        assert secret not in said, secret
