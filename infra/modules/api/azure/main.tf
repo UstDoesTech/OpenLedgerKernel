@@ -15,6 +15,7 @@ module "boot" {
 
   trusted_proxy_cidrs = var.trusted_proxy_cidrs
   public_certificate  = var.public_certificate
+  front_door_id       = var.front_door_id
 
   # The one-off role step (K-24cda). Off by default, and then there is no such unit. The machine signs
   # in as the administrator under its own name.

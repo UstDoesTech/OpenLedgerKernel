@@ -97,6 +97,12 @@ variable "trusted_proxy_cidrs" {
   default     = []
 }
 
+variable "front_door_id" {
+  description = "The Azure Front Door profile's id (S-16f, D-36). The API then refuses a public request without it in X-Azure-FDID, so another Front Door customer cannot reach it through the shared service tag. Empty leaves the check off."
+  type        = string
+  default     = ""
+}
+
 variable "public_certificate" {
   description = "True when the secret holds public.crt and public.key for the public listener (S-16d, D-37). Azure Front Door checks the origin's certificate against public authorities, so the front's origin needs one."
   type        = bool

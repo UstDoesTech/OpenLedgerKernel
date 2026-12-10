@@ -81,6 +81,10 @@ A cell's database is built empty. The service checks at start that the schema is
 
 The service has two listeners. The internal one takes calls from other cells over mutual TLS, with the cell's own certificate from the private authority. The public one takes customers' calls, or those of a load balancer. By default it shows the cell's certificate too. A load balancer such as Azure Front Door checks an origin's certificate against public authorities only, so a cell behind one gives the public listener a certificate of its own, for the public name, in `LEDGER_PUBLIC_TLS_CERT_FILE` and `LEDGER_PUBLIC_TLS_KEY_FILE` (S-16d, D-37). Both are needed or neither, and the internal listener does not change. The files reload with the others, and a pair that does not build leaves the one in force.
 
+### Behind Azure Front Door
+
+When a cell sits behind Azure Front Door, the network rule that lets Front Door reach it uses the `AzureFrontDoor.Backend` service tag, which every Front Door customer shares. So the cell also checks the profile's id (S-16f, D-36). With `LEDGER_FRONT_DOOR_ID` set, a request on the public listener must carry the id in `X-Azure-FDID`, compared in constant time and without regard to case, and any other is refused with an empty `403` before it reaches a route, health checks included. The internal listener is not covered. A value that is not a GUID stops the start. The id is never printed or logged.
+
 ## Command lifecycle
 
 A command is simulated against the home cell's current state, decided by policy, approved by a person when policy requires it, and committed only if its effect still matches the hash that was simulated and approved.
