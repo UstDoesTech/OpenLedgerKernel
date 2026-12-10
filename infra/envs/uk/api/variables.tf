@@ -96,12 +96,6 @@ variable "front_azure_enabled" {
   default     = false
 }
 
-variable "front_azure_gateway_enabled" {
-  description = "Keeps the old Application Gateway while the public name moves to Azure Front Door, so the name's answers have no gap (S-16b). Set it true to keep a gateway that already exists, and false once Front Door is serving to remove it. It has no post-quantum key exchange. Not a secret."
-  type        = bool
-  default     = false
-}
-
 variable "front_azure_certificate_name" {
   description = "The name of the Key Vault certificate that the renewal workflow imports and Front Door reads (S-16c). It is the same as the workflow's CERTIFICATE_SECRET_NAME variable. It must not be the name of the old gateway's secret. A name, not a secret."
   type        = string
@@ -120,19 +114,7 @@ variable "front_azure_proxy_cidrs" {
 }
 
 variable "front_azure_certificate_ready" {
-  description = "False makes nothing for Azure Front Door and only the secret for the old gateway. Set it true once the renewal workflow has imported the certificate and put the public pair in the API secret (S-16c, S-16e), to make Front Door and turn on the API's public certificate. Not a secret."
+  description = "False makes nothing for Azure Front Door. Set it true once the renewal workflow has imported the certificate and put the public pair in the API secret (S-16c, S-16e), to make Front Door and turn on the API's public certificate. Not a secret."
   type        = bool
   default     = false
-}
-
-variable "front_azure_backend_root_certificate" {
-  description = "The public certificate, in PEM, of the authority that signed the Azure API machine's certificate. The gateway checks the machine's certificate against it. Public, not a secret, and not written in this repository."
-  type        = string
-  default     = ""
-}
-
-variable "front_azure_backend_host_name" {
-  description = "The name on the Azure API machine's certificate, which the gateway sends as the server name. Empty sends the machine's address. Not a secret."
-  type        = string
-  default     = ""
 }

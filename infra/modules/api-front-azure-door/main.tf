@@ -2,7 +2,7 @@
 # on a name the owner gives, with a certificate it reads from a Key Vault certificate that the renewal
 # workflow keeps filled (D-31, I-06c, S-16c). It sends traffic to the API machine over HTTPS on the API's
 # own port and checks /healthz. A firewall refuses every address that is not on the owner's list and
-# limits each address's rate. It replaces the Application Gateway module (api-front-azure), which has no
+# limits each address's rate. It replaced the Application Gateway, which had no
 # post-quantum key exchange.
 #
 # The custom domain offers the hybrid group X25519MLKEM768 first, with classical groups kept for clients
