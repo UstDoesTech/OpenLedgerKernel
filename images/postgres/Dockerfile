@@ -15,7 +15,7 @@ RUN cargo build --release --locked -p node-agent
 
 # Debian 13 (trixie) carries OpenSSL 3.5, which has the hybrid post-quantum key exchange
 # X25519MLKEM768 (D-34). Debian 12 has OpenSSL 3.0, which does not.
-FROM postgres:18-trixie
+FROM postgres:19-trixie
 
 # Where PostgreSQL 18 puts its programs. The agent starts them from here.
 ENV LEDGER_PG_BIN=/usr/lib/postgresql/18/bin
