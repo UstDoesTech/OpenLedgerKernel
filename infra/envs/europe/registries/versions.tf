@@ -12,7 +12,7 @@ terraform {
     }
     google = {
       source  = "hashicorp/google"
-      version = "~> 7.34"
+      version = "~> 6.0"
     }
   }
 }
