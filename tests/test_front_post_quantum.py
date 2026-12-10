@@ -32,15 +32,22 @@ def test_the_google_front_states_post_quantum_key_exchange_and_the_provider_has_
     assert shared == "~> 7.34" and '"~> 7.34"' in module
 
 
-def test_the_azure_front_says_it_is_not_post_quantum_with_the_date_checked():
+def test_the_old_azure_gateway_says_it_is_not_post_quantum_with_the_date_checked():
+    # Kept only until the name has moved to Front Door (S-16b).
     text = raw("api-front-azure")
     assert "NOT post-quantum" in text and "Checked 2026-12-09" in text
+
+
+def test_the_azure_front_door_offers_the_hybrid_group_first():
+    text = raw("api-front-azure-door")
+    assert 'key_exchange_groups = ["X25519MLKEM768", "SecP256r1MLKEM768", "prime256v1", "secp384r1"]' in text
+    assert 'serverTlsGroupPolicy = "Custom"' in text
 
 
 def test_the_design_lists_every_front_and_whether_it_is_protected():
     section = DESIGN.split("### Encryption in transit, and post-quantum key exchange", 1)[1].split("\n### ", 1)[0]
     rows = {m.group(1): m.group(2) for m in re.finditer(r"(?m)^\s*\| (AWS|Google|Azure)[^|]*\| ([^|]+) \|", section)}
     assert set(rows) == {"AWS", "Google", "Azure"}
-    assert rows["AWS"].startswith("Yes") and rows["Google"].startswith("Yes") and rows["Azure"].strip() == "No"
+    assert rows["AWS"].startswith("Yes") and rows["Google"].startswith("Yes") and rows["Azure"].strip() == "Yes"
     assert "by Google's default" not in section, "Google's setting is stated in code now (S-15)"
     assert "Checked 2026-12-09" in section

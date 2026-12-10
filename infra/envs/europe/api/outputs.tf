@@ -73,8 +73,19 @@ output "front_gcp" {
   }
 }
 
+output "front_azure_door" {
+  description = "Azure Front Door's endpoint name (the public name points at it), the value of the DNS record that proves the name to Front Door, the profile id the API checks, and the key exchange groups offered. Null with no Front Door. Identifiers only: no credential and no account identifier."
+  value = length(module.front_azure_door) == 0 ? null : {
+    address                  = module.front_azure_door[0].endpoint_host_name
+    domain_validation_token  = module.front_azure_door[0].domain_validation_token
+    front_door_id            = module.front_azure_door[0].front_door_id
+    key_exchange_groups      = module.front_azure_door[0].key_exchange_groups
+    firewall_policy_attached = module.front_azure_door[0].firewall_policy_attached
+  }
+}
+
 output "front_azure" {
-  description = "The name of the secret the Azure gateway's certificate goes in, the gateway's public address once it exists, and nothing else. Null with no front. No account identifier is in it."
+  description = "The old Azure Application Gateway: the name of the secret its certificate goes in and its public address once it exists. Null when it is not kept (front_azure_gateway_enabled). No account identifier is in it."
   value = length(module.front_azure) == 0 ? null : {
     certificate_secret_name  = module.front_azure[0].certificate_secret_name
     address                  = module.front_azure[0].address

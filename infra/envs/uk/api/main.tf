@@ -264,17 +264,58 @@ module "front_gcp" {
   labels                    = { managed_by = "opentofu", component = "api-front", tenant = replace(local.tenant, "_", "-") }
 }
 
-# The gateway in front of the Azure API (D-30, I-06b). Off until front_azure_enabled is true and a name is
-# given. It is made in two steps: the secret for the certificate first, which the renewal workflow fills
-# (D-31, I-06c), then the gateway. The API is told the edge subnets are its proxy, so each caller keeps a
-# sign-in limit.
+# Azure Front Door in front of the Azure API (D-35, D-36, S-16a to S-16f). It replaces the Application Gateway,
+# which has no post-quantum key exchange. Off until front_azure_enabled is true and a name is given. It is made
+# in two steps: with front_azure_certificate_ready false it makes nothing, so the renewal workflow can put the
+# certificate in the vault first (D-31, I-06c, S-16c, S-16e). The API machine gets a public address that only
+# Front Door's service tag can reach, shows the public certificate (D-37) and checks the Front Door id.
+#
+# The old gateway is kept behind front_azure_gateway_enabled while the name moves over, so the answers for the
+# name never have a gap, and is removed by turning that off once Front Door is serving
+# (docs/runbooks/public-name.md).
 locals {
-  front_azure = var.front_azure_enabled && var.front_domain_name != ""
+  front_azure         = var.front_azure_enabled && var.front_domain_name != ""
+  front_azure_gateway = var.front_azure_gateway_enabled && var.front_domain_name != ""
 }
 
+# Turning the whole internet on without the ranges Front Door connects from would let one address's sign-in
+# failures lock out everyone, because the service would see Front Door's address for every caller (K-23d).
+resource "terraform_data" "front_azure_guard" {
+  count = local.front_azure && var.open_to_internet ? 1 : 0
+
+  lifecycle {
+    precondition {
+      condition     = length(var.front_azure_proxy_cidrs) > 0
+      error_message = "open_to_internet with Azure Front Door needs front_azure_proxy_cidrs: Front Door's published backend ranges."
+    }
+  }
+}
+
+module "front_azure_door" {
+  source = "../../../modules/api-front-azure-door"
+  count  = local.front_azure ? 1 : 0
+
+  name                            = "${local.names.azure}-api"
+  resource_group_name             = local.network.azure.resource_group_name
+  origin_host_name                = module.api_azure.public_address
+  origin_host_header              = var.front_domain_name
+  api_port                        = local.client_port
+  api_network_security_group_name = local.network.azure.network_security_group_names["api"]
+  api_subnet_cidrs                = local.plan.azure.subnets["api"]
+  key_vault_id                    = local.private_access.azure_key_vault_id
+  key_vault_certificate_name      = var.front_azure_certificate_name
+  key_vault_certificate_id        = "https://${local.private_access.azure_key_vault_name}.vault.azure.net/certificates/${var.front_azure_certificate_name}"
+  domain_name                     = var.front_domain_name
+  certificate_ready               = var.front_azure_certificate_ready
+  client_cidrs                    = var.edge_client_cidrs
+  open_to_internet                = var.open_to_internet
+  tags                            = { managed_by = "opentofu", component = "api-front", tenant = local.tenant }
+}
+
+# The Application Gateway that Front Door replaces. Kept only until the name has moved (see above).
 module "front_azure" {
   source = "../../../modules/api-front-azure"
-  count  = local.front_azure ? 1 : 0
+  count  = local.front_azure_gateway ? 1 : 0
 
   name                             = "${local.names.azure}-api"
   location                         = module.regions.azure[0]
@@ -339,7 +380,10 @@ module "api_azure" {
   tenant_id                    = data.azurerm_client_config.current.tenant_id
   disk_encryption_set_id       = local.cell_first.azure.disk_encryption_set_id
   administrator_ssh_public_key = var.administrator_ssh_public_key
-  trusted_proxy_cidrs          = local.front_azure ? local.plan.azure.subnets["edge"] : []
+  trusted_proxy_cidrs          = concat(local.front_azure_gateway ? local.plan.azure.subnets["edge"] : [], local.front_azure ? var.front_azure_proxy_cidrs : [])
+  public_address               = local.front_azure
+  public_certificate           = local.front_azure && var.front_azure_certificate_ready
+  front_door_id                = local.front_azure ? module.front_azure_door[0].front_door_id : ""
   etcd_endpoints               = local.etcd_endpoints
   tags                         = { managed_by = "opentofu", component = "api", tenant = local.tenant }
   migrate_database             = var.migrate_database
