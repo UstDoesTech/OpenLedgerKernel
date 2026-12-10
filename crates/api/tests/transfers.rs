@@ -935,6 +935,89 @@ async fn another_tenant_gets_the_answer_for_something_that_does_not_exist() {
     p.drop().await;
 }
 
+/// Every byte as `%XX`: a valid way to write any text in a query value (K-32).
+fn escape_all(text: &str) -> String {
+    text.bytes().map(|b| format!("%{b:02X}")).collect()
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431 and 5432"]
+async fn the_entries_read_reads_encoded_times_page_sizes_and_cursors_like_plain_ones() {
+    let p = Pair::start("read_encoded").await;
+    let payer = p.open(false, "open-1", 10_000).await;
+    let payee = p.open(false, "open-2", 0).await;
+    for n in 1..=3 {
+        let (status, _, b) = p
+            .transfer(&format!("pay-{n:04}"), &payer, &payee, n * 10)
+            .await;
+        assert_eq!(status, StatusCode::CREATED, "{b}");
+    }
+    let uri = format!("/v1/accounts/{payer}/entries");
+    let (from, to) = ("2000-01-01T00:00:00Z", "2999-01-01T00:00:00Z");
+    // The colons written as %3A, and then every byte escaped, read the same as the plain times.
+    let colons = |t: &str| t.replace(':', "%3A");
+    let plain = get(
+        &p,
+        Some(ACME),
+        &format!("{uri}?posted_from={from}&posted_to={to}"),
+    )
+    .await;
+    let some = get(
+        &p,
+        Some(ACME),
+        &format!(
+            "{uri}?posted_from={}&posted_to={}",
+            colons(from),
+            colons(to)
+        ),
+    )
+    .await;
+    let all = get(
+        &p,
+        Some(ACME),
+        &format!(
+            "{uri}?posted_from={}&posted_to={}",
+            escape_all(from),
+            escape_all(to)
+        ),
+    )
+    .await;
+    assert_eq!(plain.0, StatusCode::OK, "{}", plain.2);
+    assert_eq!(plain.2["items"].as_array().unwrap().len(), 3);
+    assert_eq!((some.0, &some.2), (StatusCode::OK, &plain.2));
+    assert_eq!((all.0, &all.2), (StatusCode::OK, &plain.2));
+    // A window in the future is empty when it is encoded too.
+    let future = colons("2999-01-01T00:00:00Z");
+    let (status, _, none) = get(&p, Some(ACME), &format!("{uri}?posted_from={future}")).await;
+    assert_eq!(status, StatusCode::OK, "{none}");
+    assert!(none["items"].as_array().unwrap().is_empty());
+    // An encoded page size and cursor are the same page as the plain ones.
+    let (_, _, first) = get(&p, Some(ACME), &format!("{uri}?limit=1")).await;
+    let cursor = first["next_cursor"].as_str().unwrap().to_owned();
+    let plain = get(&p, Some(ACME), &format!("{uri}?limit=1&cursor={cursor}")).await;
+    let encoded = get(
+        &p,
+        Some(ACME),
+        &format!(
+            "{uri}?limit={}&cursor={}",
+            escape_all("1"),
+            escape_all(&cursor)
+        ),
+    )
+    .await;
+    assert_eq!(plain.0, StatusCode::OK, "{}", plain.2);
+    assert_eq!((encoded.0, &encoded.2), (StatusCode::OK, &plain.2));
+    // The cursor is still opaque: an altered one is refused, written plain or encoded.
+    let mut altered = cursor.into_bytes();
+    altered[0] = if altered[0] == b'a' { b'b' } else { b'a' };
+    let altered = String::from_utf8(altered).unwrap();
+    for q in [altered.clone(), escape_all(&altered)] {
+        let (status, _, body) = get(&p, Some(ACME), &format!("{uri}?cursor={q}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    p.drop().await;
+}
+
 #[tokio::test]
 #[ignore = "needs Postgres on ports 5431 and 5432"]
 async fn the_entries_read_refuses_a_bad_page_size_cursor_time_or_name() {
@@ -949,6 +1032,12 @@ async fn the_entries_read_refuses_a_bad_page_size_cursor_time_or_name() {
         "posted_from=yesterday",
         "posted_to=2026-12-09",
         "posted_from=2026-12-09T14:30:00%2B01:00",
+        // K-32: a malformed escape, bytes that are not UTF-8 once decoded, and a decoded control character.
+        "posted_from=2026-12-09T14%3",
+        "posted_from=2026-12-09T14%3A30%3A00%FF",
+        "posted_to=2026-12-09T14%3A30%3A00Z%00",
+        "limit=%zz",
+        "cursor=%0A",
         "offset=1",
         "limit=1&limit=2",
     ] {

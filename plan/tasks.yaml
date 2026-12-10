@@ -2936,7 +2936,7 @@ tasks:
   phase: P1
   workstream: K
   size: S
-  status: todo
+  status: done
   depends_on:
   - K-28
   deliverables:

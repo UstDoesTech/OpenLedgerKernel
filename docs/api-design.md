@@ -233,6 +233,8 @@ Reads are served by any region by default and always say how fresh they are; a c
 
 Lists use opaque cursors, never offsets, because new entries arrive constantly. Entry lists page by (epoch, sequence), so a page never skips or repeats an entry across a failover.
 
+Query values are percent-decoded before they are checked, so `posted_from=2026-12-09T14%3A30%3A00Z` reads the same as `posted_from=2026-12-09T14:30:00Z`. A `+` stays a plus; it is not a space. A malformed escape, a value that is not valid UTF-8 once decoded, and a decoded control character are each refused with 400. A cursor is still opaque, and one that was altered is still refused.
+
 ## Events
 
 Every committed command, approval decision and system change becomes an event, delivered in order per account or cell, so screens and agents react to changes instead of polling.

@@ -506,8 +506,48 @@ pub(crate) struct ListQuery {
     pub(crate) cursor: Option<String>,
 }
 
-/// Reads `limit` and `cursor` from the query string. Both are plain (digits, hex), so nothing is
-/// percent-decoded, and any other name, or a name given twice, is refused.
+/// Decodes the percent escapes in one query value (K-32), so `14%3A30%3A00Z` is read as `14:30:00Z`.
+/// A `%` that is not followed by two hex digits, bytes that are not valid UTF-8 once decoded, and a
+/// decoded control character are each refused. A `+` stays a plus: it is not a space here, and a time
+/// zone offset is written `%2B`. A value with no `%` comes back as it was.
+pub(crate) fn percent_decode(value: &str) -> Result<String, ApiError> {
+    if !value.contains('%') {
+        if value.chars().any(char::is_control) {
+            return Err(ApiError::invalid("a query value holds a control character"));
+        }
+        return Ok(value.to_owned());
+    }
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let pair = bytes
+                .get(i + 1..i + 3)
+                .filter(|p| p.iter().all(u8::is_ascii_hexdigit));
+            let Some(pair) = pair else {
+                return Err(ApiError::invalid("a query value has a bad percent escape"));
+            };
+            // Two hex digits, so this cannot fail.
+            let byte =
+                u8::from_str_radix(std::str::from_utf8(pair).unwrap_or("00"), 16).unwrap_or(0);
+            out.push(byte);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    let text = String::from_utf8(out)
+        .map_err(|_| ApiError::invalid("a query value is not valid UTF-8 once decoded"))?;
+    if text.chars().any(char::is_control) {
+        return Err(ApiError::invalid("a query value holds a control character"));
+    }
+    Ok(text)
+}
+
+/// Reads `limit` and `cursor` from the query string. Values are percent-decoded first (K-32). Any
+/// other name, or a name given twice, is refused.
 pub(crate) fn parse_list_query(raw: Option<&str>) -> Result<ListQuery, ApiError> {
     let mut q = ListQuery {
         limit: None,
@@ -515,6 +555,8 @@ pub(crate) fn parse_list_query(raw: Option<&str>) -> Result<ListQuery, ApiError>
     };
     for pair in raw.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let decoded = percent_decode(value)?;
+        let value = decoded.as_str();
         match name {
             "limit" if q.limit.is_none() => {
                 q.limit = Some(
@@ -732,6 +774,8 @@ fn parse_entries_query(raw: Option<&str>) -> Result<EntriesQuery, ApiError> {
     };
     for pair in raw.unwrap_or("").split('&').filter(|p| !p.is_empty()) {
         let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        let decoded = percent_decode(value)?;
+        let value = decoded.as_str();
         let slot = match name {
             "limit" if q.limit.is_none() => {
                 q.limit = Some(
@@ -1599,6 +1643,92 @@ async fn sign_out<C: ControlPlane + 'static>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn percent_escapes_in_a_query_value_are_decoded() {
+        let plain = "2026-12-09T14:30:00Z";
+        assert_eq!(percent_decode(plain).unwrap(), plain);
+        assert_eq!(percent_decode("2026-12-09T14%3A30%3A00Z").unwrap(), plain);
+        assert_eq!(percent_decode("2026-12-09T14%3a30%3a00Z").unwrap(), plain);
+        assert_eq!(percent_decode("%32").unwrap(), "2");
+        assert_eq!(percent_decode("%2B01%3A00").unwrap(), "+01:00");
+        // A plus is a plus, not a space, and a value with no escape is unchanged.
+        assert_eq!(percent_decode("a+b").unwrap(), "a+b");
+        assert_eq!(percent_decode("").unwrap(), "");
+        // Multi-byte text decodes as UTF-8.
+        assert_eq!(percent_decode("%C3%A9").unwrap(), "é");
+    }
+
+    #[test]
+    fn a_bad_escape_bad_utf8_or_a_control_character_is_refused() {
+        for bad in [
+            "%",
+            "%2",
+            "%zz",
+            "%2g",
+            "a%",
+            "a%4",
+            "%%41",
+            "%41%", // malformed escapes
+            "%ff",
+            "%C3",
+            "%80%80",
+            "%C3%28", // not UTF-8 once decoded
+            "%00",
+            "%0A",
+            "%0d",
+            "%1F",
+            "%7F",
+            "a%09b", // decoded control characters
+            "a\u{7}b",
+            "line\nbreak", // an undecoded control character
+        ] {
+            assert!(percent_decode(bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_list_query_decodes_limit_and_cursor_and_still_refuses_what_it_did() {
+        let q = parse_list_query(Some("limit=%35&cursor=%61b")).unwrap();
+        assert_eq!((q.limit, q.cursor.as_deref()), (Some(5), Some("ab")));
+        for bad in [
+            "limit=%3",
+            "limit=%zz",
+            "cursor=%ff",
+            "cursor=%00",
+            "limit=%2D1x",
+            "limit=1&limit=%32",
+            "%6Ffset=1",
+        ] {
+            assert!(parse_list_query(Some(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_entries_query_reads_an_encoded_time_the_same_as_a_plain_one() {
+        let plain = parse_entries_query(Some(
+            "posted_from=2026-12-09T14:30:00Z&posted_to=2026-12-09T15:00:00.5Z",
+        ))
+        .unwrap();
+        let coded = parse_entries_query(Some(
+            "posted_from=2026-12-09T14%3A30%3A00Z&posted_to=2026-12-09T15%3A00%3A00.5Z",
+        ))
+        .unwrap();
+        assert_eq!(plain.posted_from, coded.posted_from);
+        assert_eq!(plain.posted_to, coded.posted_to);
+        assert_eq!(coded.posted_from.as_deref(), Some("2026-12-09T14:30:00Z"));
+        for bad in [
+            "posted_from=2026-12-09T14%3A30", // decodes to something that is not a time
+            "posted_from=2026-12-09T14:30:00%2B01:00", // an offset is not Z
+            "posted_from=2026-12-09T14%3",    // a malformed escape
+            "posted_from=2026-12-09T14%3A30%3A00%FF", // not UTF-8 once decoded
+            "posted_to=2026-12-09T14%3A30%3A00Z%00", // a decoded control character
+            "cursor=%0A",
+            "limit=%31&limit=%32",
+        ] {
+            assert!(parse_entries_query(Some(bad)).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn a_cursor_round_trips_and_junk_is_refused() {

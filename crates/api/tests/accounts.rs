@@ -613,6 +613,41 @@ async fn paging_never_skips_or_repeats_an_account_while_new_ones_arrive() {
     c.drop_schema().await;
 }
 
+/// Every byte as `%XX`: a valid way to write any text in a query value (K-32).
+fn escape_all(text: &str) -> String {
+    text.bytes().map(|b| format!("%{b:02X}")).collect()
+}
+
+#[tokio::test]
+#[ignore = "needs Postgres on ports 5431-5433"]
+async fn the_list_reads_an_encoded_page_size_and_cursor_the_same_as_a_plain_one() {
+    let c = Cell::start("list_encoded").await;
+    for n in 0..5 {
+        c.open(ACME, &format!("e-{n:04}")).await;
+    }
+    let (_, _, first) = page(&c, ACME, "?limit=2").await;
+    let cursor = first["next_cursor"].as_str().unwrap().to_owned();
+    let plain = page(&c, ACME, &format!("?limit=2&cursor={cursor}")).await;
+    let encoded = page(
+        &c,
+        ACME,
+        &format!("?limit={}&cursor={}", escape_all("2"), escape_all(&cursor)),
+    )
+    .await;
+    assert_eq!(plain.0, StatusCode::OK, "{}", plain.2);
+    assert_eq!(encoded.0, StatusCode::OK, "{}", encoded.2);
+    assert_eq!(plain.2, encoded.2, "the same page");
+    // The cursor is still opaque: one altered character is refused, written plain or encoded.
+    let mut altered = cursor.clone().into_bytes();
+    altered[0] = if altered[0] == b'a' { b'b' } else { b'a' };
+    let altered = String::from_utf8(altered).unwrap();
+    for q in [altered.clone(), escape_all(&altered)] {
+        let (status, _, body) = page(&c, ACME, &format!("?cursor={q}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    c.drop_schema().await;
+}
+
 #[tokio::test]
 #[ignore = "needs Postgres on ports 5431-5433"]
 async fn the_list_refuses_a_bad_page_size_cursor_or_query_and_a_missing_token() {
@@ -627,6 +662,11 @@ async fn the_list_refuses_a_bad_page_size_cursor_or_query_and_a_missing_token() 
         "?cursor=",
         "?offset=1",
         "?limit=1&limit=2",
+        // K-32: a malformed escape, bytes that are not UTF-8 once decoded, and a decoded control character.
+        "?limit=%3",
+        "?limit=%zz",
+        "?cursor=%ff",
+        "?cursor=%00",
     ] {
         let (status, headers, body) = page(&c, ACME, query).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{query}: {body}");
