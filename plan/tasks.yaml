@@ -4708,3 +4708,26 @@ tasks:
   notes: Found in S-16b. The network rule for Front Door uses the AzureFrontDoor.Backend service tag, which every Front Door customer shares, so without this check another customer's Front Door could reach the API and skip the firewall policy. D-36 says the header is checked, and nothing checks it yet.
   refs:
   - docs/api-design.md
+- id: S-16g
+  title: Delete the Application Gateway module once no environment keeps one
+  phase: P1
+  workstream: S
+  size: S
+  status: todo
+  depends_on:
+  - S-16b
+  decisions:
+  - D-35
+  deliverables:
+  - infra/modules/api-front-azure
+  - infra/envs/uk/api
+  - infra/envs/europe/api
+  - infra/modules/network-azure
+  - docs/runbooks/public-name.md
+  - tests
+  acceptance:
+  - The api-front-azure module, its tests, the front_azure_gateway_enabled variable, the gateway output and the layers' use of them are gone from the repository, and the runbook no longer describes the gateway. Shown by tests and by the plan of each layer showing no change beyond the removal.
+  - The Azure edge subnets and network rules that only the gateway used are removed from the network layer, or kept with a reason. Shown by a test.
+  notes: Start only when the owner confirms the gateway is removed in every environment that had one, by turning front_azure_gateway_enabled off after Front Door served the name (S-16b). Removing the module while a gateway stands would destroy it in a single apply with no gap protection.
+  refs:
+  - docs/runbooks/public-name.md
