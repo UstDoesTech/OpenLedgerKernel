@@ -97,6 +97,12 @@ variable "trusted_proxy_cidrs" {
   default     = []
 }
 
+variable "public_address" {
+  description = "Gives the machine a public address, for Azure Front Door's Standard tier, which cannot reach a private one (D-36). The API's network security group still lets only Front Door's service tag in, and the API checks the Front Door id (S-16f). False keeps the machine private."
+  type        = bool
+  default     = false
+}
+
 variable "front_door_id" {
   description = "The Azure Front Door profile's id (S-16f, D-36). The API then refuses a public request without it in X-Azure-FDID, so another Front Door customer cannot reach it through the shared service tag. Empty leaves the check off."
   type        = string

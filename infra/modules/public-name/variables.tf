@@ -93,3 +93,9 @@ variable "steering_policy" {
     error_message = "The steering policy is off, random or dynamic_latency."
   }
 }
+
+variable "frontdoor_validation_token" {
+  description = "The value of the _dnsauth TXT record that proves the name to Azure Front Door (S-16b). Empty makes no record. An identifier for a DNS record, not a credential."
+  type        = string
+  default     = ""
+}

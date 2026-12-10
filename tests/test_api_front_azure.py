@@ -155,11 +155,12 @@ def test_the_rate_limit_and_window_have_limits():
 
 def test_the_front_is_off_until_a_person_turns_it_on_and_gives_a_name():
     vars_ = code(LAYER / "variables.tf")
-    assert re.search(r"default\s+= false", variable(vars_, "front_azure_enabled"))
+    # The old gateway is kept only behind its own switch, off by default, while the name moves to Front Door (S-16b).
+    assert re.search(r"default\s+= false", variable(vars_, "front_azure_gateway_enabled"))
     assert re.search(r"default\s+= false", variable(vars_, "front_azure_certificate_ready"))
-    assert 'front_azure = var.front_azure_enabled && var.front_domain_name != ""' in LAYER_MAIN
+    assert 'front_azure_gateway = var.front_azure_gateway_enabled && var.front_domain_name != ""' in LAYER_MAIN
     mod = LAYER_MAIN.split('module "front_azure" {')[1].split("\n}\n")[0]
-    assert "count  = local.front_azure ? 1 : 0" in mod
+    assert "count  = local.front_azure_gateway ? 1 : 0" in mod
     assert "certificate_ready                = var.front_azure_certificate_ready" in mod
     # The authority's certificate is public but a person gives it, so it is never written here.
     assert not re.search(r"BEGIN CERTIFICATE", LAYER_MAIN + (LAYER / "variables.tf").read_text())
@@ -167,7 +168,7 @@ def test_the_front_is_off_until_a_person_turns_it_on_and_gives_a_name():
 
 def test_the_service_is_told_the_edge_subnets_are_its_proxy():
     azure = LAYER_MAIN.split('module "api_azure"')[1].split("\nmodule")[0]
-    assert 'trusted_proxy_cidrs          = local.front_azure ? local.plan.azure.subnets["edge"] : []' in azure
+    assert 'concat(local.front_azure_gateway ? local.plan.azure.subnets["edge"] : [], local.front_azure ? var.front_azure_proxy_cidrs : [])' in azure
     assert "trusted_proxy_cidrs = var.trusted_proxy_cidrs" in code(ROOT / "infra" / "modules" / "api" / "azure" / "main.tf")
 
 

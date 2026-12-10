@@ -1,5 +1,5 @@
 # One small machine, on Flatcar Container Linux, that runs the API image next to a cell. It has a
-# private address and no public one, and disks encrypted with the tenant's key. Its managed
+# private address and, unless it is behind Azure Front Door, no public one, and disks encrypted with the tenant's key. Its managed
 # identity may read the cell's one API secret and pull the API image, and nothing else.
 module "boot" {
   source = "../../api-boot"
@@ -66,6 +66,19 @@ resource "azurerm_key_vault_secret" "administrator" {
   }
 }
 
+# Only for a cell behind Azure Front Door (S-16b). Nothing reaches it unless the API's network security group lets
+# it, and that group allows Front Door's service tag and nothing from the internet at large.
+resource "azurerm_public_ip" "api" {
+  count = var.public_address ? 1 : 0
+
+  name                = var.name
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  allocation_method   = "Static"
+  sku                 = "Standard"
+  tags                = var.tags
+}
+
 resource "azurerm_network_interface" "api" {
   name                = var.name
   location            = var.location
@@ -76,6 +89,7 @@ resource "azurerm_network_interface" "api" {
     name                          = "primary"
     subnet_id                     = var.subnet_id
     private_ip_address_allocation = "Dynamic" # uk-guard: ignore not a region, the IP allocation method
+    public_ip_address_id          = var.public_address ? azurerm_public_ip.api[0].id : null
   }
 }
 

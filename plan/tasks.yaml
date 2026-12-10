@@ -4573,7 +4573,7 @@ tasks:
   phase: P1
   workstream: S
   size: M
-  status: in_progress
+  status: done
   depends_on:
   - S-16a
   - S-16c

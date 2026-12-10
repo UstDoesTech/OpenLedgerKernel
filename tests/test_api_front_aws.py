@@ -125,7 +125,7 @@ def test_when_the_whole_internet_is_taken_the_service_is_told_which_ranges_are_t
     # Only a machine with a front is told, and the others only when their front is on. The ranges are in
     # tests/test_api_front_gcp.py and tests/test_api_front_azure.py.
     azure = layer.split('module "api_azure"')[1].split("\nmodule")[0]
-    assert 'trusted_proxy_cidrs          = local.front_azure ? local.plan.azure.subnets["edge"] : []' in azure
+    assert 'trusted_proxy_cidrs          = concat(local.front_azure_gateway ? local.plan.azure.subnets["edge"] : [], local.front_azure ? var.front_azure_proxy_cidrs : [])' in azure
 
 
 def test_the_load_balancers_egress_is_the_api_port_to_the_api_group_and_nothing_else():
