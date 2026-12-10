@@ -198,8 +198,9 @@ decisions:
   outcome: 'Decided 2026-12-10 by the owner: replace the Azure front. Azure Application Gateway has no hybrid key exchange group in any TLS policy, and Azure Front Door has one (a TLS key exchange policy, generally available November 2026). The Azure cell''s public front becomes Front Door, with the key exchange policy set to offer X25519MLKEM768 and keep a classical group for clients that cannot use it. The certificate still comes from the Key Vault secret that the renewal workflow fills (D-31). The hybrid group protects the client-to-Front Door link only, because Front Door opens its own connection to the API. The Application Gateway is removed once Front Door is serving.'
 - id: D-36
   title: How the Azure API accepts traffic only from Front Door
-  status: open
+  status: decided
   proposed: Front Door Standard, and the API's network security group allows only the AzureFrontDoor.Backend service tag, with the Front Door ID header checked by the API's front rule. Private Link (Premium) is the stronger option and costs more.
+  outcome: 'Decided 2026-12-10 by the owner: the proposed default. Front Door Standard. The API''s network security group allows only the AzureFrontDoor.Backend service tag, and the API''s front rule checks the Front Door ID header. Private Link on Premium is left for later if the exposure needs it.'
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -4557,7 +4558,7 @@ tasks:
   - A module makes a Front Door profile, endpoint, custom domain reading the certificate from the Key Vault secret, origin group and route for the Azure cell's API, behind an allow-list and a rate limit for each address, with HTTPS only. Shown by tests of the module.
   - The domain's TLS key exchange policy offers X25519MLKEM768 and a classical group, and TLS 1.2 is the floor. Shown by a test of the module.
   - It is off until a person sets a name, like the other fronts. Nothing is applied.
-  notes: The azurerm provider may not expose the key exchange policy yet, so the policy can need the azapi provider, which is a new dependency a person reviews. D-36 is open, so the origin lock-down is built behind an interface with the proposed default.
+  notes: The azurerm provider may not expose the key exchange policy yet, so the policy can need the azapi provider, which is a new dependency a person reviews. D-36 is decided: the origin lock-down is the service tag plus the Front Door ID header check.
   refs:
   - docs/design.md
   - docs/infrastructure.md
