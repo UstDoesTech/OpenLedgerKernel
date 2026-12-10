@@ -4577,6 +4577,8 @@ tasks:
   depends_on:
   - S-16a
   - S-16c
+  - S-16d
+  - S-16e
   decisions:
   - D-35
   - D-37
@@ -4589,7 +4591,7 @@ tasks:
   - The api layer uses the Front Door module for the Azure cell and the public-name layer reads its address from the layer's outputs. Shown by tests of the layers.
   - The runbook says how to turn the new front on, how to check the group it used, and how to remove the Application Gateway after Front Door is serving, with no gap in the name's answers.
   - docs/design.md lists the Azure front as protected.
-  notes: A person applies each step through the credentialed workflow. No agent applies it. D-37 is open, so the origin certificate is built behind an interface with the proposed default until the owner decides. Front Door has no fixed address, so the public name uses a CNAME to the endpoint name, and the API machine needs a public address that only the Front Door service tag can reach.
+  notes: A person applies each step through the credentialed workflow. No agent applies it. D-37 is decided, so the API serves the public certificate for the public name, which S-16d and S-16e make possible. Front Door has no fixed address, so the public name uses a CNAME to the endpoint name, and the API machine needs a public address that only the Front Door service tag can reach.
   refs:
   - docs/runbooks/public-name.md
 - id: S-17
@@ -4634,6 +4636,52 @@ tasks:
   - Neither the certificate nor its key is ever in a log, an output, a variable or state, and the identity may import certificates in the one vault and nothing else. Shown by tests.
   - The runbook says what changed and how to check the new version.
   notes: Front Door reads Key Vault certificates, not secrets, and the Application Gateway read a secret. This is a credentialed workflow, so a person reviews it and approves its environment before it runs.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/runbooks/public-name.md
+- id: S-16d
+  title: The API's public listener can serve its own certificate
+  phase: P1
+  workstream: S
+  size: S
+  status: todo
+  depends_on: []
+  decisions:
+  - D-37
+  deliverables:
+  - crates/api
+  - infra/modules/api-boot
+  - docs/api-design.md
+  - tests
+  acceptance:
+  - When LEDGER_PUBLIC_TLS_CERT_FILE and LEDGER_PUBLIC_TLS_KEY_FILE are set, the public listener presents that certificate, and the internal listener keeps the cell's own certificate and mutual TLS. When they are not set, nothing changes. Shown by tests of the binary.
+  - A new public certificate is picked up by the same reload that picks up the cell's, and a bad one leaves the old one in place. Shown by a test.
+  - The boot module passes the two files when the cell's secret holds them, and a test shows it passes nothing otherwise.
+  notes: Found in S-16b. The public listener and the internal one share one certificate pair today, and that pair is signed by the private authority. Front Door checks an origin certificate against public authorities only (D-37), so the public listener needs a pair of its own.
+  refs:
+  - docs/api-design.md
+- id: S-16e
+  title: The renewal workflow also writes the public certificate pair into the Azure API secret
+  phase: P1
+  workstream: S
+  size: S
+  status: todo
+  depends_on:
+  - S-16c
+  - S-16d
+  decisions:
+  - D-37
+  deliverables:
+  - .github/workflows/renew-certificate.yml
+  - scripts/renew_certificate.py
+  - docs/credentialed-workflows.md
+  - docs/runbooks/public-name.md
+  - tests
+  acceptance:
+  - After each renewal the run adds the public certificate chain and key to the Azure API secret as two more files, without changing the files that are already in it. Shown by tests with a stand-in az.
+  - Neither the certificate nor its key is ever in a log, an output, a variable or state. Shown by tests.
+  - The runbook says how the API machine picks up the new files and how to check them.
+  notes: A credentialed workflow, so a person reviews it and approves its environment before it runs. The renewal identity already writes secrets in the platform vault, so it needs no new right. The secret is a JSON object of files, and the run must read it, add two keys and write a new version without printing it.
   refs:
   - docs/credentialed-workflows.md
   - docs/runbooks/public-name.md
