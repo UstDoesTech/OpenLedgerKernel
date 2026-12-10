@@ -192,6 +192,12 @@ The identities may do these things, and nothing else. For AWS the actions are, i
 
 For Azure the roles are `Key Vault Contributor` and `Key Vault Secrets Officer`, on the API vault only (Secrets Officer also writes the database machines' and the etcd members' certificates, which are in the same vault). For Google Cloud they are `roles/cloudsql.viewer` on a managed cell's one instance only, `roles/secretmanager.secretAccessor`, `roles/secretmanager.secretVersionAdder` and `roles/secretmanager.viewer` on the API secret only, `roles/secretmanager.secretVersionAdder` on each of the Google Cloud cell's database machines' secrets only and on each of the control plane's Google Cloud etcd members' secrets only. Tests over the OpenTofu fail if a policy grants an action that is not in the list, grants an action on every resource, gives a role on a subscription or project, or lets an identity change any identity or permission.
 
+#### The certificate renewal identity (S-16c)
+
+The `renew-certificate` workflow signs in as its own identity (decision D-31). It holds the same two vault roles as the rotation identity and one more, `Key Vault Certificates Officer`, on the same vault, so it can import the renewed certificate as a Key Vault certificate. Azure Front Door reads certificates, not secrets, so the workflow imports a PFX with no password and each renewal becomes a new version of the certificate. The rotation identity does not hold the certificate role. The workflow prints counts only: the certificate, its key and what `az` says stay in a private directory that is removed at the end.
+
+The `infra-apply` identity may hand out `Key Vault Certificates Officer` only after `scripts/identity_rights_azure.sh` runs again, because the custom role lists the roles it may assign. Run it once, in your own session, before you apply the `identities` layer with certificate renewal on.
+
 #### What the infra-apply identities need to make them
 
 Making an identity is itself a right, so it is kept as small as it can be and bounded. It is in [`infra/applier-rights.json`](../infra/applier-rights.json), and one script for each cloud gives it, once, in your own session (each prints what it would do until you add `--apply`):

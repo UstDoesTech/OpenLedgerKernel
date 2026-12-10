@@ -1,7 +1,7 @@
 name: renew-certificate
 
-# Issues and renews the public certificate for the Azure front (decision D-31, task I-06c) and writes it to
-# the Key Vault secret the front reads. Runbook: docs/runbooks/public-name.md. Rules for credentialed
+# Issues and renews the public certificate for the Azure front (decision D-31, task I-06c) and imports it
+# into the Key Vault certificate the front reads (S-16c). Runbook: docs/runbooks/public-name.md. Rules for credentialed
 # workflows: docs/credentialed-workflows.md.
 #
 # This repository is public, so anyone can read this log. scripts/renew_certificate.py prints one line of
@@ -18,7 +18,7 @@ name: renew-certificate
 #   may edit DNS records in one zone and nothing else, not the infra-apply token) and has no secret
 #   from any other workflow. For the schedule to run with nobody there, the environment must have no
 #   required reviewers. That is the owner's choice, made in the repository settings. It must be limited to main.
-# - Azure signs in by federation (the identity layer makes the identity) and may write secrets in the platform
+# - Azure signs in by federation (the identity layer makes the identity) and may import certificates in the platform
 #   vault, nothing else. No cloud secret is stored in GitHub.
 # - The tools are installed from a requirements file pinned by version and by file hash, before any sign-in,
 #   with the runner's own Python 3.12, so no extra third-party action is used.
@@ -31,7 +31,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "check proves the path against the authority's staging service and writes nothing. renew asks the production service and writes the secret."
+        description: "check proves the path against the authority's staging service and writes nothing. renew asks the production service and imports the certificatet."
         required: true
         type: choice
         default: check

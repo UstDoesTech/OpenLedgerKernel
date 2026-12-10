@@ -28,3 +28,9 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "extra_vault_roles" {
+  description = "Roles on the vault beyond the shared list in infra/rotation-identity.json. Only the certificate renewal identity uses it, to import a certificate (S-16c), so the rotation identity does not hold that right."
+  type        = list(string)
+  default     = []
+}
