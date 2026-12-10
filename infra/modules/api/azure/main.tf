@@ -14,6 +14,7 @@ module "boot" {
   migrate_database = var.migrate_database
 
   trusted_proxy_cidrs = var.trusted_proxy_cidrs
+  public_certificate  = var.public_certificate
 
   # The one-off role step (K-24cda). Off by default, and then there is no such unit. The machine signs
   # in as the administrator under its own name.

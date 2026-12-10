@@ -35,7 +35,12 @@ locals {
     "db-sign-in",
   ]
 
-  secret_arguments = "${var.secret} ${join(" ", concat(local.secret_files, [for f in local.optional_secret_files : "optional:${f}"]))}"
+  # A public certificate of its own for the public listener (S-16d, D-37), such as one for the public name
+  # from a public authority that a load balancer can check. The two files are then needed, so a secret
+  # without them stops the start instead of serving the cell's certificate by mistake.
+  public_secret_files = var.public_certificate ? ["public.crt", "public.key"] : []
+
+  secret_arguments = "${var.secret} ${join(" ", concat(local.secret_files, local.public_secret_files, [for f in local.optional_secret_files : "optional:${f}"]))}"
 
   login_arguments = {
     aws   = "${coalesce(var.aws_region, "unset")} ${local.registry}"
@@ -81,6 +86,11 @@ locals {
 
   # Set only when a load balancer is in front of the machine. The service believes the forwarded
   # client address only from these ranges, to limit sign-in for each address (K-23d).
+  public_environment = var.public_certificate ? {
+    LEDGER_PUBLIC_TLS_CERT_FILE = "${local.secrets_dir}/public.crt"
+    LEDGER_PUBLIC_TLS_KEY_FILE  = "${local.secrets_dir}/public.key"
+  } : {}
+
   proxy_environment = length(var.trusted_proxy_cidrs) > 0 ? {
     LEDGER_TRUSTED_PROXIES = join(",", var.trusted_proxy_cidrs)
   } : {}
@@ -186,7 +196,7 @@ locals {
       databricks_pre        = local.databricks_pre
       public_port           = var.public_port
       internal_port         = var.internal_port
-      environment_arguments = join(" ", [for k, v in merge(local.environment, local.proxy_environment) : "--env ${k}=${v}"])
+      environment_arguments = join(" ", concat([for k, v in merge(local.environment, local.proxy_environment) : "--env ${k}=${v}"], [for k, v in local.public_environment : "--env ${k}=${v}"]))
       migration_lines       = "${local.migration_lines}${local.role_lines}"
     })
     refresh = templatefile("${path.module}/files/ledger-api-refresh.service.tpl", {

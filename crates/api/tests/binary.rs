@@ -236,6 +236,64 @@ fn a_database_authority_file_that_is_not_a_certificate_stops_the_start_without_i
     assert!(!said.contains("must-not-be-echoed"));
 }
 
+/// S-16d: the public listener's own certificate is two files or none, and neither is echoed.
+#[test]
+fn one_public_certificate_file_without_the_other_stops_the_start() {
+    let (code, said) = refused(&[("LEDGER_PUBLIC_TLS_CERT_FILE", "/nonexistent/public.crt")]);
+    assert_eq!(code, Some(2));
+    assert!(
+        said.contains("LEDGER_PUBLIC_TLS_CERT_FILE and LEDGER_PUBLIC_TLS_KEY_FILE are both needed"),
+        "{said}"
+    );
+    let (code, said) = refused(&[("LEDGER_PUBLIC_TLS_KEY_FILE", "/nonexistent/public.key")]);
+    assert_eq!(code, Some(2));
+    assert!(said.contains("both needed"), "{said}");
+}
+
+#[test]
+fn a_public_certificate_that_is_not_one_stops_the_start_without_its_text() {
+    let dir = std::env::temp_dir().join(format!("ledger-api-public-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (crt, key) = (dir.join("public.crt"), dir.join("public.key"));
+    std::fs::write(&crt, "text-that-must-not-be-echoed").unwrap();
+    std::fs::write(&key, "key-text-that-must-not-be-echoed").unwrap();
+    let (code, said) = refused(&[
+        ("LEDGER_PUBLIC_TLS_CERT_FILE", crt.to_str().unwrap()),
+        ("LEDGER_PUBLIC_TLS_KEY_FILE", key.to_str().unwrap()),
+    ]);
+    let _ = std::fs::remove_dir_all(dir);
+    assert_eq!(code, Some(2), "{said}");
+    assert!(!said.contains("must-not-be-echoed"), "{said}");
+}
+
+/// With a good public pair and no cell pair, a listener off loopback may bind: the start goes on to
+/// the database, which is the next thing to fail here.
+#[test]
+fn a_public_pair_alone_is_enough_to_bind_off_loopback() {
+    let dir = std::env::temp_dir().join(format!("ledger-api-public-ok-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(vec!["localhost".to_owned()])
+        .unwrap()
+        .self_signed(&key)
+        .unwrap();
+    let (crt, key_file) = (dir.join("public.crt"), dir.join("public.key"));
+    std::fs::write(&crt, cert.pem()).unwrap();
+    std::fs::write(&key_file, key.serialize_pem()).unwrap();
+    let (_, said) = refused(&[
+        ("LEDGER_LISTEN", "0.0.0.0:8443"),
+        ("LEDGER_DB_TLS", "on"),
+        ("LEDGER_PUBLIC_TLS_CERT_FILE", crt.to_str().unwrap()),
+        ("LEDGER_PUBLIC_TLS_KEY_FILE", key_file.to_str().unwrap()),
+    ]);
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(
+        said.contains("cannot connect to the cell's database"),
+        "{said}"
+    );
+    assert!(!said.contains("TLS"), "{said}");
+}
+
 /// K-24a: the way the service signs in to its database is a setting with five words. Anything else
 /// stops the start, and the stop does not quote what was given.
 #[test]

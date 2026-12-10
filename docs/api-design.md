@@ -77,6 +77,10 @@ A cell's database is built empty. The service checks at start that the schema is
 - It prints one line with the version and counts, and never a host, a role or a password.
 - A setting in the infrastructure, off by default, adds a one-off unit to the API machine that runs the command before the API starts, and the API will not start if the unit fails. It is switched on for as long as it takes and then off. See [Applying the ledger schema](runbooks/applying-the-ledger-schema.md).
 
+### The certificate the public port shows
+
+The service has two listeners. The internal one takes calls from other cells over mutual TLS, with the cell's own certificate from the private authority. The public one takes customers' calls, or those of a load balancer. By default it shows the cell's certificate too. A load balancer such as Azure Front Door checks an origin's certificate against public authorities only, so a cell behind one gives the public listener a certificate of its own, for the public name, in `LEDGER_PUBLIC_TLS_CERT_FILE` and `LEDGER_PUBLIC_TLS_KEY_FILE` (S-16d, D-37). Both are needed or neither, and the internal listener does not change. The files reload with the others, and a pair that does not build leaves the one in force.
+
 ## Command lifecycle
 
 A command is simulated against the home cell's current state, decided by policy, approved by a person when policy requires it, and committed only if its effect still matches the hash that was simulated and approved.

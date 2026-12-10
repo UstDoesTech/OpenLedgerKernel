@@ -278,3 +278,131 @@ fn the_provider_lists_the_hybrid_group_first_and_keeps_the_classical_ones() {
         1
     );
 }
+
+// ---- S-16d: the public listener can show a certificate of its own (D-37) ---------------------
+
+fn public_pair(dir: &std::path::Path, name: &str, signer: &Authority) -> tls::PublicFiles {
+    let (cert, key) = leaf(signer);
+    let write = |suffix: &str, text: &str| {
+        let p = dir.join(format!("{name}.{suffix}"));
+        std::fs::write(&p, text).unwrap();
+        p.to_string_lossy().into_owned()
+    };
+    tls::PublicFiles {
+        cert: write("crt", &cert),
+        key: write("key", &key),
+    }
+}
+
+/// Whether a client that trusts only `trusted` can connect to the server on `port`.
+async fn connects_trusting(port: u16, trusted: &Authority) -> bool {
+    group_with(
+        port,
+        trusted,
+        vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768],
+    )
+    .await
+    .is_ok()
+}
+
+#[tokio::test]
+async fn the_public_listener_shows_the_public_certificate_and_the_internal_one_keeps_the_cells() {
+    let d = dir("public-own");
+    let (cell_ca, public_ca) = (authority(), authority());
+    let cell = files(&d, "cell", &cell_ca, &cell_ca);
+    let public = public_pair(&d, "public", &public_ca);
+    let public_port =
+        internal_server(tls::public_server_config(&cell, Some(&public)).unwrap()).await;
+    let internal_port = internal_server(tls::mutual_server_config(&cell).unwrap()).await;
+    // The public listener is trusted by the public authority only.
+    assert!(connects_trusting(public_port, &public_ca).await);
+    assert!(!connects_trusting(public_port, &cell_ca).await);
+    // The internal listener still shows the cell's certificate, and still wants a client one.
+    assert!(!connects_trusting(internal_port, &public_ca).await);
+    let peer = PeerClient::new(
+        &format!("https://localhost:{internal_port}"),
+        TOKEN,
+        Some(tls::client_config(&cell).unwrap()),
+    )
+    .unwrap();
+    let (status, _) = peer.call("GET", "/ping", &tenant(), None).await.unwrap();
+    assert_eq!(status, 200);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[tokio::test]
+async fn with_no_public_pair_the_public_listener_shows_the_cells_certificate_as_before() {
+    let d = dir("public-none");
+    let ca = authority();
+    let cell = files(&d, "cell", &ca, &ca);
+    let port = internal_server(tls::public_server_config(&cell, None).unwrap()).await;
+    assert!(connects_trusting(port, &ca).await);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+#[test]
+fn the_two_public_files_come_together_or_not_at_all() {
+    let one = |a: &str| Some(a.to_owned());
+    assert!(tls::PublicFiles::from_values(None, None).unwrap().is_none());
+    assert!(
+        tls::PublicFiles::from_values(one("c"), one("k"))
+            .unwrap()
+            .is_some()
+    );
+    assert!(tls::PublicFiles::from_values(one("c"), None).is_err());
+    assert!(tls::PublicFiles::from_values(None, one("k")).is_err());
+}
+
+#[tokio::test]
+async fn a_new_public_certificate_is_taken_and_a_bad_one_leaves_the_old_in_force() {
+    let d = dir("public-reload");
+    let (cell_ca, first_ca, second_ca) = (authority(), authority(), authority());
+    let cell = files(&d, "cell", &cell_ca, &cell_ca);
+    let public = public_pair(&d, "public", &first_ca);
+    // The service holds the config in a Reloadable and swaps it only when a new one builds.
+    let live = ledger_api::reload::Reloadable::from_arc(
+        tls::public_server_config(&cell, Some(&public)).unwrap(),
+    );
+    let reload = |live: &ledger_api::reload::Reloadable<rustls::ServerConfig>| {
+        match tls::public_server_config(&cell, Some(&public)) {
+            Ok(c) => {
+                live.set(c);
+                true
+            }
+            Err(_) => false,
+        }
+    };
+    let port = internal_server_reloadable(live.clone()).await;
+    assert!(connects_trusting(port, &first_ca).await);
+
+    // A certificate that does not match its key changes nothing.
+    let (cert, _) = leaf(&second_ca);
+    let (_, other_key) = leaf(&second_ca);
+    std::fs::write(&public.cert, cert).unwrap();
+    std::fs::write(&public.key, other_key).unwrap();
+    assert!(!reload(&live));
+    assert!(connects_trusting(port, &first_ca).await);
+
+    // A matching pair from a new authority is taken without a restart.
+    let (cert, key) = leaf(&second_ca);
+    std::fs::write(&public.cert, cert).unwrap();
+    std::fs::write(&public.key, key).unwrap();
+    assert!(reload(&live));
+    assert!(connects_trusting(port, &second_ca).await);
+    assert!(!connects_trusting(port, &first_ca).await);
+    let _ = std::fs::remove_dir_all(d);
+}
+
+/// Serves `/ping` with a config that can be swapped while it runs, and returns the port.
+async fn internal_server_reloadable(
+    live: ledger_api::reload::Reloadable<rustls::ServerConfig>,
+) -> u16 {
+    let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = tcp.local_addr().unwrap().port();
+    let listener = TlsListener::reloadable(tcp, live).unwrap();
+    let app = Router::new().route("/ping", get(|| async { "pong" }));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    port
+}

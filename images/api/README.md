@@ -19,6 +19,7 @@ docker build -f images/api/Dockerfile -t ledger-api .
 | `LEDGER_INTERNAL_AUTH_FILE` | The cells that may call it, with their credentials. |
 | `LEDGER_CELLS_FILE` | The other cells' addresses and the credential to call each. |
 | `LEDGER_TLS_CERT_FILE`, `LEDGER_TLS_KEY_FILE`, `LEDGER_TLS_CA_FILE` | This cell's certificate and key, and the authority for every cell. |
+| `LEDGER_PUBLIC_TLS_CERT_FILE`, `LEDGER_PUBLIC_TLS_KEY_FILE` | Optional. A certificate chain and key of their own for the public listener, such as one for the public name from a public authority that Azure Front Door can check. Both or neither. The internal listener keeps the cell's own pair. Without them the public listener shows the cell's pair. |
 | `LEDGER_ETCD_ENDPOINTS` | The etcd client addresses. |
 | `LEDGER_ETCD_CA_FILE`, `LEDGER_ETCD_CERT_FILE`, `LEDGER_ETCD_KEY_FILE` | The authority that signed etcd's certificates, and the client certificate and key this cell presents. All three or none. An https endpoint needs all three. |
 

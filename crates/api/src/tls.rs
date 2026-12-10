@@ -56,6 +56,43 @@ pub struct TlsFiles {
     pub ca: Option<String>,
 }
 
+/// A certificate chain and key of their own for the public listener (S-16d, D-37). A load balancer
+/// such as Azure Front Door checks the origin's certificate against public authorities, so the
+/// public listener may show a certificate for the public name while the internal listener keeps the
+/// cell's own, signed by our authority.
+#[derive(Debug, Clone)]
+pub struct PublicFiles {
+    /// The public certificate chain, in PEM.
+    pub cert: String,
+    /// Its private key, in PEM.
+    pub key: String,
+}
+
+impl PublicFiles {
+    /// Reads `LEDGER_PUBLIC_TLS_CERT_FILE` and `LEDGER_PUBLIC_TLS_KEY_FILE`. Both or neither: one on
+    /// its own is a mistake, and the service refuses to start rather than guess.
+    pub fn from_env() -> Result<Option<PublicFiles>, TlsError> {
+        Self::from_values(
+            std::env::var("LEDGER_PUBLIC_TLS_CERT_FILE").ok(),
+            std::env::var("LEDGER_PUBLIC_TLS_KEY_FILE").ok(),
+        )
+    }
+
+    pub fn from_values(
+        cert: Option<String>,
+        key: Option<String>,
+    ) -> Result<Option<PublicFiles>, TlsError> {
+        match (cert, key) {
+            (Some(cert), Some(key)) => Ok(Some(PublicFiles { cert, key })),
+            (None, None) => Ok(None),
+            _ => Err(TlsError::Config(
+                "LEDGER_PUBLIC_TLS_CERT_FILE and LEDGER_PUBLIC_TLS_KEY_FILE are both needed, or neither"
+                    .into(),
+            )),
+        }
+    }
+}
+
 /// Why TLS could not be set up.
 #[derive(Debug, thiserror::Error)]
 pub enum TlsError {
@@ -100,6 +137,22 @@ fn pair(
         _ => Err(TlsError::Config(
             "a certificate and a key are both needed".into(),
         )),
+    }
+}
+
+/// The public listener's server config. It shows the public pair when there is one, and otherwise
+/// the cell's own pair, as before.
+pub fn public_server_config(
+    files: &TlsFiles,
+    public: Option<&PublicFiles>,
+) -> Result<Arc<ServerConfig>, TlsError> {
+    match public {
+        Some(p) => server_config(&TlsFiles {
+            cert: Some(p.cert.clone()),
+            key: Some(p.key.clone()),
+            ca: None,
+        }),
+        None => server_config(files),
     }
 }
 
