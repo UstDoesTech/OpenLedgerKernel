@@ -789,5 +789,5 @@ flowchart LR
 | **S-16d** The API's public listener can serve its own certificate | Security and compliance | None | D-37 | S | Agent | Done |
 | **S-16e** The renewal workflow also writes the public certificate pair into the Azure API secret | Security and compliance | S-16c, S-16d | D-37 | S | Agent | Done |
 | **S-16f** The API checks the Front Door id on its public listener | Security and compliance | None | D-36 | S | Agent | Done |
-| **S-16g** Delete the Application Gateway module once no environment keeps one | Security and compliance | S-16b | D-35 | S | Agent | To do |
+| **S-16g** Delete the Application Gateway module once no environment keeps one | Security and compliance | S-16b | D-35 | S | Agent | In progress |
 <!-- /generated:phase-P1 -->
