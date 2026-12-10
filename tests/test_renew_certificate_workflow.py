@@ -15,8 +15,8 @@ REQUIREMENTS = ROOT / "scripts" / "renew-certificate-requirements.txt"
 # Secrets, so the public log shows them masked: GitHub prints each step's env, and prints a variable in full.
 SECRETS = {"PUBLIC_NAME", "ACME_EMAIL", "CLOUDFLARE_DNS_TOKEN", "AZURE_KEY_VAULT_NAME", "AZURE_KEY_VAULT_RESOURCE_GROUP",
            "AZURE_CLIENT_ID", "AZURE_TENANT_ID", "AZURE_SUBSCRIPTION_ID"}
-# The only variables: a mode and the name of a vault secret, neither of which identifies an account.
-VARIABLES = {"CERTIFICATE_MODE", "CERTIFICATE_SECRET_NAME"}
+# The only variables: a mode and the names of two vault objects, none of which identifies an account.
+VARIABLES = {"CERTIFICATE_MODE", "CERTIFICATE_SECRET_NAME", "API_SECRET_NAME"}
 
 
 def load():
@@ -100,7 +100,7 @@ def test_azure_signs_in_by_federation_and_nothing_else_is_signed_in():
         assert needle not in text, needle
 
 
-def test_the_values_that_identify_the_estate_are_secrets_and_only_two_plain_variables_are_read():
+def test_the_values_that_identify_the_estate_are_secrets_and_only_three_plain_variables_are_read():
     text = PATH.read_text()
     assert set(re.findall(r"secrets\.(\w+)", text)) == SECRETS
     assert set(re.findall(r"vars\.(\w+)", text)) == VARIABLES
@@ -178,6 +178,10 @@ def test_only_the_renewal_identity_may_import_certificates_and_nothing_wider_is_
     assert "Key Vault Certificates Officer" in rights
 
 
-def test_the_script_imports_a_certificate_and_never_writes_a_secret():
+def test_the_script_imports_a_certificate_and_writes_a_secret_only_for_the_api_secret():
+    """S-16d and S-16e: the certificate itself is imported, never set as a secret. The one secret the script
+    writes is the Azure API secret, named by API_SECRET_NAME, to add the public pair to it."""
     text = (Path(__file__).resolve().parent.parent / "scripts" / "renew_certificate.py").read_text()
-    assert '"certificate", "import"' in text and '"secret", "set"' not in text
+    assert '"certificate", "import"' in text
+    sets = re.findall(r'"secret", "set".*?\n.*?\)', text, re.S)
+    assert len(sets) == 1 and 'values["API_SECRET_NAME"]' in sets[0] and 'values["SECRET_NAME"]' not in sets[0]

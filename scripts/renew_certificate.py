@@ -20,6 +20,9 @@ What it does:
 Environment (all required unless said):
   PUBLIC_NAME        the name the certificate is for
   VAULT_NAME         the Key Vault
+  API_SECRET_NAME    optional: the Azure API secret in the same vault (the api layer's secret_ref, last part). When
+                     set, the public certificate chain and key are also kept in it as public.crt and public.key
+                     (S-16e, D-37), so the API can show them to Front Door. Unset leaves the API secret alone.
   SECRET_NAME        the certificate in it (the name the Front Door module is given as key_vault_certificate_name)
   ACME_EMAIL         the contact address the authority keeps
   CF_DNS_TOKEN       a Cloudflare token that may edit DNS records in the one zone, and nothing else
@@ -29,6 +32,7 @@ Environment (all required unless said):
 Exit codes: 0 done (including "nothing to do"), 1 a step failed (the line names the step), 2 bad settings.
 """
 import base64
+import json
 import os
 import re
 import shutil
@@ -54,7 +58,7 @@ class Failed(Exception):
 
 def settings(env):
     """The settings, or the name of the first one that is wrong. Never the value."""
-    values = {k: env.get(k, "") for k in ("PUBLIC_NAME", "VAULT_NAME", "SECRET_NAME", "ACME_EMAIL", "CF_DNS_TOKEN", "MODE")}
+    values = {k: env.get(k, "") for k in ("PUBLIC_NAME", "VAULT_NAME", "SECRET_NAME", "ACME_EMAIL", "CF_DNS_TOKEN", "MODE", "API_SECRET_NAME")}
     checks = {
         "PUBLIC_NAME": lambda v: NAME.match(v),
         "VAULT_NAME": lambda v: VAULT.match(v),
@@ -62,6 +66,7 @@ def settings(env):
         "ACME_EMAIL": lambda v: EMAIL.match(v),
         "CF_DNS_TOKEN": lambda v: v and not re.search(r"[\s\x00-\x1f]", v),
         "MODE": lambda v: v in ("check", "renew"),
+        "API_SECRET_NAME": lambda v: v == "" or SECRET.match(v),
     }
     for key, ok in checks.items():
         if not ok(values[key]):
@@ -150,6 +155,43 @@ def import_certificate(values, live, work):
                                "--file", str(pfx), "-o", "none", "--only-show-errors"], work)
 
 
+def pem_blocks(text, kind):
+    return re.findall(rf"-----BEGIN {kind}-----.*?-----END {kind}-----", text, re.S)
+
+
+def keep_public_pair(values, pfx, work):
+    """Keeps the PFX's chain and key in the API secret as public.crt and public.key. The secret is a JSON
+    object of files, and every other entry is written back exactly as it was. Nothing is written when the two
+    are already there, so a weekly run makes no new version. Returns "updated" or "unchanged"."""
+    run("read-chain", ["openssl", "pkcs12", "-in", str(pfx), "-nokeys", "-passin", "pass:"], work, stdout_path=work / "chain.txt")
+    run("read-key", ["openssl", "pkcs12", "-in", str(pfx), "-nocerts", "-nodes", "-passin", "pass:"], work, stdout_path=work / "key.txt")
+    chain = "\n".join(pem_blocks((work / "chain.txt").read_text(), "CERTIFICATE")) + "\n"
+    keys = [b for kind in ("PRIVATE KEY", "EC PRIVATE KEY", "RSA PRIVATE KEY") for b in pem_blocks((work / "key.txt").read_text(), kind)]
+    if len(keys) != 1 or chain.strip() == "":
+        raise Failed("read-public-pair")
+    key = keys[0] + "\n"
+    current = work / "api-secret.json"
+    run("read-api-secret", ["az", "keyvault", "secret", "show", "--vault-name", values["VAULT_NAME"], "--name", values["API_SECRET_NAME"],
+                            "--query", "value", "-o", "tsv", "--only-show-errors"], work, stdout_path=current)
+    try:
+        entries = json.loads(current.read_text() or "{}")
+    except ValueError:
+        raise Failed("read-api-secret")
+    if not isinstance(entries, dict):
+        raise Failed("read-api-secret")  # never overwrite what is not a set of files
+    if entries.get("public.crt") == chain and entries.get("public.key") == key:
+        return "unchanged"
+    entries["public.crt"], entries["public.key"] = chain, key
+    new = work / "api-secret-new.json"
+    fd = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(entries, f)
+    # The command prints the secret's value, so what it says goes to a file.
+    run("write-api-secret", ["az", "keyvault", "secret", "set", "--vault-name", values["VAULT_NAME"], "--name", values["API_SECRET_NAME"],
+                             "--file", str(new), "--encoding", "utf-8", "-o", "none", "--only-show-errors"], work)
+    return "updated"
+
+
 def main(env=None):
     env = os.environ if env is None else env
     values, bad = settings(env)
@@ -161,7 +203,10 @@ def main(env=None):
     try:
         left = days_left(values, work)
         if values["MODE"] == "renew" and left is not None and left > values["RENEW_BEFORE_DAYS"]:
-            print(f"certificate: nothing to do, days_left={left}")
+            note = ""
+            if values["API_SECRET_NAME"]:
+                note = f", api_secret={keep_public_pair(values, work / 'current.pfx', work)}"
+            print(f"certificate: nothing to do, days_left={left}{note}")
             return 0
         live = ask_authority(values, work)
         if values["MODE"] == "check":
@@ -169,7 +214,8 @@ def main(env=None):
             return 0
         import_certificate(values, live, work)
         before = "" if left is None else f", days_left_before={left}"
-        print(f"certificate: renewed and written{before}")
+        after = f", api_secret={keep_public_pair(values, work / 'new.pfx', work)}" if values["API_SECRET_NAME"] else ""
+        print(f"certificate: renewed and written{before}{after}")
         return 0
     except Failed as failure:
         print(f"::error::certificate: the step {failure.step} failed")
