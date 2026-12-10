@@ -4731,3 +4731,21 @@ tasks:
   notes: Start only when the owner confirms the gateway is removed in every environment that had one, by turning front_azure_gateway_enabled off after Front Door served the name (S-16b). Removing the module while a gateway stands would destroy it in a single apply with no gap protection.
   refs:
   - docs/runbooks/public-name.md
+- id: UI-14
+  title: Encode the posting time in the Overview and Activity reads
+  phase: P1
+  workstream: U
+  size: S
+  status: todo
+  depends_on:
+  - K-32
+  deliverables:
+  - ui
+  - tests
+  acceptance:
+  - The Overview and Activity screens send posted_from percent-encoded, so the colons and any plus sign reach the API as %3A and %2B. Shown by a test of the request the page builds.
+  - The cursor and every other query value the page sends is encoded the same way, with one helper used for all of them. Shown by a test.
+  - The accessibility check and the browser journey still pass.
+  notes: Follows K-32. The page sent the time unencoded because the API did not decode query values then. It does now.
+  refs:
+  - docs/api-design.md
