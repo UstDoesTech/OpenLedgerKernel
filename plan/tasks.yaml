@@ -201,6 +201,10 @@ decisions:
   status: decided
   proposed: Front Door Standard, and the API's network security group allows only the AzureFrontDoor.Backend service tag, with the Front Door ID header checked by the API's front rule. Private Link (Premium) is the stronger option and costs more.
   outcome: 'Decided 2026-12-10 by the owner: the proposed default. Front Door Standard. The API''s network security group allows only the AzureFrontDoor.Backend service tag, and the API''s front rule checks the Front Door ID header. Private Link on Premium is left for later if the exposure needs it.'
+- id: D-37
+  title: Which certificate the Azure API shows to Front Door
+  status: open
+  proposed: Serve the public certificate that the renewal workflow already gets for the public name from the API's listener on its own port, as well as the private authority's certificate for the cell's own peers. Front Door checks the origin's certificate against public authorities, so a private-authority certificate cannot be used.
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -4570,8 +4574,10 @@ tasks:
   status: todo
   depends_on:
   - S-16a
+  - S-16c
   decisions:
   - D-35
+  - D-37
   deliverables:
   - infra/envs/uk/api
   - infra/envs/uk/public-name
@@ -4581,7 +4587,7 @@ tasks:
   - The api layer uses the Front Door module for the Azure cell and the public-name layer reads its address from the layer's outputs. Shown by tests of the layers.
   - The runbook says how to turn the new front on, how to check the group it used, and how to remove the Application Gateway after Front Door is serving, with no gap in the name's answers.
   - docs/design.md lists the Azure front as protected.
-  notes: A person applies each step through the credentialed workflow. No agent applies it.
+  notes: A person applies each step through the credentialed workflow. No agent applies it. D-37 is open, so the origin certificate is built behind an interface with the proposed default until the owner decides. Front Door has no fixed address, so the public name uses a CNAME to the endpoint name, and the API machine needs a public address that only the Front Door service tag can reach.
   refs:
   - docs/runbooks/public-name.md
 - id: S-17
@@ -4605,3 +4611,27 @@ tasks:
   notes: The owner has decided Europe is a live environment on the live modules. Europe has no AWS Lakebase layers, because Lakebase is not offered in the Europe geography's AWS region. Changing tests and credentialed-workflow secrets needs a person's review, so the pull request is labelled needs-human.
   refs:
   - infra/envs/README.md
+- id: S-16c
+  title: The renewal workflow imports the Azure certificate as a Key Vault certificate
+  phase: P1
+  workstream: S
+  size: S
+  status: todo
+  depends_on:
+  - S-16a
+  decisions:
+  - D-31
+  - D-35
+  deliverables:
+  - .github/workflows/renew-certificate.yml
+  - docs/credentialed-workflows.md
+  - docs/runbooks/public-name.md
+  - tests
+  acceptance:
+  - The workflow imports the renewed PFX into the Key Vault as a certificate, so each renewal is a new version of one certificate that Front Door reads. It no longer writes a secret. Shown by tests of the workflow and its script.
+  - Neither the certificate nor its key is ever in a log, an output, a variable or state, and the identity may import certificates in the one vault and nothing else. Shown by tests.
+  - The runbook says what changed and how to check the new version.
+  notes: Front Door reads Key Vault certificates, not secrets, and the Application Gateway read a secret. This is a credentialed workflow, so a person reviews it and approves its environment before it runs.
+  refs:
+  - docs/credentialed-workflows.md
+  - docs/runbooks/public-name.md
