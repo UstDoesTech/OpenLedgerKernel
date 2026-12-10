@@ -71,16 +71,10 @@ def test_provider_pins_exist_for_all_three_clouds_databricks_and_cloudflare():
 
 
 def test_every_module_uses_the_pinned_provider_versions():
-    # The frozen layer and the Europe layers built from it are destroy-only and keep the versions they were
-    # built with, so they are held to infra/frozen-europe/providers.json. Everything else is held to
-    # infra/providers.json.
-    frozen = [INFRA / "frozen-europe", INFRA / "envs" / "europe"]
-    groups = [(INFRA / "providers.json", INFRA, frozen), (INFRA / "frozen-europe" / "providers.json", None, [])]
+    pins = json.loads((INFRA / "providers.json").read_text())
     for tf in INFRA.rglob("*.tf"):
         if ".terraform" in tf.parts:
             continue
-        is_frozen = any(f in tf.parents for f in frozen)
-        pins = json.loads((groups[1][0] if is_frozen else groups[0][0]).read_text())
         text = code(tf)
         for name, pin in pins.items():
             for block in re.finditer(rf"\b{name}\s*=\s*\{{([^}}]*)\}}", text):

@@ -11,6 +11,7 @@ on:
       - "images/**"
       - "deploy/**"
       - "crates/**"
+      - "ui/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
@@ -26,6 +27,7 @@ on:
       - "images/**"
       - "deploy/**"
       - "crates/**"
+      - "ui/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
@@ -47,6 +49,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build the image
         run: docker build -f images/postgres/Dockerfile -t ledger-postgres:ci .
+      - name: Build the API image, for the check that its Postgres link is post-quantum
+        run: docker build -f images/api/Dockerfile -t ledger-api:ci .
       - name: Scan the image for secrets
         run: |
           docker save ledger-postgres:ci -o "$RUNNER_TEMP/image.tar"
@@ -62,7 +66,7 @@ jobs:
           key: cargo-image-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: cargo-image-${{ runner.os }}-
       - name: Three containers
-        run: LEDGER_IMAGE=ledger-postgres:ci cargo test -p node-agent --test containers -- --ignored --nocapture
+        run: LEDGER_IMAGE=ledger-postgres:ci LEDGER_API_IMAGE=ledger-api:ci cargo test -p node-agent --test containers -- --ignored --nocapture
       - name: Render and validate the Kubernetes manifests
         run: |
           python3 -m venv "$RUNNER_TEMP/venv"

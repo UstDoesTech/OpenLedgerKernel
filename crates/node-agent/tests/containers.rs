@@ -2,16 +2,25 @@
 //! images/postgres/Dockerfile, so it is ignored by default. CI runs it in the `image` workflow:
 //!
 //!     docker build -f images/postgres/Dockerfile -t ledger-postgres:ci .
-//!     LEDGER_IMAGE=ledger-postgres:ci cargo test -p node-agent --test containers -- --ignored --nocapture
+//!     docker build -f images/api/Dockerfile -t ledger-api:ci .
+//!     LEDGER_IMAGE=ledger-postgres:ci LEDGER_API_IMAGE=ledger-api:ci cargo test -p node-agent --test containers -- --ignored --nocapture
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use node_agent::store::FileStore;
 
 const SECRET_ID: &str = "arn:test:cell/administrator";
 const API_SECRET_ID: &str = "arn:test:cell/api";
+
+/// The API image, built for this run: `docker build -f images/api/Dockerfile -t ledger-api:ci .`
+fn api_image() -> String {
+    std::env::var("LEDGER_API_IMAGE").expect(
+        "set LEDGER_API_IMAGE to the API image (docker build -f images/api/Dockerfile -t ledger-api:ci .)",
+    )
+}
 
 fn image() -> String {
     std::env::var("LEDGER_IMAGE").unwrap_or_else(|_| "ledger-postgres:ci".to_string())
@@ -488,6 +497,92 @@ fn three_containers_commit_with_a_quorum_and_keep_their_data() {
     assert_eq!(
         run.query("n1", &password, "show ssl_groups"),
         "X25519MLKEM768:X25519"
+    );
+
+    // ---- the API image's own OpenSSL is a client of this node (D-34, S-14) ----
+    // The API reaches its database through the system's OpenSSL (native-tls), so what the API image's
+    // libssl negotiates is what the API's own connection negotiates. The image has no `openssl`
+    // command, so a throwaway layer adds the one that matches its library. The check that the library
+    // version is unchanged shows that layer did not move the library under test.
+    let api = api_image();
+    let api_links = docker_ok(&[
+        "run",
+        "--rm",
+        "--entrypoint",
+        "ldd",
+        &api,
+        "/usr/local/bin/ledger-api",
+    ]);
+    assert!(
+        api_links.contains("libssl.so.3") && !api_links.contains("not found"),
+        "the API binary uses the image's own OpenSSL: {api_links}"
+    );
+    let libssl = |image: &str| {
+        docker_ok(&[
+            "run",
+            "--rm",
+            "--entrypoint",
+            "dpkg-query",
+            image,
+            "-W",
+            "-f",
+            "${Version}",
+            "libssl3t64",
+        ])
+    };
+    let probe = format!("{}-api-probe", run.id);
+    let mut build = Command::new("docker")
+        .args(["build", "-q", "-t", &probe, "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("docker build");
+    build
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(
+            format!(
+                "FROM {api}\nUSER root\nRUN apt-get update \\\n && apt-get install -y --no-install-recommends openssl \\\n && rm -rf /var/lib/apt/lists/*\nUSER 10001\n"
+            )
+            .as_bytes(),
+        )
+        .expect("write the Dockerfile");
+    let built = build.wait_with_output().expect("docker build output");
+    assert!(
+        built.status.success(),
+        "building the probe layer failed: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    assert_eq!(
+        libssl(&probe),
+        libssl(&api),
+        "the probe layer must not change the library under test"
+    );
+    let from_api = docker(&[
+        "run",
+        "--rm",
+        "--network",
+        &run.network(),
+        "--entrypoint",
+        "sh",
+        &probe,
+        "-c",
+        &format!(
+            "openssl version; echo | openssl s_client -starttls postgres -connect {}:5432 -groups X25519MLKEM768 2>&1",
+            run.container("n1")
+        ),
+    ]);
+    docker(&["rmi", "-f", &probe]);
+    let from_api = String::from_utf8_lossy(&from_api.stdout).to_string();
+    assert!(
+        from_api.starts_with("OpenSSL 3.5") || from_api.starts_with("OpenSSL 3.6"),
+        "the API image's OpenSSL is 3.5 or later: {from_api}"
+    );
+    assert!(
+        from_api.contains("Negotiated TLS1.3 group: X25519MLKEM768"),
+        "offering only X25519MLKEM768 from the API image, the node should use it: {from_api}"
     );
     assert_eq!(
         run.query("n1", &password, "select count(*) from pg_replication_slots"),

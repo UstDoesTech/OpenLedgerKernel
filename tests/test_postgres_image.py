@@ -80,3 +80,12 @@ def test_the_agent_trusts_the_system_certificates_and_bundles_none():
 
 def test_the_image_carries_a_bundle_of_trusted_certificates_for_the_secret_stores():
     assert "COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt" in code(DOCKERFILE)
+
+
+def test_the_workflow_builds_the_api_image_and_checks_its_link_to_a_node_is_post_quantum():
+    text = code(WORKFLOW)
+    assert "docker build -f images/api/Dockerfile -t ledger-api:ci ." in text
+    assert "LEDGER_API_IMAGE=ledger-api:ci" in text, "the container test needs the API image (S-14)"
+    test = code(ROOT / "crates" / "node-agent" / "tests" / "containers.rs")
+    assert "Negotiated TLS1.3 group: X25519MLKEM768" in test
+    assert "api_image()" in test and "libssl3t64" in test
