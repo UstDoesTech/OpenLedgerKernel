@@ -97,6 +97,12 @@ variable "trusted_proxy_cidrs" {
   default     = []
 }
 
+variable "public_certificate" {
+  description = "True when the secret holds public.crt and public.key for the public listener (S-16d, D-37). Azure Front Door checks the origin's certificate against public authorities, so the front's origin needs one."
+  type        = bool
+  default     = false
+}
+
 variable "migrate_database" {
   description = "Run `ledger-api migrate` once before the API starts (K-25). Off by default."
   type        = bool

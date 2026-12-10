@@ -36,6 +36,11 @@
 //!                          accounts homed there
 //!   LEDGER_TLS_CERT_FILE, LEDGER_TLS_KEY_FILE   this cell's certificate chain and key, in PEM
 //!   LEDGER_TLS_CA_FILE     the authority that signs every cell's certificate, in PEM
+//!   LEDGER_PUBLIC_TLS_CERT_FILE, LEDGER_PUBLIC_TLS_KEY_FILE   optional: a certificate chain and key of
+//!                          their own for the public listener, in PEM, such as one for the public name
+//!                          from a public authority. Both or neither. The internal listener keeps the
+//!                          cell's own pair above, and when these are not set the public listener
+//!                          shows the cell's pair as before
 //!
 //! A listener on any address but loopback needs TLS, and the internal listener needs mutual TLS:
 //! the service refuses to start otherwise. It also refuses to start if the retired
@@ -275,13 +280,15 @@ async fn run() -> Result<(), String> {
         ca: std::env::var("LEDGER_TLS_CA_FILE").ok(),
     };
     let have_pair = files.cert.is_some() && files.key.is_some();
+    let public_files = tls::PublicFiles::from_env().map_err(|e| e.to_string())?;
+    let have_public = have_pair || public_files.is_some();
     let public_addr: std::net::SocketAddr = listen
         .parse()
         .map_err(|_| "LEDGER_LISTEN: not an address and port".to_owned())?;
-    tls::check_bind(&public_addr, have_pair, "LEDGER_LISTEN")?;
-    let public_tls = if have_pair {
+    tls::check_bind(&public_addr, have_public, "LEDGER_LISTEN")?;
+    let public_tls = if have_public {
         Some(Reloadable::from_arc(
-            tls::server_config(&files).map_err(|e| e.to_string())?,
+            tls::public_server_config(&files, public_files.as_ref()).map_err(|e| e.to_string())?,
         ))
     } else {
         None
@@ -444,11 +451,13 @@ async fn run() -> Result<(), String> {
             }
         });
     }
-    if have_pair {
+    if have_public {
         let mut from: Vec<_> = [
             path("LEDGER_TLS_CERT_FILE"),
             path("LEDGER_TLS_KEY_FILE"),
             path("LEDGER_TLS_CA_FILE"),
+            path("LEDGER_PUBLIC_TLS_CERT_FILE"),
+            path("LEDGER_PUBLIC_TLS_KEY_FILE"),
         ]
         .into_iter()
         .flatten()
@@ -464,10 +473,11 @@ async fn run() -> Result<(), String> {
             from.push(c);
         }
         let files = files.clone();
+        let public_files = public_files.clone();
         reload::spawn_watch("certificates", from, reload_every, move || {
             // Everything is built first and swapped only if all of it is usable, so a certificate
             // that does not match its key, or a half-written set, changes nothing.
-            let Ok(public_new) = tls::server_config(&files) else {
+            let Ok(public_new) = tls::public_server_config(&files, public_files.as_ref()) else {
                 return false;
             };
             let internal_new = if internal_handle.is_some() {

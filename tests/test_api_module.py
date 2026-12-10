@@ -169,8 +169,11 @@ def test_every_file_the_environment_names_is_in_the_secret():
     named = set(re.findall(r'\$\{local\.secrets_dir\}/([\w.-]+)"', text))
     # db-oauth.json is in a second secret, which only a Lakebase cell has (K-24bd). It must not be an optional entry
     # of the API secret: reading that secret removes an optional file the secret does not hold.
-    assert named == files | optional | {"db-oauth.json"}
+    # public.crt and public.key are required only when the switch public_certificate is on (S-16d), so they are
+    # in a list of their own and not in either of these.
+    assert named == files | optional | {"db-oauth.json", "public.crt", "public.key"}
     assert "db-oauth.json" not in files | optional
+    assert not {"public.crt", "public.key"} & (files | optional)
     assert not files & optional
 
 
