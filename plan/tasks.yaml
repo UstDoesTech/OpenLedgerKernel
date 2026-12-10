@@ -191,6 +191,16 @@ decisions:
   status: decided
   proposed: Hybrid ML-KEM key exchange on every link, through aws-lc-rs for the Rust TLS stack and OpenSSL 3.5 for Postgres.
   outcome: 'Decided 2026-12-09 by the owner. Key exchange first: every link the kernel controls offers the hybrid X25519MLKEM768 group and prefers it, so recorded traffic cannot be decrypted later. The Rust TLS stack (API listener, peer calls, etcd) moves from the ring provider to aws-lc-rs, and the licence policy in deny.toml is widened for aws-lc only, as a change a person reviews. The Postgres node image moves to PostgreSQL 18 on Debian 13, whose OpenSSL 3.5 offers ML-KEM, and sets ssl_groups. Signatures stay classical for now: the private PKI moves to ML-DSA in a later task, once the Rust and Postgres stacks can verify it. A link to a peer that offers no ML-KEM still works, because a hybrid is never weaker than its classical half, but each link says which group it used.'
+- id: D-35
+  title: Which Azure front gives clients a post-quantum key exchange
+  status: decided
+  proposed: Keep the Application Gateway and accept classical key exchange until Azure adds a hybrid group to it.
+  outcome: 'Decided 2026-12-10 by the owner: replace the Azure front. Azure Application Gateway has no hybrid key exchange group in any TLS policy, and Azure Front Door has one (a TLS key exchange policy, generally available November 2026). The Azure cell''s public front becomes Front Door, with the key exchange policy set to offer X25519MLKEM768 and keep a classical group for clients that cannot use it. The certificate still comes from the Key Vault secret that the renewal workflow fills (D-31). The hybrid group protects the client-to-Front Door link only, because Front Door opens its own connection to the API. The Application Gateway is removed once Front Door is serving.'
+- id: D-36
+  title: How the Azure API accepts traffic only from Front Door
+  status: decided
+  proposed: Front Door Standard, and the API's network security group allows only the AzureFrontDoor.Backend service tag, with the Front Door ID header checked by the API's front rule. Private Link (Premium) is the stronger option and costs more.
+  outcome: 'Decided 2026-12-10 by the owner: the proposed default. Front Door Standard. The API''s network security group allows only the AzureFrontDoor.Backend service tag, and the API''s front rule checks the Front Door ID header. Private Link on Premium is left for later if the exposure needs it.'
 tasks:
 - id: F-01
   title: Rust workspace and CI
@@ -4530,3 +4540,47 @@ tasks:
   notes: google_compute_ssl_policy gains post_quantum_key_exchange in provider 7.34. Every Google module pins ~> 6.0 today, and 7.x has breaking changes, so the move is its own pull request that a person reviews. Nothing is applied by an agent. Until then the Google front relies on Google having enabled the setting by default in October 2026.
   refs:
   - docs/design.md
+- id: S-16a
+  title: An Azure Front Door module with a post-quantum key exchange policy
+  phase: P1
+  workstream: S
+  size: M
+  status: todo
+  depends_on:
+  - S-12
+  decisions:
+  - D-35
+  - D-36
+  deliverables:
+  - infra/modules/api-front-azure-door
+  - tests
+  acceptance:
+  - A module makes a Front Door profile, endpoint, custom domain reading the certificate from the Key Vault secret, origin group and route for the Azure cell's API, behind an allow-list and a rate limit for each address, with HTTPS only. Shown by tests of the module.
+  - The domain's TLS key exchange policy offers X25519MLKEM768 and a classical group, and TLS 1.2 is the floor. Shown by a test of the module.
+  - It is off until a person sets a name, like the other fronts. Nothing is applied.
+  notes: The azurerm provider may not expose the key exchange policy yet, so the policy can need the azapi provider, which is a new dependency a person reviews. D-36 is decided, so the origin lock-down is the service tag plus the Front Door ID header check.
+  refs:
+  - docs/design.md
+  - docs/infrastructure.md
+- id: S-16b
+  title: Switch the Azure cell's public address to Front Door and remove the Application Gateway
+  phase: P1
+  workstream: S
+  size: M
+  status: todo
+  depends_on:
+  - S-16a
+  decisions:
+  - D-35
+  deliverables:
+  - infra/envs/uk/api
+  - infra/envs/uk/public-name
+  - docs/runbooks
+  - docs/design.md
+  acceptance:
+  - The api layer uses the Front Door module for the Azure cell and the public-name layer reads its address from the layer's outputs. Shown by tests of the layers.
+  - The runbook says how to turn the new front on, how to check the group it used, and how to remove the Application Gateway after Front Door is serving, with no gap in the name's answers.
+  - docs/design.md lists the Azure front as protected.
+  notes: A person applies each step through the credentialed workflow. No agent applies it.
+  refs:
+  - docs/runbooks/public-name.md
