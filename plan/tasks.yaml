@@ -4616,7 +4616,7 @@ tasks:
   phase: P1
   workstream: S
   size: S
-  status: todo
+  status: in_progress
   depends_on:
   - S-16a
   decisions:
