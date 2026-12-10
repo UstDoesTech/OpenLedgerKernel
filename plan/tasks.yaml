@@ -4490,3 +4490,43 @@ tasks:
   notes: Blocked on the ecosystem, not on a person. Public certificates cannot be ML-DSA yet, so only the private PKI is in scope.
   refs:
   - docs/design.md
+- id: S-14
+  title: Prove the API image's own Postgres link uses ML-KEM
+  phase: P1
+  workstream: S
+  size: S
+  status: todo
+  depends_on:
+  - S-11
+  decisions:
+  - D-34
+  deliverables:
+  - tests
+  - .github/workflows/rust.yml
+  acceptance:
+  - CI builds the API image and, from inside it, connects to a node built from the node image with only X25519MLKEM768 offered, and the test checks that the group used was X25519MLKEM768.
+  - This closes the third acceptance line of S-11, and S-11 is set to done in the same pull request.
+  notes: Editing a workflow needs a person's review, so the pull request is labelled needs-human. S-11 was merged with this line open, because the node side was proven and the API side was not.
+  refs:
+  - docs/design.md
+- id: S-15
+  title: Move the Google provider to 7.34 or later and set post-quantum key exchange on the front
+  phase: P1
+  workstream: S
+  size: M
+  status: todo
+  depends_on:
+  - S-12
+  decisions:
+  - D-34
+  deliverables:
+  - infra/modules
+  - infra/envs
+  - tests
+  acceptance:
+  - Every Google module takes provider 7.34 or later, and the tests that pin 6.x are changed to match.
+  - The front's SSL policy sets post_quantum_key_exchange to ENABLED, and a test of the module checks it.
+  - Nothing is applied. A person reviews the plan and applies it through the credentialed workflow.
+  notes: google_compute_ssl_policy gains post_quantum_key_exchange in provider 7.34. Every Google module pins ~> 6.0 today, and 7.x has breaking changes, so the move is its own pull request that a person reviews. Nothing is applied by an agent. Until then the Google front relies on Google having enabled the setting by default in October 2026.
+  refs:
+  - docs/design.md
