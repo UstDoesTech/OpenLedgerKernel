@@ -4585,10 +4585,10 @@ tasks:
   refs:
   - docs/runbooks/public-name.md
 - id: S-17
-  title: Remove the Europe environment's remnants
+  title: Rewire the Europe layers to the live modules
   phase: P1
   workstream: S
-  size: S
+  size: M
   status: todo
   depends_on:
   - S-15
@@ -4598,8 +4598,11 @@ tasks:
   - tests
   - docs
   acceptance:
-  - infra/envs/europe and infra/frozen-europe are removed, with the tests, workflow layer lists and documents that name them, and nothing else in the repository refers to them.
-  - Every remaining test passes, and no test is skipped or loosened except those that only checked the removed directories.
-  notes: The owner has said the Europe environment no longer exists. The frozen directory was kept only to destroy it. Deleting tests, even ones that only checked the removed code, needs a person's review, so the pull request is labelled needs-human.
+  - Every layer in infra/envs/europe takes its modules from infra/modules and not from infra/frozen-europe, with the inputs each live module now expects. Shown by tests of the layers, and by tofu validate in CI.
+  - The live modules and the regions module serve the Europe layers without a Europe-only copy. Where a live module cannot, the difference is listed in the pull request for a person to decide, and is not copied back.
+  - Nothing in the repository refers to infra/frozen-europe, and it is removed, with the tests and documents that only described it. Every other test passes, and none is skipped or loosened.
+  - Nothing is applied. A person reads the plan for each layer before applying it.
+  notes: The owner has decided the Europe layers use the live modules. The frozen modules differ from the live ones (rotation-identity and api-front-aws, for example), so inputs may change. Deleting tests and documents that only checked the frozen copy needs a person's review, so the pull request is labelled needs-human.
   refs:
-  - docs/infrastructure.md
+  - infra/envs/README.md
+  - docs/runbooks/tearing-down-europe.md
