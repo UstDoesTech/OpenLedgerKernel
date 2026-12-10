@@ -269,7 +269,8 @@ def test_the_applier_azure_role_is_custom_and_has_no_wildcard_or_data_action():
         assert a.startswith(("Microsoft.ManagedIdentity/", "Microsoft.Resources/subscriptions/resourceGroups/", "Microsoft.Authorization/roleAssignments/")), a
     assert not any("roleDefinitions" in a or "elevateAccess" in a or "policyAssignments" in a for a in azure["actions"])
     # The roles the identity can be given are the ones the permissions file lists, and no others.
-    listed = set(PERMISSIONS["azure"]["vault_roles"])
+    # Plus the one role only the certificate renewal identity holds, to import a certificate (S-16c).
+    listed = set(PERMISSIONS["azure"]["vault_roles"]) | {"Key Vault Certificates Officer"}
     assert set(azure["assignable_roles"]) == listed
 
 

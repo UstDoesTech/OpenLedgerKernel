@@ -29,7 +29,7 @@ resource "azurerm_federated_identity_credential" "github" {
 }
 
 resource "azurerm_role_assignment" "vault" {
-  for_each = toset(local.azure.vault_roles)
+  for_each = toset(concat(local.azure.vault_roles, var.extra_vault_roles))
 
   scope                            = var.vault_id
   role_definition_name             = each.value

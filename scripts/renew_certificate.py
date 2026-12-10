@@ -1,24 +1,26 @@
 #!/usr/bin/env python3
-"""Issue or renew the public certificate for the Azure front and write it to its Key Vault secret (I-06c, D-31).
+"""Issue or renew the public certificate for the Azure front and import it into its Key Vault certificate (I-06c, D-31, S-16c).
 
 Run by the renew-certificate workflow. The repository is public, so this prints one line of counts and nothing
 else: never the name, the vault, the secret, an address, the token, a certificate or a key. Everything the
 tools say stays in files under one private directory that is removed at the end, even on failure.
 
 What it does:
-  1. Reads the secret now in the vault and finds how many days its certificate has left. A secret that holds
-     the placeholder, or anything that is not a certificate, counts as no certificate.
+  1. Finds out whether the vault holds the certificate, and if it does, reads it and finds how many days it
+     has left. A certificate that is not there, or whose value is not a certificate, counts as none. Front
+     Door reads Key Vault certificates, and a certificate's value is also kept as a secret of the same name,
+     so the script reads it through that secret.
   2. In `renew` mode, stops there if the certificate has more than RENEW_BEFORE_DAYS days left.
   3. Asks the certificate authority for a certificate with certbot, proving the name with a DNS record at
      Cloudflare. In `check` mode it uses the authority's staging service with --dry-run, so it proves the whole
      path and saves and writes nothing. In `renew` mode it uses the production service.
-  4. In `renew` mode, makes a PFX with no password, in base 64, and writes it as a new version of the secret.
-     The gateway reads the new version by itself.
+  4. In `renew` mode, makes a PFX with no password and imports it as a new version of the certificate.
+     Front Door reads the new version by itself.
 
 Environment (all required unless said):
   PUBLIC_NAME        the name the certificate is for
   VAULT_NAME         the Key Vault
-  SECRET_NAME        the secret in it (the api layer's front_azure output)
+  SECRET_NAME        the certificate in it (the name the Front Door module is given as key_vault_certificate_name)
   ACME_EMAIL         the contact address the authority keeps
   CF_DNS_TOKEN       a Cloudflare token that may edit DNS records in the one zone, and nothing else
   MODE               check or renew
@@ -36,7 +38,6 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-PLACEHOLDER = "e30="  # what OpenTofu puts in the secret: "{}" in base 64
 NAME = re.compile(r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 VAULT = re.compile(r"^[A-Za-z][A-Za-z0-9-]{1,22}[A-Za-z0-9]$")
 SECRET = re.compile(r"^[A-Za-z0-9-]{1,127}$")
@@ -90,6 +91,11 @@ def run(step, args, work, stdin_path=None, stdout_path=None):
 
 def days_left(values, work):
     """Days until the certificate now in the secret ends, or None if it holds none."""
+    listed = work / "listed.txt"
+    run("find-certificate", ["az", "keyvault", "secret", "list", "--vault-name", values["VAULT_NAME"],
+                             "--query", f"[?name=='{values['SECRET_NAME']}'].name", "-o", "tsv", "--only-show-errors"], work, stdout_path=listed)
+    if not listed.read_text().strip():
+        return None  # nothing is there yet, so the first one is made
     out = work / "current.b64"
     try:
         run("read-secret", ["az", "keyvault", "secret", "show", "--vault-name", values["VAULT_NAME"], "--name", values["SECRET_NAME"],
@@ -97,7 +103,7 @@ def days_left(values, work):
     except Failed:
         raise Failed("read-secret")
     text = out.read_text().strip()
-    if not text or text == PLACEHOLDER:
+    if not text:
         return None
     try:
         pfx = work / "current.pfx"
@@ -135,17 +141,13 @@ def ask_authority(values, work):
     return work / "config" / "live" / values["PUBLIC_NAME"]
 
 
-def write_secret(values, live, work):
+def import_certificate(values, live, work):
     pfx = work / "new.pfx"
     run("make-pfx", ["openssl", "pkcs12", "-export", "-inkey", str(live / "privkey.pem"), "-in", str(live / "fullchain.pem"),
                      "-out", str(pfx), "-passout", "pass:"], work)
-    encoded = work / "new.b64"
-    fd = os.open(encoded, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(base64.b64encode(pfx.read_bytes()).decode("ascii"))
-    # The command prints the secret's value, so what it says goes to a file.
-    run("write-secret", ["az", "keyvault", "secret", "set", "--vault-name", values["VAULT_NAME"], "--name", values["SECRET_NAME"],
-                         "--file", str(encoded), "--encoding", "ascii", "--content-type", "application/x-pkcs12", "-o", "none", "--only-show-errors"], work)
+    # The command prints the certificate's details, so what it says goes to a file, and -o none keeps it short.
+    run("import-certificate", ["az", "keyvault", "certificate", "import", "--vault-name", values["VAULT_NAME"], "--name", values["SECRET_NAME"],
+                               "--file", str(pfx), "-o", "none", "--only-show-errors"], work)
 
 
 def main(env=None):
@@ -165,7 +167,7 @@ def main(env=None):
         if values["MODE"] == "check":
             print("certificate: check passed, nothing was saved or written")
             return 0
-        write_secret(values, live, work)
+        import_certificate(values, live, work)
         before = "" if left is None else f", days_left_before={left}"
         print(f"certificate: renewed and written{before}")
         return 0
