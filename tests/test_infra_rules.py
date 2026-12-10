@@ -71,17 +71,21 @@ def test_provider_pins_exist_for_all_three_clouds_databricks_and_cloudflare():
 
 
 def test_every_module_uses_the_pinned_provider_versions():
-    pins = json.loads((INFRA / "providers.json").read_text())
-    for tf in INFRA.rglob("*.tf"):
-        if ".terraform" in tf.parts:
-            continue
-        text = code(tf)
-        for name, pin in pins.items():
-            for block in re.finditer(rf"\b{name}\s*=\s*\{{([^}}]*)\}}", text):
-                body = block.group(1)
-                # tofu fmt pads the equals signs when a block also holds configuration_aliases.
-                assert re.search(rf'source\s*=\s*"{re.escape(pin["source"])}"', body), f"{tf}: {name} source"
-                assert pin["version"] in body, f"{tf}: {name} must use version {pin['version']}"
+    # The frozen layer is destroy-only and keeps the versions it was built with, so it is held to its own
+    # providers.json. Everything else is held to infra/providers.json.
+    frozen = INFRA / "frozen-europe"
+    for root in (INFRA, frozen):
+        pins = json.loads((root / "providers.json").read_text())
+        for tf in root.rglob("*.tf"):
+            if ".terraform" in tf.parts or (root == INFRA and frozen in tf.parents):
+                continue
+            text = code(tf)
+            for name, pin in pins.items():
+                for block in re.finditer(rf"\b{name}\s*=\s*\{{([^}}]*)\}}", text):
+                    body = block.group(1)
+                    # tofu fmt pads the equals signs when a block also holds configuration_aliases.
+                    assert re.search(rf'source\s*=\s*"{re.escape(pin["source"])}"', body), f"{tf}: {name} source"
+                    assert pin["version"] in body, f"{tf}: {name} must use version {pin['version']}"
 
 
 def test_modules_take_regions_from_the_regions_module_not_by_hand():

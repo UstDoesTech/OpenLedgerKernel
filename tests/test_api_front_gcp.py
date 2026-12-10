@@ -50,8 +50,8 @@ def test_it_takes_https_on_443_only_with_a_current_tls_floor():
     assert not re.search(r"\b80\b", MAIN)
     assert "google_compute_target_http_proxy" not in MAIN
     policy = resource(MAIN, "google_compute_ssl_policy", "this")
-    assert 'min_tls_version = "TLS_1_2"' in policy
-    assert 'profile         = "MODERN"' in policy
+    assert 'min_tls_version           = "TLS_1_2"' in policy
+    assert 'profile                   = "MODERN"' in policy
 
 
 def test_the_certificate_is_google_managed_for_the_given_name_and_proved_by_a_dns_record():
