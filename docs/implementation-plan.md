@@ -782,6 +782,6 @@ flowchart LR
 | **S-16b** Switch the Azure cell's public address to Front Door and remove the Application Gateway | Security and compliance | S-16a, S-16c, S-16d, S-16e | D-35, D-37 | M | Agent | To do |
 | **S-17** Make Europe a live environment on the live modules | Security and compliance | S-15 | None | M | Agent | Done |
 | **S-16c** The renewal workflow imports the Azure certificate as a Key Vault certificate | Security and compliance | S-16a | D-31, D-35 | S | Agent | Done |
-| **S-16d** The API's public listener can serve its own certificate | Security and compliance | None | D-37 | S | Agent | To do |
+| **S-16d** The API's public listener can serve its own certificate | Security and compliance | None | D-37 | S | Agent | In progress |
 | **S-16e** The renewal workflow also writes the public certificate pair into the Azure API secret | Security and compliance | S-16c, S-16d | D-37 | S | Agent | To do |
 <!-- /generated:phase-P1 -->
