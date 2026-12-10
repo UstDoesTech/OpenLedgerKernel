@@ -4579,6 +4579,7 @@ tasks:
   - S-16c
   - S-16d
   - S-16e
+  - S-16f
   decisions:
   - D-35
   - D-37
@@ -4685,3 +4686,25 @@ tasks:
   refs:
   - docs/credentialed-workflows.md
   - docs/runbooks/public-name.md
+- id: S-16f
+  title: The API checks the Front Door id on its public listener
+  phase: P1
+  workstream: S
+  size: S
+  status: todo
+  depends_on: []
+  decisions:
+  - D-36
+  deliverables:
+  - crates/api
+  - infra/modules/api-boot
+  - infra/modules/api/azure
+  - docs/api-design.md
+  - tests
+  acceptance:
+  - When LEDGER_FRONT_DOOR_ID is set, every request on the public listener must carry an X-Azure-FDID header equal to it, compared in constant time, and any other request is refused before it reaches a route, including health checks. The internal listener is not affected. When it is not set, nothing changes. Shown by tests.
+  - The refusal and the logs never print the expected or the received id. Shown by a test.
+  - The boot module passes the setting when it is given an id, and the Azure API module passes one through. Shown by tests.
+  notes: Found in S-16b. The network rule for Front Door uses the AzureFrontDoor.Backend service tag, which every Front Door customer shares, so without this check another customer's Front Door could reach the API and skip the firewall policy. D-36 says the header is checked, and nothing checks it yet.
+  refs:
+  - docs/api-design.md
