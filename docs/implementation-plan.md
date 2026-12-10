@@ -792,5 +792,5 @@ flowchart LR
 | **S-16e** The renewal workflow also writes the public certificate pair into the Azure API secret | Security and compliance | S-16c, S-16d | D-37 | S | Agent | Done |
 | **S-16f** The API checks the Front Door id on its public listener | Security and compliance | None | D-36 | S | Agent | Done |
 | **S-16g** Delete the Application Gateway module once no environment keeps one | Security and compliance | S-16b | D-35 | S | Agent | Done |
-| **UI-14** Encode the posting time in the Overview and Activity reads | Basic UI | K-32 | None | S | Agent | To do |
+| **UI-14** Encode the posting time in the Overview and Activity reads | Basic UI | K-32 | None | S | Agent | In progress |
 <!-- /generated:phase-P1 -->
