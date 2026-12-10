@@ -83,12 +83,3 @@ output "front_azure_door" {
     firewall_policy_attached = module.front_azure_door[0].firewall_policy_attached
   }
 }
-
-output "front_azure" {
-  description = "The old Azure Application Gateway: the name of the secret its certificate goes in and its public address once it exists. Null when it is not kept (front_azure_gateway_enabled). No account identifier is in it."
-  value = length(module.front_azure) == 0 ? null : {
-    certificate_secret_name  = module.front_azure[0].certificate_secret_name
-    address                  = module.front_azure[0].address
-    firewall_policy_attached = module.front_azure[0].firewall_policy_attached
-  }
-}

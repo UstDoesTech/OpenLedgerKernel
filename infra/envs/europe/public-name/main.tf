@@ -39,18 +39,14 @@ locals {
   # turns it on and its address is empty until its certificate is validated, and neither makes a target.
   front       = try(local.outputs.front, null)
   front_gcp   = try(local.outputs.front_gcp, null)
-  front_azure = try(local.outputs.front_azure, null)
 
-  # Azure Front Door has no fixed address, so the pool points at its endpoint name. While the old gateway
-  # still stands the name keeps answering with it until Front Door has an endpoint, so the answers have no gap.
+  # Azure Front Door has no fixed address, so the pool points at its endpoint name.
   front_azure_door = try(local.outputs.front_azure_door, null)
-  azure_door       = local.front_azure_door == null ? "" : local.front_azure_door.address
-  azure_gateway    = local.front_azure == null ? "" : local.front_azure.address
 
   from_api = {
     "aws"   = local.front == null ? "" : local.front.load_balancer_dns_name
     "gcp"   = local.front_gcp == null ? "" : local.front_gcp.address
-    "azure" = local.azure_door != "" ? local.azure_door : local.azure_gateway
+    "azure" = local.front_azure_door == null ? "" : local.front_azure_door.address
   }
 
   # The cells that have a public address, and any a person adds.
