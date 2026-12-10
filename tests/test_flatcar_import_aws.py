@@ -72,8 +72,7 @@ def test_each_aws_layer_uses_the_ami_this_account_imported_and_not_one_from_anot
 
 
 def test_no_file_still_trusts_the_flatcar_projects_account():
-    # The frozen copy that tears down the old Europe estate keeps the code as it was, with the public image.
-    frozen = (ROOT / "infra" / "envs" / "europe", ROOT / "infra" / "frozen-europe")
+    frozen = ()  # no layer is exempt: Europe is a live environment with the same layers and modules
     for path in list((ROOT / "infra").rglob("*.tf")) + list((ROOT / ".github").rglob("*.yml")):
         if any(f in path.parents for f in frozen):
             continue

@@ -138,8 +138,7 @@ def test_the_edge_module_makes_one_gateway_one_route_and_puts_only_the_edge_subn
 
 
 def test_no_other_module_or_layer_can_make_a_way_to_the_internet():
-    # The live module, and the frozen copy of the old one that tears down the old Europe estate.
-    allowed = {INFRA / "modules" / "edge-aws" / "main.tf", INFRA / "frozen-europe" / "modules" / "edge-aws" / "main.tf"}
+    allowed = {INFRA / "modules" / "edge-aws" / "main.tf"}
     pattern = re.compile(r'resource "(aws_internet_gateway|aws_egress_only_internet_gateway|aws_nat_gateway|aws_eip)"')
     for path in INFRA.rglob("*.tf"):
         if path in allowed or ".terraform" in path.parts:

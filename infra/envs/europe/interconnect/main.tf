@@ -7,12 +7,12 @@ locals {
 }
 
 module "regions" {
-  source = "../../../frozen-europe/modules/regions"
+  source = "../../../modules/regions"
   geo    = local.geo
 }
 
 module "address_plan" {
-  source = "../../../frozen-europe/modules/address-plan"
+  source = "../../../modules/address-plan"
   geo    = local.geo
 }
 
@@ -74,7 +74,7 @@ locals {
 }
 
 module "interconnect" {
-  source = "../../../frozen-europe/modules/interconnect"
+  source = "../../../modules/interconnect"
 
   name = local.name
 

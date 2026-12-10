@@ -6,7 +6,7 @@
 # do (docs/credentialed-workflows.md).
 locals {
   geo      = jsondecode(file("${path.module}/../deployment.json")).geo
-  identity = jsondecode(file("${path.module}/../../../frozen-europe/rotation-identity.json"))
+  identity = jsondecode(file("${path.module}/../../../rotation-identity.json"))
 
   subject_prefix = var.oidc_subject_prefix == "" ? "repo:${local.identity.repository}" : var.oidc_subject_prefix
 
@@ -15,7 +15,7 @@ locals {
 }
 
 module "regions" {
-  source = "../../../frozen-europe/modules/regions"
+  source = "../../../modules/regions"
   geo    = local.geo
 }
 
@@ -100,7 +100,7 @@ locals {
 }
 
 module "aws" {
-  source = "../../../frozen-europe/modules/rotation-identity/aws"
+  source = "../../../modules/rotation-identity/aws"
 
   name                      = local.identity.name
   environment               = local.identity.environment
@@ -108,7 +108,6 @@ module "aws" {
   authority_key_arn         = data.terraform_remote_state.authority.outputs.key_id
   authority_certificate_arn = data.terraform_remote_state.authority.outputs.certificate_secret
   api_secret_arn            = local.apis["aws"].secret_ref
-  administrator_secret_arn  = var.proving ? local.cells["aws"].secret_ref : ""
   encryption_arn            = var.encryption_arn
   state_encryption_arn      = var.state_encryption_arn
   plan_store_encryption_arn = var.plan_store_encryption_arn
@@ -122,7 +121,7 @@ module "aws" {
 }
 
 module "azure" {
-  source = "../../../frozen-europe/modules/rotation-identity/azure"
+  source = "../../../modules/rotation-identity/azure"
 
   name           = local.identity.name
   location       = module.regions.azure[0]
@@ -132,14 +131,29 @@ module "azure" {
   tags           = { ledger_environment = local.env_name }
 }
 
-module "gcp" {
-  source = "../../../frozen-europe/modules/rotation-identity/gcp"
+# The identity the renew-certificate workflow signs in as in Azure (D-31, I-06c). Made only when a person turns
+# it on. It is the same kind of identity as the rotation one, trusts only the repository's renew-certificate
+# environment, and has the same two roles on the platform vault (the vault's firewall, and secrets). It holds
+# no other right. It exists apart from the rotation identity so that neither environment can sign in as the other.
+module "azure_renewal" {
+  source = "../../../modules/rotation-identity/azure"
+  count  = var.certificate_renewal_enabled ? 1 : 0
 
-  name                    = local.identity.name
-  environment             = local.identity.environment
-  workload_identity_pool  = var.workload_identity_pool
-  api_secret_id           = local.apis["gcp"].secret_ref
-  administrator_secret_id = var.proving ? local.cells["gcp"].secret_ref : ""
-  node_secret_ids         = [for n in try(local.cells["gcp"].nodes, []) : n.secret_ref]
-  member_secret_ids       = [for m in local.members : local.member_secrets[m.name] if m.cloud == "gcp"]
+  name           = "renew-certificate"
+  location       = module.regions.azure[0]
+  environment    = "renew-certificate"
+  subject_prefix = local.subject_prefix
+  vault_id       = data.terraform_remote_state.private_access.outputs.azure_key_vault_id
+  tags           = { ledger_environment = local.env_name }
+}
+
+module "gcp" {
+  source = "../../../modules/rotation-identity/gcp"
+
+  name                   = local.identity.name
+  environment            = local.identity.environment
+  workload_identity_pool = var.workload_identity_pool
+  api_secret_id          = local.apis["gcp"].secret_ref
+  node_secret_ids        = [for n in try(local.cells["gcp"].nodes, []) : n.secret_ref]
+  member_secret_ids      = [for m in local.members : local.member_secrets[m.name] if m.cloud == "gcp"]
 }

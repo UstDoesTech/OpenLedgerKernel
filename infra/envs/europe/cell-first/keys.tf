@@ -61,16 +61,8 @@ resource "azurerm_role_assignment" "cell_disk_key" {
 # service agents may use, for the tenant's disks and its certificate and administrator secrets.
 # Key rings and keys in Google Cloud cannot be deleted and their names cannot be used again, so a
 # disposable environment gets a new ring name each time it is made.
-# FROZEN COPY. The estate being destroyed was made before disposable environments got a new key ring
-# name each time, so its state holds the plain ring and the one protected key. This copy only destroys,
-# so it keeps those names and drops the protection. Google Cloud never deletes a ring or a key: the
-# destroy removes the key's versions and forgets both.
-locals {
-  gcp_disposable = false
-}
-
 resource "terraform_data" "gcp_generation" {
-  count = local.gcp_disposable ? 1 : 0
+  count = local.disposable ? 1 : 0
 
   input = formatdate("YYMMDDhhmm", timestamp())
 
@@ -80,20 +72,23 @@ resource "terraform_data" "gcp_generation" {
 }
 
 resource "google_kms_key_ring" "cell" {
-  name     = local.gcp_disposable ? "${local.hyphen}-${terraform_data.gcp_generation[0].output}" : local.hyphen
+  name     = local.disposable ? "${local.hyphen}-${terraform_data.gcp_generation[0].output}" : local.hyphen
   location = module.regions.gcp[0]
 }
 
 # The key is made twice over, once with protection against destroy and once without, because that
 # setting cannot depend on a value. Exactly one of them exists.
 resource "google_kms_crypto_key" "cell" {
-  count = local.gcp_disposable ? 0 : 1
+  count = local.disposable ? 0 : 1
 
   name            = "cell"
   key_ring        = google_kms_key_ring.cell.id
   rotation_period = "7776000s"
   labels          = local.tags
 
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 moved {
@@ -102,7 +97,7 @@ moved {
 }
 
 resource "google_kms_crypto_key" "cell_disposable" {
-  count = local.gcp_disposable ? 1 : 0
+  count = local.disposable ? 1 : 0
 
   name            = "cell"
   key_ring        = google_kms_key_ring.cell.id

@@ -3,12 +3,12 @@
 # identity the infra-apply workflow sets up, and the Google Cloud project comes from that
 # identity (GOOGLE_CLOUD_PROJECT).
 module "regions" {
-  source = "../../../frozen-europe/modules/regions"
+  source = "../../../modules/regions"
   geo    = local.geo
 }
 
 module "address_plan" {
-  source = "../../../frozen-europe/modules/address-plan"
+  source = "../../../modules/address-plan"
   geo    = local.geo
 }
 
@@ -47,7 +47,7 @@ provider "google" {
 }
 
 module "network_aws" {
-  source = "../../../frozen-europe/modules/network-aws"
+  source = "../../../modules/network-aws"
 
   name   = local.name
   region = module.regions.aws[0]
@@ -55,7 +55,7 @@ module "network_aws" {
 }
 
 module "network_azure" {
-  source = "../../../frozen-europe/modules/network-azure"
+  source = "../../../modules/network-azure"
 
   name     = local.name
   location = module.regions.azure[0]
@@ -64,7 +64,7 @@ module "network_azure" {
 }
 
 module "network_gcp" {
-  source = "../../../frozen-europe/modules/network-gcp"
+  source = "../../../modules/network-gcp"
 
   name   = local.name
   region = module.regions.gcp[0]

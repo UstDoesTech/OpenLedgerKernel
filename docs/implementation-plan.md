@@ -273,7 +273,7 @@ flowchart LR
   S_15["S-15<br/>Move the Google provider to 7.34 or later and set post-quantum key exchange on the front"]
   S_16a["S-16a<br/>An Azure Front Door module with a post-quantum key exchange policy"]
   S_16b["S-16b<br/>Switch the Azure cell's public address to Front Door and remove the Application Gateway"]
-  S_17["S-17<br/>Rewire the Europe layers to the live modules"]
+  S_17["S-17<br/>Make Europe a live environment on the live modules"]
   F_01 --> F_02
   F_01 --> K_01
   F_02 --> K_02
@@ -770,5 +770,5 @@ flowchart LR
 | **S-15** Move the Google provider to 7.34 or later and set post-quantum key exchange on the front | Security and compliance | S-12 | D-34 | M | Agent | Done |
 | **S-16a** An Azure Front Door module with a post-quantum key exchange policy | Security and compliance | S-12 | D-35, D-36 | M | Agent | To do |
 | **S-16b** Switch the Azure cell's public address to Front Door and remove the Application Gateway | Security and compliance | S-16a | D-35 | M | Agent | To do |
-| **S-17** Rewire the Europe layers to the live modules | Security and compliance | S-15 | None | M | Agent | To do |
+| **S-17** Make Europe a live environment on the live modules | Security and compliance | S-15 | None | M | Agent | In progress |
 <!-- /generated:phase-P1 -->

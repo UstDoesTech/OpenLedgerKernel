@@ -378,7 +378,6 @@ jobs:
           TF_VAR_administrator_ssh_public_key: ${{ secrets.TF_VAR_administrator_ssh_public_key }}
           TF_VAR_azure_administrator_name: ${{ secrets.TF_VAR_azure_administrator_name }}
           TF_VAR_azure_administrator_object_id: ${{ secrets.TF_VAR_azure_administrator_object_id }}
-          TF_VAR_azure_flatcar_image_id: ${{ secrets.TF_VAR_azure_flatcar_image_id }}
           TF_VAR_azure_subscription_id: ${{ secrets.TF_VAR_azure_subscription_id }}
           TF_VAR_cell_kind: ${{ secrets.TF_VAR_cell_kind }}
           TF_VAR_cell_kinds: ${{ secrets.TF_VAR_cell_kinds }}
@@ -416,7 +415,6 @@ jobs:
           TF_VAR_postgres_image_digest: ${{ secrets.TF_VAR_postgres_image_digest }}
           TF_VAR_preshared_keys: ${{ secrets.TF_VAR_preshared_keys }}
           TF_VAR_project_managers: ${{ secrets.TF_VAR_project_managers }}
-          TF_VAR_proving: ${{ secrets.TF_VAR_proving }}
           TF_VAR_rotation_identity_email: ${{ secrets.TF_VAR_rotation_identity_email }}
           TF_VAR_state_bucket: ${{ secrets.TF_VAR_state_bucket }}
           TF_VAR_state_encryption_arn: ${{ secrets.TF_VAR_state_encryption_arn }}
