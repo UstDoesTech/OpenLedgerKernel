@@ -2,6 +2,7 @@
 
 The AWS front must use a policy that offers it. The Google and Azure fronts cannot set it from this code yet, so
 each says so in a comment with the date checked, and docs/design.md lists all three. A person applies any change."""
+import json
 import re
 from pathlib import Path
 
@@ -20,14 +21,15 @@ def test_the_aws_front_uses_a_post_quantum_policy_that_keeps_tls_1_2_as_the_floo
     assert "-PQ-" in policies[0] and "TLS13-1-2" in policies[0]
 
 
-def test_the_google_front_says_why_it_does_not_set_the_option_and_which_task_will():
-    text = raw("api-front-gcp")
-    assert "Checked 2026-12-09" in text and "S-15" in text
-    assert "post_quantum_key_exchange" in text
-    # Not set in code: the pinned provider (~> 6.0) has no such argument, so setting it would fail validation.
-    code = re.sub(r"(?m)^\s*#.*$", "", text)
-    assert "post_quantum_key_exchange" not in code
-    assert '"~> 6.0"' in (MODULES / "api-front-gcp" / "versions.tf").read_text()
+def test_the_google_front_states_post_quantum_key_exchange_and_the_provider_has_the_argument():
+    code = re.sub(r"(?m)^\s*#.*$", "", raw("api-front-gcp"))
+    policy = re.search(r'resource "google_compute_ssl_policy" "this" \{.*?\n\}', code, re.S).group(0)
+    assert 'post_quantum_key_exchange = "ENABLED"' in policy
+    assert 'min_tls_version           = "TLS_1_2"' in policy
+    # The argument exists from google provider 7.34, so the module and the shared pin must not allow 6.x.
+    module = (MODULES / "api-front-gcp" / "versions.tf").read_text()
+    shared = json.loads((ROOT / "infra" / "providers.json").read_text())["google"]["version"]
+    assert shared == "~> 7.34" and '"~> 7.34"' in module
 
 
 def test_the_azure_front_says_it_is_not_post_quantum_with_the_date_checked():
@@ -40,4 +42,5 @@ def test_the_design_lists_every_front_and_whether_it_is_protected():
     rows = {m.group(1): m.group(2) for m in re.finditer(r"(?m)^\s*\| (AWS|Google|Azure)[^|]*\| ([^|]+) \|", section)}
     assert set(rows) == {"AWS", "Google", "Azure"}
     assert rows["AWS"].startswith("Yes") and rows["Google"].startswith("Yes") and rows["Azure"].strip() == "No"
+    assert "by Google's default" not in section, "Google's setting is stated in code now (S-15)"
     assert "Checked 2026-12-09" in section

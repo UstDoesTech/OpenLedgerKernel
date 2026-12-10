@@ -221,16 +221,16 @@ resource "google_compute_url_map" "api" {
 
 # TLS 1.2 is the floor.
 #
-# Post-quantum key exchange (X25519MLKEM768) is on by default for this front: Google has enabled it since
-# October 2026 for any policy that does not set post_quantum_key_exchange, and this one does not.
-# Checked 2026-12-09. The argument itself needs google provider 7.34 or later and this module pins ~> 6.0,
-# so it is not set here. Task S-15 moves the provider and sets it to ENABLED, so the code states it.
+# Post-quantum key exchange (X25519MLKEM768) is stated, not left to Google's default: the load balancer
+# uses it with clients that offer it on TLS 1.3, and clients that do not are unaffected. Checked
+# 2026-12-10. The argument needs google provider 7.34 or later (S-15).
 resource "google_compute_ssl_policy" "this" {
   count = local.live
 
-  name            = var.name
-  profile         = "MODERN"
-  min_tls_version = "TLS_1_2"
+  name                      = var.name
+  profile                   = "MODERN"
+  min_tls_version           = "TLS_1_2"
+  post_quantum_key_exchange = "ENABLED"
 }
 
 resource "google_compute_target_https_proxy" "api" {
