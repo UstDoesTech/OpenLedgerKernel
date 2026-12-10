@@ -4453,7 +4453,7 @@ tasks:
   phase: P1
   workstream: S
   size: M
-  status: todo
+  status: in_progress
   depends_on:
   - S-10
   decisions:

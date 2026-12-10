@@ -97,13 +97,18 @@ resource "aws_lb_target_group_attachment" "api" {
 }
 
 # 443 only. There is no listener on port 80, so nothing is served, or redirected, in the clear.
+#
+# The policy is the "PQ" one: it offers the hybrid groups X25519MLKEM768, SecP256r1MLKEM768 and
+# SecP384r1MLKEM1024 to clients that support them, and still takes TLS 1.3 or TLS 1.2 from those that do
+# not (D-34, S-12). Checked 2026-12-09 against the Application Load Balancer security policy list. The
+# policy covers the client side only. The load balancer's own connection to the API is a separate one.
 resource "aws_lb_listener" "https" {
   count = local.live
 
   load_balancer_arn = aws_lb.this[0].arn
   port              = 443
   protocol          = "HTTPS"
-  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-Res-2021-06"
+  ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
   certificate_arn   = aws_acm_certificate_validation.this[0].certificate_arn
   tags              = local.tags
 
