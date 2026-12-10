@@ -79,7 +79,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-185 of 195 tasks done.
+185 of 196 tasks done.
 
 ```mermaid
 flowchart LR
@@ -278,6 +278,7 @@ flowchart LR
   S_16c["S-16c<br/>The renewal workflow imports the Azure certificate as a Key Vault certificate"]
   S_16d["S-16d<br/>The API's public listener can serve its own certificate"]
   S_16e["S-16e<br/>The renewal workflow also writes the public certificate pair into the Azure API secret"]
+  S_16f["S-16f<br/>The API checks the Front Door id on its public listener"]
   F_01 --> F_02
   F_01 --> K_01
   F_02 --> K_02
@@ -579,6 +580,7 @@ flowchart LR
   S_16c --> S_16b
   S_16d --> S_16b
   S_16e --> S_16b
+  S_16f --> S_16b
   S_15 --> S_17
   S_16a --> S_16c
   S_16c --> S_16e
@@ -779,9 +781,10 @@ flowchart LR
 | **S-14** Prove the API image's own Postgres link uses ML-KEM | Security and compliance | S-11 | D-34 | S | Agent | Done |
 | **S-15** Move the Google provider to 7.34 or later and set post-quantum key exchange on the front | Security and compliance | S-12 | D-34 | M | Agent | Done |
 | **S-16a** An Azure Front Door module with a post-quantum key exchange policy | Security and compliance | S-12 | D-35, D-36 | M | Agent | Done |
-| **S-16b** Switch the Azure cell's public address to Front Door and remove the Application Gateway | Security and compliance | S-16a, S-16c, S-16d, S-16e | D-35, D-37 | M | Agent | To do |
+| **S-16b** Switch the Azure cell's public address to Front Door and remove the Application Gateway | Security and compliance | S-16a, S-16c, S-16d, S-16e, S-16f | D-35, D-37 | M | Agent | To do |
 | **S-17** Make Europe a live environment on the live modules | Security and compliance | S-15 | None | M | Agent | Done |
 | **S-16c** The renewal workflow imports the Azure certificate as a Key Vault certificate | Security and compliance | S-16a | D-31, D-35 | S | Agent | Done |
 | **S-16d** The API's public listener can serve its own certificate | Security and compliance | None | D-37 | S | Agent | Done |
 | **S-16e** The renewal workflow also writes the public certificate pair into the Azure API secret | Security and compliance | S-16c, S-16d | D-37 | S | Agent | Done |
+| **S-16f** The API checks the Front Door id on its public listener | Security and compliance | None | D-36 | S | Agent | To do |
 <!-- /generated:phase-P1 -->
