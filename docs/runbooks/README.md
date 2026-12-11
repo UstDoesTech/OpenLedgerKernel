@@ -5,6 +5,7 @@ Step-by-step guides for running the infrastructure from this repository. They co
 | Runbook | Use it when |
 | --- | --- |
 | [Making an environment, and trashing it](environment-lifecycle.md) | You want to stand up a whole environment in a few dispatches, or throw a proving one away and make it again |
+| [Standing up the UK environment](standing-up-uk.md) | You are making a working UK environment from nothing and want every step, secret and variable in one place, with example values |
 | [First run](first-run.md) | You are setting up a new environment, or a new person is taking over |
 | [Troubleshooting plans and applies](troubleshooting.md) | A run failed, or a plan shows something you did not expect |
 | [First entry](first-entry.md) | The cells are applied and you want to make the first entry through the API |

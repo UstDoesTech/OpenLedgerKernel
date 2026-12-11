@@ -4322,7 +4322,7 @@ tasks:
   phase: P1
   workstream: I
   size: S
-  status: in_progress
+  status: done
   depends_on:
   - I-06c
   deliverables:
