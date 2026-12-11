@@ -79,7 +79,7 @@ These are human decisions. A task that lists one can still be built up to its in
 The kernel is built first because everything else is a client of it. The order follows risk: the single-round-trip leg (K-03) fixes the latency the Neon run exposed, the in-transit journals (K-04) keep every cell's books balanced at every instant, and replication with fencing (R-01, R-02) carries the guarantees the harness proved. The conformance suite (T-01) then holds the Rust kernel to every behaviour the Python harness established, before real network faults (T-02) and randomised runs (T-03) push past what the harness could test. Infrastructure (I-01) runs in parallel. The walking skeleton (K-11 to K-13) puts a thin write path on the kernel so that a first entry can be made before the gate.
 
 <!-- generated:phase-P1 -->
-190 of 198 tasks done.
+190 of 199 tasks done.
 
 ```mermaid
 flowchart LR
@@ -262,6 +262,7 @@ flowchart LR
   I_06b["I-06b<br/>A public address for the Azure cell's API, read by the public name"]
   I_06c["I-06c<br/>The Azure front's certificate is issued and renewed by a workflow"]
   I_05["I-05<br/>Prove the public name through the loss of a whole cloud"]
+  I_07["I-07<br/>Write the runbook for standing up the UK environment"]
   GATE_1{{"GATE-1<br/>Gate 1: stable open kernel"}}
   S_04["S-04<br/>Apache-2.0 licence for the repository"]
   S_05["S-05<br/>Publish the kernel and infrastructure to OpenLedgerKernel"]
@@ -558,6 +559,7 @@ flowchart LR
   I_06b --> I_05
   I_06c --> I_05
   I_03 --> I_05
+  I_06c --> I_07
   I_05 --> GATE_1
   T_03 --> GATE_1
   I_02 --> GATE_1
@@ -774,6 +776,7 @@ flowchart LR
 | **I-06b** A public address for the Azure cell's API, read by the public name | Infrastructure | I-06a | D-30, D-31 | M | Agent | Done |
 | **I-06c** The Azure front's certificate is issued and renewed by a workflow | Infrastructure | I-06b | D-31 | M | Agent | Done |
 | **I-05** Prove the public name through the loss of a whole cloud | Infrastructure | I-04, I-06b, I-06c, I-03 | D-30 | S | Agent | To do |
+| **I-07** Write the runbook for standing up the UK environment | Infrastructure | I-06c | None | S | Agent | To do |
 | **GATE-1** Gate 1: stable open kernel | Gates | I-05, T-03, I-02, I-03, K-11, K-12, K-13, K-14, K-15, K-16, K-17 | None | S | Human | To do |
 | **S-04** Apache-2.0 licence for the repository | Security and compliance | None | None | S | Agent | Done |
 | **S-05** Publish the kernel and infrastructure to OpenLedgerKernel | Security and compliance | S-04 | None | M | Agent | Done |

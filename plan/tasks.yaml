@@ -4317,6 +4317,26 @@ tasks:
   notes: Run with the failover drills in I-03.
   refs:
   - docs/conformance.md
+- id: I-07
+  title: Write the runbook for standing up the UK environment
+  phase: P1
+  workstream: I
+  size: S
+  status: todo
+  depends_on:
+  - I-06c
+  deliverables:
+  - docs/runbooks/standing-up-uk.md
+  - docs/runbooks/README.md
+  - tests
+  acceptance:
+  - docs/runbooks/standing-up-uk.md lists, in order, everything a person does to make a working UK environment, from the repository settings and each cloud's trust to the first entry, with every secret and variable and an example value, and the example values are all made up. Shown by a test that fails if a value looks like a real account id, key or token.
+  - The runbook is listed in docs/runbooks/README.md. Shown by a test.
+  - The runbook names every TF_VAR_ secret that a default build of the uk environment needs, and a test fails if one that a uk layer requires is missing from it.
+  notes: Written from the other runbooks and credentialed-workflows.md. Not yet run end to end, and the runbook says so.
+  refs:
+  - docs/runbooks/first-run.md
+  - docs/runbooks/environment-lifecycle.md
 - id: GATE-1
   title: 'Gate 1: stable open kernel'
   phase: P1
