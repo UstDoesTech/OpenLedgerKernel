@@ -776,7 +776,7 @@ flowchart LR
 | **I-06b** A public address for the Azure cell's API, read by the public name | Infrastructure | I-06a | D-30, D-31 | M | Agent | Done |
 | **I-06c** The Azure front's certificate is issued and renewed by a workflow | Infrastructure | I-06b | D-31 | M | Agent | Done |
 | **I-05** Prove the public name through the loss of a whole cloud | Infrastructure | I-04, I-06b, I-06c, I-03 | D-30 | S | Agent | To do |
-| **I-07** Write the runbook for standing up the UK environment | Infrastructure | I-06c | None | S | Agent | To do |
+| **I-07** Write the runbook for standing up the UK environment | Infrastructure | I-06c | None | S | Agent | In progress |
 | **GATE-1** Gate 1: stable open kernel | Gates | I-05, T-03, I-02, I-03, K-11, K-12, K-13, K-14, K-15, K-16, K-17 | None | S | Human | To do |
 | **S-04** Apache-2.0 licence for the repository | Security and compliance | None | None | S | Agent | Done |
 | **S-05** Publish the kernel and infrastructure to OpenLedgerKernel | Security and compliance | S-04 | None | M | Agent | Done |
