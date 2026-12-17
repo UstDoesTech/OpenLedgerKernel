@@ -1,7 +1,7 @@
 # The tools the renew-certificate workflow installs (I-06c), pinned to exact versions and file hashes for
 # Python 3.12 on Linux x86-64. Install with: pip install --require-hashes --no-deps -r <this file>
 # Regenerate by hand when a version moves: a person reviews the change.
-acme==5.10.0 --hash=sha256:406c2ee832ad7903cba9d300fb53c5f2a66b4fe0793ee0eb8b1a19760db3f71a
+acme==5.11.0 --hash=sha256:38f50f8fc31ab8648ec6f9c012a030703a21c56f878f391faa8670d4e6769720 --hash=sha256:8921572593e197b769263a6fc665693eb0f3287c56ce480bb74b2f7130d05c44
 annotated-types==0.8.0 --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
 anyio==4.16.0 --hash=sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026
 certbot==5.10.0 --hash=sha256:a49bb7773b343e32871964983adb95140b1ef771566c5f090f4b7e3f45900f65
